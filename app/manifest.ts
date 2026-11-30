@@ -13,9 +13,11 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: "#1d100c",
     theme_color: "#1d100c",
     icons: [
-      { src: "/icono3-192.png", sizes: "192x192", type: "image/png" },
-      { src: "/icono3-512.png", sizes: "512x512", type: "image/png" },
-      { src: "/icono3-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+      // La G en el disco (Android y el resto); el iPhone usa app/apple-icon.png (el cuadrado con «GALILEO»)
+      { src: "/icono4-192.png", sizes: "192x192", type: "image/png" },
+      { src: "/icono4-512.png", sizes: "512x512", type: "image/png" },
+      { src: "/icono4-maskable-192.png", sizes: "192x192", type: "image/png", purpose: "maskable" },
+      { src: "/icono4-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
   };
 }
