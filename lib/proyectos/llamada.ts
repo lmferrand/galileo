@@ -19,7 +19,8 @@ const AUDIO: MediaTrackConstraints = { echoCancellation: true, noiseSuppression:
 const MUSICA: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
 /** El sonido que mandas en modo música (la voz va con lo que decida el navegador, unos 32 kbps) */
 const MUSICA_BPS = 128_000;
-const VIDEO: MediaTrackConstraints = { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15, max: 20 }, facingMode: "user" };
+// (todo «ideal»: un «max» que la cámara no cumpla deja sin cámara)
+const VIDEO: MediaTrackConstraints = { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15 }, facingMode: "user" };
 /** Lo que gasta como mucho el vídeo que mandas a cada uno */
 const VIDEO_BPS = 300_000;
 
@@ -35,6 +36,20 @@ async function servidoresIce(): Promise<RTCIceServer[]> {
 }
 
 export type EstadoConexion = "conectando" | "bien" | "fallo";
+
+const esIphone = () => typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+const nombreDe = (e: unknown) => (e instanceof Error || e instanceof DOMException ? e.name : "");
+
+/** Por qué no hay cámara, dicho para arreglarlo */
+function avisoDeCamara(e: unknown): string {
+  const n = nombreDe(e);
+  if (n === "NotAllowedError" || n === "SecurityError")
+    return esIphone()
+      ? "La cámara no tiene permiso. Cierra Galileo del todo y ábrela otra vez: al tocar la cámara, elige «Permitir». Si no te lo pregunta: Ajustes → Apps → Safari → Cámara → «Preguntar»."
+      : "La cámara no tiene permiso. Dáselo en los ajustes del navegador (el candado junto a la dirección) y vuelve a tocar la cámara.";
+  if (n === "NotReadableError" || n === "AbortError") return "La cámara la está usando otra app (una llamada, WhatsApp…). Ciérrala y vuelve a tocar la cámara.";
+  return "No se encuentra la cámara de este aparato: se te oye, pero no se te ve.";
+}
 
 /** Una ventanita: tú o cada uno de los demás aparatos de la llamada */
 export interface Ventana {
@@ -55,6 +70,8 @@ export interface Ventana {
 interface Conexion {
   pc: RTCPeerConnection;
   ofrezco: boolean;
+  /** Lo que llega del otro (sonido y vídeo, juntos en una sola pista para su ventanita) */
+  llegan: MediaStreamTrack[];
   /** Candidatos del otro que llegan antes que su descripción */
   esperando: RTCIceCandidateInit[];
   /** Los míos, que salen juntos cada poco */
@@ -90,6 +107,9 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
   const [invitacion, setInvitacion] = useState<{ quien: string; n: number } | null>(null);
   const [musica, setMusica] = useState(false);
   const [cambiandoMicro, setCambiandoMicro] = useState(false);
+  const [pidiendoCam, setPidiendoCam] = useState(false);
+  /** Por qué no hay cámara (hasta que la haya o lo cierres) */
+  const [avisoCam, setAvisoCam] = useState<string | null>(null);
   const musicaAhora = useRef(false);
   const conexiones = useRef(new Map<string, Conexion>());
   /** La entrada con la que se está de verdad en la llamada (null al salir o al dejar la pantalla) */
@@ -124,7 +144,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
 
   const crear = (ap: string, ofrezco: boolean, e: Entrada): Conexion => {
     const pc = new RTCPeerConnection({ iceServers: e.ice });
-    const c: Conexion = { pc, ofrezco, esperando: [], salida: [], t: null };
+    const c: Conexion = { pc, ofrezco, llegan: [], esperando: [], salida: [], t: null };
     conexiones.current.set(ap, c);
     pc.onicecandidate = (ev) => {
       if (!ev.candidate) return;
@@ -136,7 +156,10 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
       }, 150);
     };
     pc.ontrack = (ev) => {
-      if (conexiones.current.get(ap) === c) ponerRemoto(ap, { stream: ev.streams[0] ?? new MediaStream([ev.track]) });
+      if (conexiones.current.get(ap) !== c) return;
+      // (el vídeo de quien entró sin cámara llega suelto, sin su sonido: se juntan)
+      if (!c.llegan.includes(ev.track)) c.llegan.push(ev.track);
+      ponerRemoto(ap, { stream: new MediaStream(c.llegan) });
     };
     pc.onconnectionstatechange = () => {
       if (conexiones.current.get(ap) !== c) return;
@@ -164,9 +187,10 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     if (!c) {
       c = crear(ap, true, e);
       for (const t of e.stream.getTracks()) c.pc.addTrack(t, e.stream);
-      // Sin cámara (o sin micro), igualmente se recibe la de los demás
+      // Sin cámara (o sin micro), igualmente se recibe la de los demás. El vídeo queda abierto también
+      // para mandar: si luego enciendes la cámara, va por ahí sin volver a conectar
       if (!e.stream.getAudioTracks().length) c.pc.addTransceiver("audio", { direction: "recvonly" });
-      if (!e.stream.getVideoTracks().length) c.pc.addTransceiver("video", { direction: "recvonly" });
+      if (!e.stream.getVideoTracks().length) c.pc.addTransceiver("video", { direction: "sendrecv", streams: [e.stream] });
     }
     const pc = c.pc;
     try {
@@ -200,7 +224,11 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
         const pc = c.pc;
         await pc.setRemoteDescription(m.sdp);
         // (después de su oferta: así van por los mismos canales que abre él)
-        if (nueva) for (const t of e.stream.getTracks()) pc.addTrack(t, e.stream);
+        if (nueva) {
+          for (const t of e.stream.getTracks()) pc.addTrack(t, e.stream);
+          // Sin cámara: el vídeo, abierto también para mandar (por si luego la enciendes)
+          if (!e.stream.getVideoTracks().length) for (const x of pc.getTransceivers()) if (x.receiver.track.kind === "video" && !x.sender.track) x.direction = "sendrecv";
+        }
         await soltar(c);
         await pc.setLocalDescription(await pc.createAnswer());
         if (conexiones.current.get(ap) === c && pc.localDescription) enviarLlamada({ tipo: "sdp", para: ap, sdp: pc.localDescription.toJSON() });
@@ -300,7 +328,16 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     }
     setEntrando(true);
     // Con cámara si se puede; si no (no hay, o no la deja), solo con el micro
-    let stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO, video: VIDEO }).catch(() => null);
+    let falloCam: unknown = null;
+    const pedir = (video: MediaTrackConstraints | boolean) =>
+      navigator.mediaDevices.getUserMedia({ audio: AUDIO, video }).catch((err: unknown) => {
+        falloCam = err;
+        return null;
+      });
+    let stream = await pedir(VIDEO);
+    // (una cámara que no da lo que se le pide: tal cual venga)
+    if (!stream && nombreDe(falloCam) === "OverconstrainedError") stream = await pedir(true);
+    const sinCam = !stream;
     stream ??= await navigator.mediaDevices.getUserMedia({ audio: AUDIO }).catch(() => null);
     if (!stream) {
       setEntrando(false);
@@ -314,6 +351,9 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     musicaAhora.current = false;
     setMic(true);
     setCam(stream.getVideoTracks().length > 0);
+    // (sin cámara porque no hay, ni se avisa; sin permiso u ocupada, sí: es para arreglarlo)
+    const n = nombreDe(falloCam);
+    setAvisoCam(sinCam && n !== "NotFoundError" && n !== "OverconstrainedError" ? avisoDeCamara(falloCam) : null);
     setEntrada({ stream, ice });
   };
   /** Cambia el micro de la llamada por otro (con o sin quitaecos) sin cortar a nadie */
@@ -367,8 +407,52 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     for (const t of entrada.stream.getAudioTracks()) t.enabled = !mic;
     setMic(!mic);
   };
+  /** Encender la cámara cuando se entró sin ella (sin permiso, u ocupada): se pide otra vez */
+  const pedirCamara = async () => {
+    const e = activa.current;
+    if (!e || pidiendoCam) return;
+    setPidiendoCam(true);
+    let fallo: unknown = null;
+    const pedir = (video: MediaTrackConstraints | boolean) =>
+      navigator.mediaDevices
+        .getUserMedia({ video })
+        .then((s) => s.getVideoTracks()[0] ?? null)
+        .catch((err: unknown) => {
+          fallo = err;
+          return null;
+        });
+    let v = await pedir(VIDEO);
+    if (!v && nombreDe(fallo) === "OverconstrainedError") v = await pedir(true);
+    setPidiendoCam(false);
+    if (!v) {
+      setAvisoCam(avisoDeCamara(fallo));
+      return;
+    }
+    if (activa.current !== e) {
+      v.stop();
+      return;
+    }
+    e.stream.addTrack(v);
+    for (const [ap, c] of conexiones.current) {
+      const x = c.pc.getTransceivers().find((t) => t.receiver.track.kind === "video" && t.currentDirection !== "stopped");
+      if (!x) continue;
+      await x.sender.replaceTrack(v).catch(() => undefined);
+      // (con quien se conectó sin dejar sitio para mandar vídeo: se vuelve a acordar la conexión)
+      if (x.direction !== "sendrecv" && x.direction !== "sendonly") {
+        x.direction = "sendrecv";
+        if (c.ofrezco) void ofrecer(ap);
+      }
+      limitar(c.pc);
+    }
+    setAvisoCam(null);
+    setCam(true);
+  };
   const alternarCam = () => {
-    if (!entrada || !entrada.stream.getVideoTracks().length) return;
+    if (!entrada) return;
+    if (!entrada.stream.getVideoTracks().length) {
+      void pedirCamara();
+      return;
+    }
     for (const t of entrada.stream.getVideoTracks()) t.enabled = !cam;
     setCam(!cam);
   };
@@ -410,6 +494,9 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     alternarMusica: () => void alternarMusica(),
     revisarMicro,
     tieneCam: !!entrada && entrada.stream.getVideoTracks().length > 0,
+    pidiendoCam,
+    avisoCam: entrada ? avisoCam : null,
+    cerrarAvisoCam: () => setAvisoCam(null),
     /** Los que están en la sesión pero no en la llamada (para llamarles) */
     porInvitar: porInvitar.length,
     invitacion,

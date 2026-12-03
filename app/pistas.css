@@ -2982,6 +2982,24 @@ button.sala-fila:focus-visible {
   line-height: 1.35;
   animation: llamada-nota 5s ease forwards;
 }
+.llamada-aviso {
+  width: 220px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(29, 16, 12, 0.95);
+  border: 1px solid rgba(217, 178, 106, 0.55);
+  color: var(--laton-claro);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.llamada-aviso p {
+  margin: 0 0 4px;
+}
+.llamada-aviso .boton-texto {
+  padding: 2px 0;
+  font-size: 13px;
+}
 @keyframes llamada-nota {
   0%,
   85% {

@@ -22,6 +22,11 @@ export interface VistaLlamada {
   musica: boolean;
   cambiandoMicro: boolean;
   tieneCam: boolean;
+  /** Pidiendo la cámara otra vez (se entró sin ella) */
+  pidiendoCam: boolean;
+  /** Por qué no hay cámara y cómo arreglarlo */
+  avisoCam: string | null;
+  cerrarAvisoCam: () => void;
   porInvitar: number;
   invitacion: { quien: string; n: number } | null;
   /** Los que están ya en la llamada (cuando tú no) */
@@ -132,8 +137,8 @@ export default function Llamada({ llamada }: { llamada: VistaLlamada }) {
               className="llamada-mando"
               aria-pressed={!llamada.cam}
               onClick={llamada.alternarCam}
-              disabled={!llamada.tieneCam}
-              aria-label={!llamada.tieneCam ? "Sin cámara" : llamada.cam ? "Apagar tu cámara" : "Encender tu cámara"}
+              disabled={llamada.pidiendoCam}
+              aria-label={llamada.cam ? "Apagar tu cámara" : "Encender tu cámara"}
             >
               <IconoCamara apagada={!llamada.cam} />
             </button>
@@ -170,6 +175,14 @@ export default function Llamada({ llamada }: { llamada: VistaLlamada }) {
               <IconoColgar />
             </button>
           </div>
+          {llamada.avisoCam && (
+            <div className="llamada-aviso" role="alert">
+              <p>{llamada.avisoCam}</p>
+              <button type="button" className="boton-texto" onClick={llamada.cerrarAvisoCam}>
+                Vale
+              </button>
+            </div>
+          )}
           {nota && (
             <p className="llamada-nota" role="status" key={nota.n} onAnimationEnd={() => setNota(null)}>
               {nota.texto}
@@ -193,7 +206,9 @@ function VentanaVideo({ v, grande, onToque }: { v: Ventana; grande: boolean; onT
       aria-label={`${nombre}${v.grabando ? ", grabando" : ""}${v.mic ? "" : ", con el micro apagado"}${v.musica ? ", en modo música" : ""}. ${grande ? "Hacerla pequeña" : "Verla más grande"}`}
     >
       {/* (el vídeo también suena: si no hay imagen, se queda escondido pero sigue sonando) */}
+      {/* (otra vez al llegar la cámara: un vídeo que empezó solo con sonido no siempre la enseña) */}
       <video
+        key={v.stream?.getVideoTracks().length ?? 0}
         ref={(el) => {
           if (el && el.srcObject !== v.stream) el.srcObject = v.stream;
         }}
