@@ -1,7 +1,7 @@
 // Los proyectos compartidos desde el aparato: llamadas a /api/proyectos y /api/invitacion, y la
 // canción base de cada proyecto bajada como una canción más (id «p-<proyecto>», en su grupo).
 
-import { llamar, sesionActual } from "@/lib/nube/cliente";
+import { llamar, nube, sesionActual } from "@/lib/nube/cliente";
 import { importarPistas } from "@/lib/pistas/importar";
 import { listarCanciones } from "@/lib/pistas/almacen";
 import type { Cancion, Pista } from "@/lib/pistas/tipos";
@@ -58,6 +58,93 @@ export const invitar = async (pid: string, para: string) => (await proyectos<{ i
 export const anularInvitacion = (pid: string, token: string) => proyectos("anular", { pid, token });
 export const salirDelProyecto = (pid: string) => proyectos("salir", { pid });
 export const borrarProyecto = (pid: string) => proyectos("borrar", { pid });
+
+// ---------- Lo que sube cada uno: partituras, propuestas y tomas ----------
+interface DeAlguien {
+  id: string;
+  autor: string;
+  autorNombre: string;
+  creada: number;
+}
+export interface Partitura extends DeAlguien {
+  nombre: string;
+  ext: string;
+  mime: string;
+  bytes: number;
+  /** Enlace de una hora para verla */
+  url: string | null;
+}
+export interface Propuesta extends DeAlguien {
+  segundo: number;
+  texto: string;
+}
+export interface TomaProyecto extends DeAlguien {
+  nombre: string;
+  /** Dónde empieza (segundos, sobre la base sin el retraso del MP3) */
+  desde: number;
+  frames: number;
+  bytes: number;
+  url: string | null;
+}
+export type TipoCosa = "partitura" | "propuesta" | "toma";
+export interface CosasProyecto {
+  /** Mi cuenta y la de quien creó el proyecto (pueden quitar: el autor y el dueño) */
+  yo: string;
+  dueno: string;
+  partituras: Partitura[];
+  propuestas: Propuesta[];
+  tomas: TomaProyecto[];
+}
+
+export const cosasDelProyecto = (pid: string) => proyectos<CosasProyecto>("cosas", { pid });
+export const proponer = async (pid: string, segundo: number, texto: string) => (await proyectos<{ propuesta: Propuesta }>("proponer", { pid, segundo, texto })).propuesta;
+export const quitarDelProyecto = (pid: string, tipo: TipoCosa, id: string) => proyectos("quitar", { pid, tipo, id });
+
+/** Sube un archivo con el permiso que da el servidor (directo al almacén, sin pasar por él) */
+async function subirArchivo(pid: string, tipo: "partitura" | "toma", ext: string, blob: Blob, mime: string): Promise<string> {
+  const p = await proyectos<{ id: string; bucket: string; path: string; token: string }>("subir", { pid, tipo, ext, bytes: blob.size });
+  const { error } = await nube().storage.from(p.bucket).uploadToSignedUrl(p.path, p.token, blob, { contentType: mime, upsert: true });
+  if (error) throw new Error("No se ha podido subir. Comprueba la conexión.");
+  return p.id;
+}
+
+/** Una foto, lista para subir: si es grande (o HEIC), en JPEG de 2400 px como mucho */
+async function prepararFoto(f: File): Promise<{ blob: Blob; ext: string; mime: string }> {
+  const tipos: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+  if (tipos[f.type] && f.size <= 4e6) return { blob: f, ext: tipos[f.type], mime: f.type };
+  const bmp = await createImageBitmap(f).catch(() => null);
+  if (!bmp) throw new Error("No se puede abrir esa foto. Prueba con otra o con un PDF.");
+  const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+  const lienzo = document.createElement("canvas");
+  lienzo.width = Math.max(1, Math.round(bmp.width * k));
+  lienzo.height = Math.max(1, Math.round(bmp.height * k));
+  const ctx = lienzo.getContext("2d");
+  if (!ctx) throw new Error("No se puede preparar la foto.");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, lienzo.width, lienzo.height);
+  ctx.drawImage(bmp, 0, 0, lienzo.width, lienzo.height);
+  bmp.close();
+  const blob = await new Promise<Blob | null>((ok) => lienzo.toBlob(ok, "image/jpeg", 0.88));
+  if (!blob) throw new Error("No se puede preparar la foto.");
+  return { blob, ext: "jpg", mime: "image/jpeg" };
+}
+
+/** Sube una partitura (un PDF o una foto) al proyecto */
+export async function subirPartitura(pid: string, archivo: File): Promise<Partitura> {
+  const esPdf = archivo.type === "application/pdf" || /\.pdf$/i.test(archivo.name);
+  const esFoto = archivo.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif)$/i.test(archivo.name);
+  if (!esPdf && !esFoto) throw new Error("Sube un PDF o una foto de la partitura.");
+  const { blob, ext, mime } = esPdf ? { blob: archivo as Blob, ext: "pdf", mime: "application/pdf" } : await prepararFoto(archivo);
+  const id = await subirArchivo(pid, "partitura", ext, blob, mime);
+  const nombre = archivo.name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim().slice(0, 80) || "Partitura";
+  return (await proyectos<{ partitura: Partitura }>("guardarPartitura", { pid, id, nombre, ext })).partitura;
+}
+
+/** Sube una toma (MP3) al proyecto: `desde` en segundos sobre la base sin el retraso del MP3 */
+export async function subirTomaProyecto(pid: string, mp3: Blob, datos: { nombre: string; desde: number; frames: number }): Promise<TomaProyecto> {
+  const id = await subirArchivo(pid, "toma", "mp3", mp3, "audio/mpeg");
+  return (await proyectos<{ toma: TomaProyecto }>("guardarToma", { pid, id, ...datos })).toma;
+}
 
 /** El enlace que se manda a cada músico */
 export const enlaceDe = (token: string) => `${location.origin}/invitacion?t=${token}`;

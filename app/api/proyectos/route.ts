@@ -1,11 +1,21 @@
 // Los proyectos compartidos (lib/proyectos/servidor): todo por POST con { accion, … } y la sesión
 // de la nube en la cabecera. Solo los músicos de un proyecto lo ven; solo su dueño invita y lo borra.
 
-import { asegurarBucket, idValido, PISTAS_NUBE, respuesta, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
+import { asegurarBucket, BUCKET, idValido, PISTAS_NUBE, respuesta, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
 import {
   anadirMiembro,
+  archivosDe,
   borrar,
   caducada,
+  CARPETA_COSA,
+  enlaces,
+  idCosaValido,
+  nuevoId,
+  permisoSubida,
+  type Partitura,
+  type Propuesta,
+  type TipoCosa,
+  type TomaProyecto,
   copiar,
   DURA_INVITACION,
   enlacesBase,
@@ -52,6 +62,18 @@ export async function POST(req: Request) {
         return await borrarProyecto(usuario.id, cuerpo);
       case "minombre":
         return await miNombre(usuario.id, cuerpo);
+      case "cosas":
+        return await cosas(usuario.id, cuerpo);
+      case "subir":
+        return await subir(usuario.id, cuerpo);
+      case "guardarPartitura":
+        return await guardarPartitura(usuario.id, cuerpo);
+      case "guardarToma":
+        return await guardarToma(usuario.id, cuerpo);
+      case "proponer":
+        return await proponer(usuario.id, cuerpo);
+      case "quitar":
+        return await quitar(usuario.id, cuerpo);
       default:
         return respuesta({ error: "No entiendo qué quieres hacer." }, 400);
     }
@@ -175,6 +197,12 @@ async function borrarProyecto(uid: string, c: Cuerpo) {
   if (p instanceof Response) return p;
   const miembros = await listarJson<Miembro>(ruta.miembros(p.id));
   const invitaciones = await listarJson<Invitacion>(ruta.invitacionesDe(p.id));
+  // Partituras, propuestas y tomas: todos sus archivos
+  for (const tipo of Object.keys(CARPETA_COSA) as TipoCosa[]) {
+    const carpeta = ruta.cosas(p.id, tipo);
+    const archivos = await archivosDe(carpeta);
+    for (let i = 0; i < archivos.length; i += 100) await borrar(archivos.slice(i, i + 100).map((a) => `${carpeta}/${a.nombre}`));
+  }
   await borrar([
     ...miembros.flatMap((m) => [ruta.indice(m.uid, p.id), ruta.miembro(p.id, m.uid)]),
     ...invitaciones.flatMap((i) => [ruta.invitacion(i.token), ruta.invitacionDe(p.id, i.token)]),
@@ -202,4 +230,138 @@ async function guardarNombre(uid: string, nombre: string) {
   const { data } = await sb.auth.admin.getUserById(uid);
   const meta = (data.user?.user_metadata ?? {}) as Record<string, unknown>;
   await sb.auth.admin.updateUserById(uid, { user_metadata: { ...meta, nombre } });
+}
+
+// ---------- Lo que sube cada uno: partituras, propuestas y tomas ----------
+const TOPE: Record<TipoCosa, number> = { partitura: 60, propuesta: 300, toma: 60 };
+/** Lo que puede pesar cada archivo (el almacén admite hasta 50 MB) */
+const PESO_MAX: Record<string, number> = { pdf: 25e6, jpg: 15e6, png: 15e6, webp: 15e6, mp3: 45e6 };
+const MIME: Record<string, string> = { pdf: "application/pdf", jpg: "image/jpeg", png: "image/png", webp: "image/webp", mp3: "audio/mpeg" };
+
+/** Es del proyecto: el proyecto y cómo le llaman en él */
+async function deMiembro(uid: string, pid: unknown): Promise<{ proyecto: Proyecto; yo: Miembro } | Response> {
+  if (!pidValido(pid)) return respuesta({ error: "Proyecto no válido." }, 400);
+  const [proyecto, yo] = await Promise.all([leerJson<Proyecto>(ruta.proyecto(pid)), miembroDe(pid, uid)]);
+  if (!proyecto || !yo) return respuesta({ error: "Este proyecto no existe o ya no estás en él." }, 404);
+  return { proyecto, yo };
+}
+
+/** Las partituras, las propuestas y las tomas del proyecto (con enlaces de una hora a sus archivos) */
+async function cosas(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const pid = m.proyecto.id;
+  const [partituras, propuestas, tomas] = await Promise.all([
+    listarJson<Partitura>(ruta.cosas(pid, "partitura")),
+    listarJson<Propuesta>(ruta.cosas(pid, "propuesta")),
+    listarJson<TomaProyecto>(ruta.cosas(pid, "toma")),
+  ]);
+  const [urlsPartituras, urlsTomas] = await Promise.all([
+    enlaces(partituras.map((p) => ruta.cosa(pid, "partitura", p.id, p.ext))),
+    enlaces(tomas.map((t) => ruta.cosa(pid, "toma", t.id, "mp3"))),
+  ]);
+  return respuesta({
+    yo: uid,
+    dueno: m.proyecto.dueno,
+    partituras: partituras.map((p, i) => ({ ...p, url: urlsPartituras[i] })).sort((a, b) => a.creada - b.creada),
+    propuestas: propuestas.sort((a, b) => a.segundo - b.segundo || a.creada - b.creada),
+    tomas: tomas.map((t, i) => ({ ...t, url: urlsTomas[i] })).sort((a, b) => a.creada - b.creada),
+  });
+}
+
+/** Permiso para subir el archivo de una partitura o de una toma (luego se guarda su ficha) */
+async function subir(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const tipo = c.tipo === "toma" ? "toma" : c.tipo === "partitura" ? "partitura" : null;
+  const ext = tipo === "toma" ? "mp3" : typeof c.ext === "string" ? c.ext : "";
+  if (!tipo || !PESO_MAX[ext] || (tipo === "partitura" && ext === "mp3")) return respuesta({ error: "Ese archivo no vale: sube un PDF o una foto." }, 400);
+  const bytes = Number(c.bytes);
+  if (!(bytes > 0) || bytes > PESO_MAX[ext]) return respuesta({ error: `Es demasiado grande: como mucho ${Math.round(PESO_MAX[ext] / 1e6)} MB.` }, 400);
+  const hay = await archivosDe(ruta.cosas(m.proyecto.id, tipo));
+  if (hay.filter((a) => a.nombre.endsWith(".json")).length >= TOPE[tipo]) {
+    return respuesta({ error: tipo === "toma" ? "El proyecto ya tiene muchas tomas: borrad alguna antes." : "El proyecto ya tiene muchas partituras: borrad alguna antes." }, 400);
+  }
+  const id = nuevoId();
+  const permiso = await permisoSubida(ruta.cosa(m.proyecto.id, tipo, id, ext));
+  return respuesta({ id, bucket: BUCKET, ...permiso });
+}
+
+/** El archivo ya está subido: ¿cuánto pesa? (null si no está) */
+async function pesoDe(pid: string, tipo: TipoCosa, id: string, ext: string): Promise<number | null> {
+  const a = (await archivosDe(ruta.cosas(pid, tipo))).find((x) => x.nombre === `${id}.${ext}`);
+  return a ? a.bytes : null;
+}
+
+async function guardarPartitura(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const ext = typeof c.ext === "string" && PESO_MAX[c.ext] && c.ext !== "mp3" ? c.ext : null;
+  if (!idCosaValido(c.id) || !ext) return respuesta({ error: "Partitura no válida." }, 400);
+  const bytes = await pesoDe(m.proyecto.id, "partitura", c.id, ext);
+  if (bytes === null) return respuesta({ error: "No ha llegado el archivo: vuelve a subirlo." }, 404);
+  const partitura: Partitura = {
+    id: c.id,
+    nombre: textoCorto(c.nombre, 80) || "Partitura",
+    ext,
+    mime: MIME[ext],
+    bytes,
+    autor: uid,
+    autorNombre: m.yo.nombre,
+    creada: Date.now(),
+  };
+  await escribirJson(ruta.cosa(m.proyecto.id, "partitura", c.id), partitura);
+  return respuesta({ partitura });
+}
+
+async function guardarToma(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const desde = Number(c.desde);
+  const frames = Math.round(Number(c.frames));
+  if (!idCosaValido(c.id) || !Number.isFinite(desde) || desde < 0 || !(frames > 0)) return respuesta({ error: "Toma no válida." }, 400);
+  const bytes = await pesoDe(m.proyecto.id, "toma", c.id, "mp3");
+  if (bytes === null) return respuesta({ error: "No ha llegado la toma: vuelve a subirla." }, 404);
+  const toma: TomaProyecto = {
+    id: c.id,
+    nombre: textoCorto(c.nombre, 40) || "Toma",
+    desde: Math.round(desde * 1000) / 1000,
+    frames,
+    bytes,
+    autor: uid,
+    autorNombre: m.yo.nombre,
+    creada: Date.now(),
+  };
+  await escribirJson(ruta.cosa(m.proyecto.id, "toma", c.id), toma);
+  return respuesta({ toma });
+}
+
+/** Una propuesta en un punto de la canción («aquí, la guitarra entra antes») */
+async function proponer(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const texto = typeof c.texto === "string" ? c.texto.replace(/[ \t]+/g, " ").trim().slice(0, 400) : "";
+  const segundo = Number(c.segundo);
+  if (!texto) return respuesta({ error: "Escribe lo que propones." }, 400);
+  if (!Number.isFinite(segundo) || segundo < 0) return respuesta({ error: "Elige un punto de la canción." }, 400);
+  const hay = await archivosDe(ruta.cosas(m.proyecto.id, "propuesta"));
+  if (hay.length >= TOPE.propuesta) return respuesta({ error: "Hay demasiadas propuestas: borrad alguna antes." }, 400);
+  const propuesta: Propuesta = { id: nuevoId(), segundo: Math.round(segundo * 10) / 10, texto, autor: uid, autorNombre: m.yo.nombre, creada: Date.now() };
+  await escribirJson(ruta.cosa(m.proyecto.id, "propuesta", propuesta.id), propuesta);
+  return respuesta({ propuesta });
+}
+
+/** Quitar una partitura, una propuesta o una toma (quien la subió o quien creó el proyecto) */
+async function quitar(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const tipo = c.tipo === "toma" || c.tipo === "partitura" || c.tipo === "propuesta" ? (c.tipo as TipoCosa) : null;
+  if (!tipo || !idCosaValido(c.id)) return respuesta({ error: "No se sabe qué quitar." }, 400);
+  const pid = m.proyecto.id;
+  const ficha = await leerJson<{ autor: string; ext?: string }>(ruta.cosa(pid, tipo, c.id));
+  if (!ficha) return respuesta({ ok: true });
+  if (ficha.autor !== uid && m.proyecto.dueno !== uid) return respuesta({ error: "Solo puede quitarlo quien lo subió (o quien creó el proyecto)." }, 403);
+  const archivo = tipo === "toma" ? "mp3" : tipo === "partitura" ? ficha.ext : undefined;
+  await borrar([ruta.cosa(pid, tipo, c.id), ...(archivo ? [ruta.cosa(pid, tipo, c.id, archivo)] : [])]);
+  return respuesta({ ok: true });
 }

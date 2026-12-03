@@ -6,6 +6,7 @@
 // En la Mesa va pequeña, arriba a la derecha (`compacta`); en el reproductor, bajo el título.
 
 import { colorDe, iniciales, type EstadoSala, type Persona } from "@/lib/proyectos/sala";
+import type { VistaProyecto } from "./PanelProyecto";
 
 export interface VistaSala {
   gente: Persona[];
@@ -14,11 +15,13 @@ export interface VistaSala {
   aviso: { texto: string; n: number } | null;
   sinSonido: boolean;
   onOir: () => void;
+  /** Las propuestas y las partituras del proyecto (PanelProyecto) */
+  proyecto: VistaProyecto;
 }
 
 const enLista = (nombres: string[]) => (nombres.length < 2 ? nombres.join("") : `${nombres.slice(0, -1).join(", ")} y ${nombres[nombres.length - 1]}`);
 
-export default function SalaProyecto({ sala, compacta = false }: { sala: VistaSala; compacta?: boolean }) {
+export default function SalaProyecto({ sala, compacta = false, onAbrir }: { sala: VistaSala; compacta?: boolean; onAbrir?: () => void }) {
   const otros = sala.gente.filter((p) => !p.yo);
   const texto =
     sala.estado === "fallo"
@@ -30,7 +33,8 @@ export default function SalaProyecto({ sala, compacta = false }: { sala: VistaSa
           : "En directo: aún no ha entrado nadie más";
   return (
     <div className={`sala sala-${sala.estado}${compacta ? " sala-compacta" : ""}`}>
-      <div className="sala-fila" role="status" aria-label={texto} title={compacta ? texto : undefined}>
+      {/* En la Mesa es un botón: abre lo del proyecto (quién está, propuestas y partituras) */}
+      <Fila className="sala-fila" role={onAbrir ? undefined : "status"} aria-label={onAbrir ? `${texto}. Abrir el proyecto` : texto} title={compacta ? texto : undefined} onClick={onAbrir}>
         <span className="sala-luz" aria-hidden="true" />
         {sala.gente.length > 0 && (
           <span className="sala-caras" aria-hidden="true">
@@ -46,7 +50,7 @@ export default function SalaProyecto({ sala, compacta = false }: { sala: VistaSa
             {texto}
           </span>
         )}
-      </div>
+      </Fila>
       {sala.sinSonido && (
         <button type="button" className="sala-oir" onClick={sala.onOir}>
           Toca para oír la sesión
@@ -59,4 +63,9 @@ export default function SalaProyecto({ sala, compacta = false }: { sala: VistaSa
       )}
     </div>
   );
+}
+
+/** La fila: un botón si abre algo, si no un bloque */
+function Fila({ onClick, ...resto }: React.HTMLAttributes<HTMLElement> & { onClick?: () => void }) {
+  return onClick ? <button type="button" {...resto} onClick={onClick} /> : <div {...resto} />;
 }

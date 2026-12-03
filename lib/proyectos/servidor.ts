@@ -6,6 +6,9 @@
 //   proyectos/<pid>/invitaciones/<token>.json las invitaciones (para listarlas)
 //   invitaciones/<token>.json                 la misma invitación (para buscarla por su enlace)
 //   usuarios/<uid>/proyectos/<pid>.json       los proyectos de cada uno (para su lista)
+//   proyectos/<pid>/partituras/<id>.json|.pdf|.jpg…  las partituras (su ficha y el archivo)
+//   proyectos/<pid>/propuestas/<id>.json      lo que propone cada uno en un punto de la canción
+//   proyectos/<pid>/tomas/<id>.json|.mp3      las tomas que comparte cada uno (su ficha y el sonido)
 // Nadie llega a estos archivos desde el navegador: todo pasa por /api/proyectos/* y
 // /api/invitacion/*, que miran quién es y si es del proyecto.
 
@@ -46,6 +49,34 @@ export interface Invitacion {
   usada?: { uid: string; cuando: number };
 }
 
+/** Lo que sube cada uno al proyecto: siempre con quién y cuándo */
+interface DeAlguien {
+  id: string;
+  autor: string;
+  autorNombre: string;
+  creada: number;
+}
+export interface Partitura extends DeAlguien {
+  nombre: string;
+  ext: string;
+  mime: string;
+  bytes: number;
+}
+export interface Propuesta extends DeAlguien {
+  /** En qué punto de la canción (segundos) */
+  segundo: number;
+  texto: string;
+}
+export interface TomaProyecto extends DeAlguien {
+  nombre: string;
+  /** Dónde empieza en la canción (segundos, contados sobre la base sin el retraso del MP3) */
+  desde: number;
+  frames: number;
+  bytes: number;
+}
+export type TipoCosa = "partitura" | "propuesta" | "toma";
+export const CARPETA_COSA: Record<TipoCosa, string> = { partitura: "partituras", propuesta: "propuestas", toma: "tomas" };
+
 /** Las invitaciones valen dos semanas */
 export const DURA_INVITACION = 14 * 24 * 3600 * 1000;
 
@@ -59,12 +90,17 @@ export const ruta = {
   invitacion: (token: string) => `invitaciones/${token}.json`,
   indices: (uid: string) => `usuarios/${uid}/proyectos`,
   indice: (uid: string, pid: string) => `usuarios/${uid}/proyectos/${pid}.json`,
+  cosas: (pid: string, tipo: TipoCosa) => `proyectos/${pid}/${CARPETA_COSA[tipo]}`,
+  cosa: (pid: string, tipo: TipoCosa, id: string, ext = "json") => `proyectos/${pid}/${CARPETA_COSA[tipo]}/${id}.${ext}`,
 };
 
 export const pidValido = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
 export const tokenValido = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{24,64}$/.test(x);
 export const nuevoPid = () => randomUUID();
 export const nuevoToken = () => randomBytes(24).toString("base64url");
+/** Para partituras, propuestas y tomas */
+export const nuevoId = () => randomBytes(9).toString("base64url");
+export const idCosaValido = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{12}$/.test(x);
 
 /** Un texto corto y limpio (nombres de personas y proyectos) */
 export function textoCorto(x: unknown, max = 60): string {
@@ -140,3 +176,25 @@ export async function enlacesBase(pid: string): Promise<Record<string, string>> 
 }
 
 export const caducada = (i: Invitacion) => Date.now() > i.caduca;
+
+/** Los nombres de los archivos de una carpeta (sin subcarpetas) */
+export async function archivosDe(carpeta: string): Promise<{ nombre: string; bytes: number }[]> {
+  const { data, error } = await almacen().list(carpeta, { limit: 1000 });
+  if (error) throw error;
+  return (data ?? []).filter((f) => f.id).map((f) => ({ nombre: f.name, bytes: Number((f.metadata as { size?: number } | null)?.size) || 0 }));
+}
+
+/** Permiso de un solo uso para que el navegador suba un archivo directo al almacén */
+export async function permisoSubida(path: string): Promise<{ path: string; token: string }> {
+  const { data, error } = await almacen().createSignedUploadUrl(path, { upsert: true });
+  if (error || !data) throw error ?? new Error("No se ha podido preparar la subida.");
+  return { path: data.path, token: data.token };
+}
+
+/** Enlaces de una hora para bajar varios archivos (en el mismo orden; null si alguno falta) */
+export async function enlaces(rutas: string[]): Promise<(string | null)[]> {
+  if (rutas.length === 0) return [];
+  const { data, error } = await almacen().createSignedUrls(rutas, 3600);
+  if (error || !data) throw error ?? new Error("Sin enlaces.");
+  return data.map((d) => d.signedUrl || null);
+}

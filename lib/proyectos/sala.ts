@@ -39,7 +39,9 @@ export type Orden =
   | { tipo: "ir"; segundo: number; hora: number }
   /** Por dónde va (del que hace de reloj, mientras suena) */
   | { tipo: "pulso"; segundo: number; hora: number }
-  | { tipo: "ajustes"; ajustes: Compartido };
+  | { tipo: "ajustes"; ajustes: Compartido }
+  /** Alguien ha subido o quitado una partitura, una propuesta o una toma (`aviso`: «ha subido una partitura») */
+  | { tipo: "cambios"; aviso: string };
 
 /** Una orden como llega: de qué aparato y el nombre de quien la ha dado */
 export type Mensaje = Orden & { de: string; quien: string };

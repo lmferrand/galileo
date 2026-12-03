@@ -28,6 +28,9 @@ import { leerFormato, useFormato, type Formato } from "@/lib/pistas/formato";
 import { mantenerPantalla, type BloqueoPantalla } from "@/lib/pantalla";
 import { horaComun, useSala, type Compartido, type Mensaje, type Sala } from "@/lib/proyectos/sala";
 import SalaProyecto, { type VistaSala } from "./SalaProyecto";
+import PanelProyecto, { type VistaProyecto } from "./PanelProyecto";
+import { useCosasProyecto } from "@/lib/proyectos/cosas";
+import { proponer, quitarDelProyecto, subirPartitura, type TipoCosa } from "@/lib/proyectos/cliente";
 
 /** Lo compartido en la sesión de un proyecto, siempre en el mismo orden (para compararlo como texto) */
 const compartidoDe = (a: Compartido): Compartido => ({
@@ -630,6 +633,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         if (Math.abs(t - segundoAhora()) > 0.1) irAqui(t);
         return;
       }
+      case "cambios":
+        // Ha subido o quitado algo: se vuelve a leer lo del proyecto
+        recargarCosas();
+        if (typeof m.aviso === "string") avisar(m, m.aviso.slice(0, 80));
+        return;
       case "ajustes": {
         if (!compartidoValido(m.ajustes, PISTAS.length)) return;
         const que = queHaCambiado(compartido, compartidoDe(m.ajustes));
@@ -639,6 +647,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       }
     }
   };
+  // Las propuestas, las partituras y las tomas del proyecto
+  const { cosas: cosasProyecto, error: errorCosas, recargar: recargarCosas } = useCosasProyecto(pidSala);
   const sala = useSala(pidSala);
   const escucharSala = sala.escuchar;
   useEffect(() => {
@@ -689,8 +699,37 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     return () => clearTimeout(t);
   }, [avisoSala]);
 
+  /** Tras subir o quitar algo: se vuelve a leer y se avisa a los de la sesión */
+  const cambiado = (aviso: string) => {
+    recargarCosas();
+    enviarSala({ tipo: "cambios", aviso });
+  };
+  const QUITADO: Record<TipoCosa, string> = { propuesta: "ha quitado una propuesta", partitura: "ha quitado una partitura", toma: "ha quitado una toma" };
+  const vistaProyecto: VistaProyecto = {
+    cosas: cosasProyecto,
+    error: errorCosas,
+    posicion,
+    onIr: (s) => ir(s),
+    onProponer: async (segundo, texto) => {
+      if (!cancion.proyecto) return;
+      await proponer(cancion.proyecto, segundo, texto);
+      cambiado(`ha propuesto algo en el ${formatoTiempo(segundo)}`);
+    },
+    onSubirPartitura: async (archivo) => {
+      if (!cancion.proyecto) return;
+      await subirPartitura(cancion.proyecto, archivo);
+      cambiado("ha subido una partitura");
+    },
+    onQuitar: async (tipo, id) => {
+      if (!cancion.proyecto) return;
+      await quitarDelProyecto(cancion.proyecto, tipo, id);
+      cambiado(QUITADO[tipo]);
+    },
+  };
+
   // (Solo se enseña con `conSala`)
   const vistaSala: VistaSala = {
+    proyecto: vistaProyecto,
     gente: sala.gente,
     estado: pidSala ? sala.estado : "conectando",
     aviso: avisoSala,
@@ -1028,6 +1067,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                   aria-hidden="true"
                 />
               )}
+              {conSala &&
+                cosasProyecto?.propuestas.map((p) => (
+                  <span key={p.id} className="barra-propuesta" style={{ left: pct(p.segundo) }} title={`${formatoTiempo(p.segundo)}: ${p.texto}`} aria-hidden="true" />
+                ))}
               <BarraTiempo posicion={posicion} duracion={cancion.duracion} cargando={cargando} onIr={ir} />
             </div>
             <div className="tiempos">
@@ -1063,6 +1106,12 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
           </div>
         ) : (
           <>
+            {conSala && (
+              <section className="practica pp-seccion" aria-label="El proyecto">
+                <PanelProyecto proyecto={vistaProyecto} />
+              </section>
+            )}
+
             <section aria-label="Mezclas rápidas">
               <div className="mezclas">
                 {MEZCLAS.map((m) => (

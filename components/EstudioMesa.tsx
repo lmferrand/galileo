@@ -8,13 +8,16 @@
 // Las canciones se eligen en la placa de metal de la grabadora (PlacaCanciones), por carpetas: elegir
 // otra la pone en la Mesa sin salir de ella. Las carpetas se organizan ahí mismo (CarpetasMesa).
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useHorizontal } from "@/lib/horizontal";
 import ConsolaMesa, { type PistasMesa } from "./ConsolaMesa";
 import { usePantallaTumbada } from "@/lib/mesa/tumbada";
 import { usePasoAtras } from "@/lib/atras";
 import Navegacion from "./Navegacion";
 import SalaProyecto, { type VistaSala } from "./SalaProyecto";
+import PanelProyecto from "./PanelProyecto";
+import Hoja from "./Hoja";
+import { colorDe, iniciales } from "@/lib/proyectos/sala";
 import type { Cancion } from "@/lib/pistas/tipos";
 
 /** Para el selector de canciones de la grabadora */
@@ -89,6 +92,10 @@ export default function EstudioMesa({
   // En el móvil, MESA va tumbada desde que se entra (ya en la foto del estudio): se le pide al
   // aparato; en un ordenador o una tableta no se toca nada (lib/mesa/tumbada)
   const tumbada = usePantallaTumbada(!enMarco);
+  // La hoja del proyecto (quién está, propuestas y partituras), desde la pastilla de «en directo»
+  const [verProyecto, setVerProyecto] = useState(false);
+  const cerrarProyecto = useCallback(() => setVerProyecto(false), []);
+  const sala = pistas?.sala;
 
   // Se mide antes de pintar: si no, el primer fotograma sale vacío (negro) y parece que parpadea
   useLayoutEffect(() => {
@@ -120,7 +127,8 @@ export default function EstudioMesa({
   // Escape: en la consola vuelve al estudio (paso a paso, como tocar fuera); en el estudio cierra la Mesa
   useEffect(() => {
     const tecla = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      // (con la hoja del proyecto abierta, Escape solo la cierra a ella)
+      if (e.key !== "Escape" || verProyecto) return;
       if (fase === "consola") {
         if (enMarco) enMarco.alSalir();
         else setFase("volviendo");
@@ -128,7 +136,7 @@ export default function EstudioMesa({
     };
     document.addEventListener("keydown", tecla);
     return () => document.removeEventListener("keydown", tecla);
-  }, [onCerrar, fase, enMarco]);
+  }, [onCerrar, fase, enMarco, verProyecto]);
 
   // El «atrás» del aparato (lib/atras): de la consola al estudio y, si la Mesa se abrió desde Pistas,
   // cerrarla. (En el marco, «atrás» ya cierra el marco entero: lo pone PaginaMesa.)
@@ -237,7 +245,7 @@ export default function EstudioMesa({
         // La barra va dentro de la consola: así la hoja de efectos la tapa
         <div className="estudio-consola">
           {/* Dentro de la consola no hay ✕: se sale hacia atrás (canal → mesa → las dos) y «Salir del estudio» */}
-          <Arriba onEstudio={() => (enMarco ? enMarco.alSalir() : setFase("volviendo"))} sala={pistas?.sala} />
+          <Arriba onEstudio={() => (enMarco ? enMarco.alSalir() : setFase("volviendo"))} sala={sala} onAbrirSala={() => setVerProyecto(true)} />
           <ConsolaMesa tumbada={tumbada} alVerTumbada={alVerTumbada} pistas={pistas} canciones={selector ? { lista: selector.canciones, actual: selector.actual, onElegir: selector.onElegir, onCambiadas: selector.onCambiadas } : undefined} />
         </div>
       ) : pagina ? (
@@ -253,13 +261,29 @@ export default function EstudioMesa({
           )}
         </header>
       ) : (
-        <Arriba onCerrar={onCerrar} sala={pistas?.sala} />
+        <Arriba onCerrar={onCerrar} sala={sala} onAbrirSala={() => setVerProyecto(true)} />
+      )}
+
+      {sala && (
+        <Hoja abierta={verProyecto} titulo="El proyecto" onCerrar={cerrarProyecto}>
+          <ul className="pp-gente" aria-label="En la sesión ahora">
+            {sala.gente.map((p) => (
+              <li key={p.uid}>
+                <span className="sala-cara" style={{ background: colorDe(p.uid) }} aria-hidden="true">
+                  {iniciales(p.nombre)}
+                </span>
+                {p.yo ? `${p.nombre} (tú)` : p.nombre}
+              </li>
+            ))}
+          </ul>
+          <PanelProyecto proyecto={sala.proyecto} />
+        </Hoja>
       )}
     </div>
   );
 }
 
-function Arriba({ onCerrar, onEstudio, sala }: { onCerrar?: () => void; onEstudio?: () => void; sala?: VistaSala }) {
+function Arriba({ onCerrar, onEstudio, sala, onAbrirSala }: { onCerrar?: () => void; onEstudio?: () => void; sala?: VistaSala; onAbrirSala?: () => void }) {
   return (
     <div className="estudio-arriba">
       {onEstudio && (
@@ -271,7 +295,7 @@ function Arriba({ onCerrar, onEstudio, sala }: { onCerrar?: () => void; onEstudi
         </button>
       )}
       {/* La sesión en directo del proyecto: a la derecha (a la izquierda queda «Salir del estudio») */}
-      {sala && <SalaProyecto sala={sala} compacta />}
+      {sala && <SalaProyecto sala={sala} compacta onAbrir={onAbrirSala} />}
       {onCerrar && (
         <button type="button" className="estudio-boton estudio-cerrar" onClick={onCerrar} aria-label="Cerrar la Mesa">
           <svg viewBox="0 0 24 24" aria-hidden="true">
