@@ -1,0 +1,142 @@
+// Solo servidor: los proyectos compartidos (una canción base y los músicos invitados), guardados
+// como archivos JSON en el mismo almacén privado de la nube, un archivo por cosa:
+//   proyectos/<pid>/proyecto.json             el proyecto y su canción base
+//   proyectos/<pid>/base/<pista>.mp3          las 6 pistas de la base (copiadas de la nube del dueño)
+//   proyectos/<pid>/miembros/<uid>.json       cada músico
+//   proyectos/<pid>/invitaciones/<token>.json las invitaciones (para listarlas)
+//   invitaciones/<token>.json                 la misma invitación (para buscarla por su enlace)
+//   usuarios/<uid>/proyectos/<pid>.json       los proyectos de cada uno (para su lista)
+// Nadie llega a estos archivos desde el navegador: todo pasa por /api/proyectos/* y
+// /api/invitacion/*, que miran quién es y si es del proyecto.
+
+import { randomBytes, randomUUID } from "node:crypto";
+import type { User } from "@supabase/supabase-js";
+import { BUCKET, PISTAS_NUBE, supabaseAdmin } from "@/lib/nube/servidor";
+
+export interface CancionBase {
+  nombre: string;
+  duracion: number;
+  frames: number;
+  creada: number;
+}
+export interface Proyecto {
+  id: string;
+  nombre: string;
+  creado: number;
+  dueno: string;
+  cancion: CancionBase;
+}
+export type Rol = "dueno" | "musico";
+export interface Miembro {
+  uid: string;
+  nombre: string;
+  rol: Rol;
+  desde: number;
+}
+export interface Invitacion {
+  token: string;
+  pid: string;
+  proyecto: string;
+  /** Quién invita */
+  de: string;
+  /** Para quién es (lo escribe quien invita; puede ir vacío) */
+  para: string;
+  creada: number;
+  caduca: number;
+  usada?: { uid: string; cuando: number };
+}
+
+/** Las invitaciones valen dos semanas */
+export const DURA_INVITACION = 14 * 24 * 3600 * 1000;
+
+export const ruta = {
+  proyecto: (pid: string) => `proyectos/${pid}/proyecto.json`,
+  base: (pid: string, pista: string) => `proyectos/${pid}/base/${pista}.mp3`,
+  miembros: (pid: string) => `proyectos/${pid}/miembros`,
+  miembro: (pid: string, uid: string) => `proyectos/${pid}/miembros/${uid}.json`,
+  invitacionesDe: (pid: string) => `proyectos/${pid}/invitaciones`,
+  invitacionDe: (pid: string, token: string) => `proyectos/${pid}/invitaciones/${token}.json`,
+  invitacion: (token: string) => `invitaciones/${token}.json`,
+  indices: (uid: string) => `usuarios/${uid}/proyectos`,
+  indice: (uid: string, pid: string) => `usuarios/${uid}/proyectos/${pid}.json`,
+};
+
+export const pidValido = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
+export const tokenValido = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{24,64}$/.test(x);
+export const nuevoPid = () => randomUUID();
+export const nuevoToken = () => randomBytes(24).toString("base64url");
+
+/** Un texto corto y limpio (nombres de personas y proyectos) */
+export function textoCorto(x: unknown, max = 60): string {
+  return typeof x === "string" ? x.replace(/\s+/g, " ").trim().slice(0, max) : "";
+}
+
+/** El nombre con el que se ve a alguien en los proyectos */
+export function nombreDe(u: User): string {
+  const n = textoCorto((u.user_metadata as { nombre?: unknown } | null)?.nombre);
+  return n || (u.email ?? "").split("@")[0] || "Músico";
+}
+
+const almacen = () => supabaseAdmin().storage.from(BUCKET);
+
+export async function leerJson<T>(path: string): Promise<T | null> {
+  const { data } = await almacen().download(path);
+  if (!data) return null;
+  try {
+    return JSON.parse(await data.text()) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function escribirJson(path: string, datos: unknown) {
+  const { error } = await almacen().upload(path, new Blob([JSON.stringify(datos)], { type: "application/json" }), {
+    upsert: true,
+    contentType: "application/json",
+  });
+  if (error) throw error;
+}
+
+/** Los .json de una carpeta (uno por cosa) */
+export async function listarJson<T>(carpeta: string): Promise<T[]> {
+  const { data, error } = await almacen().list(carpeta, { limit: 1000 });
+  if (error) throw error;
+  const nombres = (data ?? []).filter((f) => f.id && f.name.endsWith(".json")).map((f) => f.name);
+  const todos = await Promise.all(nombres.map((n) => leerJson<T>(`${carpeta}/${n}`)));
+  return todos.filter((x): x is Awaited<T> => x !== null) as T[];
+}
+
+export async function borrar(rutas: string[]) {
+  if (rutas.length === 0) return;
+  const { error } = await almacen().remove(rutas);
+  if (error) throw error;
+}
+
+export async function copiar(desde: string, hasta: string) {
+  // Por si ya estaba (al repetir): se quita antes, porque copiar no sobrescribe
+  await almacen().remove([hasta]);
+  const { error } = await almacen().copy(desde, hasta);
+  if (error) throw error;
+}
+
+export const miembroDe = (pid: string, uid: string) => leerJson<Miembro>(ruta.miembro(pid, uid));
+
+/** Mete a alguien en un proyecto (y en su lista de proyectos) */
+export async function anadirMiembro(p: Proyecto, m: Miembro) {
+  await escribirJson(ruta.miembro(p.id, m.uid), m);
+  await escribirJson(ruta.indice(m.uid, p.id), { pid: p.id, desde: m.desde });
+}
+
+/** Enlaces de una hora para bajar las 6 pistas de la base */
+export async function enlacesBase(pid: string): Promise<Record<string, string>> {
+  const rutas = PISTAS_NUBE.map((p) => ruta.base(pid, p));
+  const { data, error } = await almacen().createSignedUrls(rutas, 3600);
+  if (error || !data) throw error ?? new Error("Sin enlaces.");
+  const urls: Record<string, string> = {};
+  data.forEach((d, i) => {
+    if (d.signedUrl) urls[PISTAS_NUBE[i]] = d.signedUrl;
+  });
+  return urls;
+}
+
+export const caducada = (i: Invitacion) => Date.now() > i.caduca;

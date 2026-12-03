@@ -5,6 +5,7 @@ import Navegacion from "./Navegacion";
 import Reproduccion from "./Reproduccion";
 import FondoEstudio from "./FondoEstudio";
 import Nube from "./Nube";
+import Proyectos from "./Proyectos";
 import Hoja from "./Hoja";
 import EstudioEncargos from "./EstudioEncargos";
 import ParaTocar from "./ParaTocar";
@@ -71,7 +72,16 @@ export default function Pistas() {
   const entradaZip = useRef<HTMLInputElement>(null);
   const entrada = useRef<HTMLInputElement>(null);
   // Hoja abierta: la nube o la ayuda (antes eran una tarjeta y párrafos en la pantalla)
-  const [hoja, setHoja] = useState<"nube" | "ayuda" | "tocar" | "repertorio" | null>(null);
+  const [hoja, setHoja] = useState<"nube" | "ayuda" | "tocar" | "repertorio" | "proyectos" | null>(null);
+  // Al volver de aceptar una invitación (/pistas?proyecto=…): se abre ese proyecto
+  const [proyectoAlEntrar, setProyectoAlEntrar] = useState<string | null>(null);
+  useEffect(() => {
+    const pid = new URLSearchParams(location.search).get("proyecto");
+    if (!pid) return;
+    history.replaceState(null, "", location.pathname);
+    setProyectoAlEntrar(pid);
+    setHoja("proyectos");
+  }, []);
   // El repertorio que se está tocando en directo (modo escenario)
   const [directo, setDirecto] = useState<TipoRepertorio | null>(null);
   const cerrarHoja = useCallback(() => setHoja(null), []);
@@ -374,6 +384,21 @@ export default function Pistas() {
             <span>Ayuda</span>
           </button>
         </div>
+        {/* Proyectos con otros músicos: una canción base y cada uno graba su parte */}
+        <button type="button" className="bloque-ancho" onClick={() => setHoja("proyectos")}>
+          <svg className="icono" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="8" cy="8.5" r="3" />
+            <circle cx="16.5" cy="9.5" r="2.5" />
+            <path d="M2.5 19c.6-3.3 2.8-5 5.5-5s4.9 1.7 5.5 5M13.5 14.6c.9-.7 1.9-1.1 3-1.1 2.3 0 4 1.5 4.5 4.5" />
+          </svg>
+          <span className="bloque-ancho-textos">
+            <span>Proyectos</span>
+            <small>Invita a otros músicos y grabad juntos</small>
+          </span>
+          <svg className="bloque-ancho-flecha" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
         {/* Canciones libres ya separadas, por estilos, para tocar encima */}
         <button type="button" className="bloque-ancho" onClick={() => setHoja("tocar")}>
           <IconoPua />
@@ -445,6 +470,28 @@ export default function Pistas() {
             </span>
           </button>
         </div>
+      </Hoja>
+
+      <Hoja
+        abierta={hoja === "proyectos"}
+        titulo="Proyectos"
+        onCerrar={() => {
+          setHoja(null);
+          setProyectoAlEntrar(null);
+        }}
+      >
+        {canciones !== null && hoja === "proyectos" && (
+          <Proyectos
+            canciones={canciones}
+            abrirPid={proyectoAlEntrar}
+            onCambio={recargar}
+            onAbrir={(c) => {
+              setHoja(null);
+              setProyectoAlEntrar(null);
+              setAbierta(c);
+            }}
+          />
+        )}
       </Hoja>
 
       <Hoja abierta={hoja === "nube"} titulo="Tu nube" onCerrar={cerrarHoja}>

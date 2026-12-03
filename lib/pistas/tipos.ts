@@ -46,6 +46,8 @@ export interface Cancion {
   nube?: boolean;
   /** Su grupo en el selector de pistas (artista, álbum, proyecto…); sin poner, uno automático (lib/pistas/grupos). */
   grupo?: string;
+  /** Es la canción base de un proyecto compartido (su id en la nube) */
+  proyecto?: string;
   /** Tus tomas añadidas a la canción (su audio va aparte, en el almacén del aparato) */
   tomas?: TomaCancion[];
 }

@@ -37,7 +37,7 @@ export async function salir() {
   await nube().auth.signOut();
 }
 
-async function llamar<T>(ruta: string, cuerpo?: unknown): Promise<T> {
+export async function llamar<T>(ruta: string, cuerpo?: unknown): Promise<T> {
   const sesion = await sesionActual();
   if (!sesion) throw new Error("Entra con tu cuenta para usar la nube.");
   const res = await fetch(ruta, {

@@ -1,0 +1,158 @@
+"use client";
+
+// Lo que ve quien abre su enlace de invitación (/invitacion?t=…): quién le invita y a qué proyecto.
+// Si no tiene cuenta, la crea aquí mismo (nombre, correo y contraseña); si ya la tiene, entra.
+// Después va a Pistas con el proyecto abierto.
+
+import { useEffect, useState } from "react";
+import { entrar, sesionActual } from "@/lib/nube/cliente";
+import { aceptarInvitacion, verInvitacion, type InfoInvitacion } from "@/lib/proyectos/cliente";
+
+type Modo = "nueva" | "entrar";
+
+export default function Invitacion() {
+  const [token, setToken] = useState<string | null>(null);
+  const [info, setInfo] = useState<InfoInvitacion | null>(null);
+  const [correoSesion, setCorreoSesion] = useState<string | null>(null);
+  const [modo, setModo] = useState<Modo>("nueva");
+  const [nombre, setNombre] = useState("");
+  const [correo, setCorreo] = useState("");
+  const [clave, setClave] = useState("");
+  const [haciendo, setHaciendo] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fallo, setFallo] = useState<string | null>(null);
+
+  useEffect(() => {
+    const t = new URLSearchParams(location.search).get("t");
+    if (!t) {
+      setFallo("A este enlace le falta un trozo: vuelve a abrir el que te mandaron.");
+      return;
+    }
+    setToken(t);
+    verInvitacion(t)
+      .then((i) => {
+        setInfo(i);
+        // Sin la nota de quien invita: «Marta (bajo)» → «Marta»
+        setNombre(i.para.replace(/\s*\(.*\)\s*$/, ""));
+      })
+      .catch((e) => setFallo((e as Error).message));
+    sesionActual().then((s) => setCorreoSesion(s?.user.email ?? null));
+  }, []);
+
+  const irAlProyecto = (pid: string) => {
+    location.href = `/pistas?proyecto=${pid}`;
+  };
+
+  const aceptar = async () => {
+    if (!token) return;
+    setHaciendo(true);
+    setError(null);
+    try {
+      if (correoSesion) {
+        irAlProyecto((await aceptarInvitacion(token)).pid);
+      } else if (modo === "entrar") {
+        await entrar(correo, clave);
+        irAlProyecto((await aceptarInvitacion(token)).pid);
+      } else {
+        const r = await aceptarInvitacion(token, { nombre, correo, contrasena: clave });
+        await entrar(correo, clave);
+        irAlProyecto(r.pid);
+      }
+    } catch (e) {
+      const err = e as Error & { existe?: boolean };
+      if (err.existe) setModo("entrar");
+      setError(err.message);
+      setHaciendo(false);
+    }
+  };
+
+  return (
+    <main className="invitacion">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img className="invitacion-logo" src="/logo-galileo-disco.webp" alt="Galileo" width={380} height={128} />
+      <section className="tarjeta nube invitacion-tarjeta">
+        {fallo ? (
+          <>
+            <p className="nube-titulo">No se puede abrir la invitación</p>
+            <p className="nube-texto">{fallo}</p>
+          </>
+        ) : !info ? (
+          <p className="nube-texto suave">Abriendo la invitación…</p>
+        ) : info.usada && !correoSesion ? (
+          <>
+            <p className="nube-titulo">Esta invitación ya se ha usado</p>
+            <p className="nube-texto">Si eres tú quien la usó, entra en Galileo con tu cuenta y abre «Proyectos» en Pistas. Si no, pide otra a {info.de}.</p>
+            <a className="boton-secundario ancho" href="/pistas">
+              Ir a Galileo
+            </a>
+          </>
+        ) : info.caducada ? (
+          <>
+            <p className="nube-titulo">Esta invitación ha caducado</p>
+            <p className="nube-texto">Pide otra a {info.de}.</p>
+          </>
+        ) : (
+          <>
+            <p className="invitacion-de">{info.de} te invita a su proyecto</p>
+            <p className="nube-titulo invitacion-proyecto">{info.proyecto}</p>
+            <p className="nube-texto">
+              Canción base: {info.cancion}. Podrás bajarla a tu móvil u ordenador, grabar tu parte encima y escuchar lo que graban los demás.
+            </p>
+            <form
+              className="nube-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void aceptar();
+              }}
+            >
+              {correoSesion ? (
+                <p className="nube-texto">Has entrado como {correoSesion}.</p>
+              ) : (
+                <>
+                  <p className="proyectos-sub">{modo === "nueva" ? "Crea tu cuenta de Galileo" : "Entra con tu cuenta de Galileo"}</p>
+                  {modo === "nueva" && (
+                    <label className="campo">
+                      <span>Tu nombre (lo verán los demás)</span>
+                      <input value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={60} required autoComplete="name" />
+                    </label>
+                  )}
+                  <label className="campo">
+                    <span>Correo</span>
+                    <input type="email" value={correo} onChange={(e) => setCorreo(e.target.value)} required autoComplete={modo === "nueva" ? "email" : "username"} />
+                  </label>
+                  <label className="campo">
+                    <span>{modo === "nueva" ? "Contraseña (8 letras o números como mínimo)" : "Contraseña"}</span>
+                    <input
+                      type="password"
+                      value={clave}
+                      onChange={(e) => setClave(e.target.value)}
+                      required
+                      minLength={modo === "nueva" ? 8 : undefined}
+                      autoComplete={modo === "nueva" ? "new-password" : "current-password"}
+                    />
+                  </label>
+                </>
+              )}
+              <button type="submit" className="boton-principal ancho" disabled={haciendo}>
+                {haciendo ? "Entrando en el proyecto…" : correoSesion ? "Entrar en el proyecto" : modo === "nueva" ? "Crear mi cuenta y entrar" : "Entrar en el proyecto"}
+              </button>
+              {error && <p className="nube-error">{error}</p>}
+              {!correoSesion && (
+                <button
+                  type="button"
+                  className="boton-texto suave"
+                  onClick={() => {
+                    setModo(modo === "nueva" ? "entrar" : "nueva");
+                    setError(null);
+                  }}
+                >
+                  {modo === "nueva" ? "Ya tengo cuenta en Galileo" : "No tengo cuenta: crearla"}
+                </button>
+              )}
+            </form>
+          </>
+        )}
+      </section>
+    </main>
+  );
+}
