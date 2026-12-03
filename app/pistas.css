@@ -2630,3 +2630,290 @@ button.sala-fila:focus-visible {
   font-size: 16px;
   color: var(--texto);
 }
+
+/* ---------- La videollamada del proyecto (components/Llamada) ---------- */
+/* Para entrar: junto a la luz de «en directo» */
+.sala-llamar {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 13px;
+  border: 1px solid rgba(217, 178, 106, 0.45);
+  border-radius: 99px;
+  background: rgba(29, 16, 12, 0.6);
+  color: var(--laton-claro);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sala-llamar svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+}
+.sala-llamar.hay {
+  background: var(--laton);
+  border-color: var(--laton);
+  color: #1d100c;
+}
+.sala-llamar:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.sala-llamar:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 2px;
+}
+/* La pastilla y el botón de la videollamada, en la misma línea */
+.sala-linea {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: inherit;
+  gap: 6px;
+  max-width: 100%;
+}
+.sala-compacta .sala-linea {
+  flex-wrap: nowrap;
+}
+.sala-compacta .sala-llamar {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  justify-content: center;
+}
+/* Quien está en la llamada lleva un puntito verde en su cara */
+.sala-cara.en-llamada {
+  position: relative;
+}
+.sala-cara.en-llamada::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #7fd8a8;
+  border: 2px solid #1d100c;
+}
+
+.llamada {
+  --arriba: calc(env(safe-area-inset-top, 0px) + 64px);
+  position: fixed;
+  top: var(--arriba);
+  left: max(10px, env(safe-area-inset-left, 0px));
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.llamada > * {
+  pointer-events: auto;
+}
+/* Donde la dejaste (sin salirse de la pantalla aunque gire o se haga más pequeña) */
+.llamada.movida {
+  --arriba: clamp(4px, var(--y), calc(100dvh - 90px));
+  top: var(--arriba);
+  left: clamp(4px, var(--x), calc(100vw - 112px));
+}
+.llamada-ventanas {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  /* Los mandos (arriba) siempre a la vista: las ventanitas, en lo que quede de pantalla */
+  order: 1;
+  max-height: calc(100dvh - var(--arriba) - 84px);
+  overflow-y: auto;
+  /* (se arrastran: que el dedo no mueva la página) */
+  touch-action: none;
+}
+.llamada.oculta .llamada-ventanas {
+  display: none;
+}
+.llamada-ventana {
+  position: relative;
+  display: block;
+  width: 104px;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgba(240, 226, 204, 0.22);
+  border-radius: 12px;
+  background: #140b08;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition:
+    width 200ms ease,
+    box-shadow 150ms ease;
+}
+.llamada-ventana.grande {
+  width: min(260px, calc(100vw - 30px));
+}
+.llamada-ventana.hablando {
+  box-shadow:
+    0 0 0 2px var(--laton-claro),
+    0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.llamada-ventana:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 2px;
+}
+.llamada-ventana video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+/* Tu imagen, como en un espejo */
+.llamada-ventana.yo video {
+  transform: scaleX(-1);
+}
+.llamada-ventana video.sin-imagen {
+  visibility: hidden;
+}
+.llamada-cara {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+}
+.llamada-nombre {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: calc(100% - 8px);
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(20, 11, 8, 0.72);
+  color: #f3e8d6;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.llamada-icono-pequeno {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--peligro);
+}
+.llamada-estado {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  right: 4px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(20, 11, 8, 0.72);
+  color: var(--laton-claro);
+  font-size: 10px;
+  text-align: center;
+}
+.llamada-mandos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 104px;
+}
+.llamada-mando {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid rgba(240, 226, 204, 0.22);
+  border-radius: 50%;
+  background: rgba(29, 16, 12, 0.85);
+  color: #f3e8d6;
+  cursor: pointer;
+}
+.llamada-mando svg {
+  width: 18px;
+  height: 18px;
+}
+.llamada-mando[aria-pressed="true"] {
+  color: var(--peligro);
+  border-color: rgba(240, 138, 114, 0.55);
+}
+.llamada-mando:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.llamada-mando.colgar {
+  background: #c4452f;
+  border-color: #c4452f;
+  color: #fff;
+}
+.llamada-mando:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 2px;
+}
+/* Te llaman: arriba, en el centro */
+.llamada-invita {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  left: 50%;
+  z-index: 95;
+  width: min(360px, calc(100vw - 24px));
+  transform: translateX(-50%);
+  padding: 14px 16px 12px;
+  border: 1px solid rgba(217, 178, 106, 0.4);
+  border-radius: 16px;
+  background: #2a1711;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+  color: #f3e8d6;
+  animation: llamada-entra 220ms ease-out;
+}
+.llamada-invita p {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+.llamada-invita-botones {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.llamada-entrar {
+  height: 38px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 99px;
+  background: var(--laton);
+  color: #1d100c;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+@keyframes llamada-entra {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -10px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .llamada-invita {
+    animation: none;
+  }
+  .llamada-ventana {
+    transition: none;
+  }
+}

@@ -1,0 +1,356 @@
+// La videollamada de un proyecto: los que tienen abierta la canción se ven y se oyen (hasta 4 o 5),
+// con conexiones directas de aparato a aparato (WebRTC, sin servidor de vídeo: gratis). Se avisan por
+// el canal de la sesión en directo (lib/proyectos/sala): quién está en la llamada va en su presencia
+// y las señales para conectarse, a cada aparato. De cada pareja ofrece la conexión el aparato de id
+// menor: así no se cruzan dos ofertas.
+//
+// El micro va tal cual (con el quitaecos del navegador), nunca pasado por el audio de la app. El vídeo
+// es pequeño (320×240, 15 imágenes por segundo): son ventanitas. Al dejar la pantalla (otra pestaña,
+// otra canción) se sale de la llamada y se apagan cámara y micro.
+
+import { useEffect, useRef, useState } from "react";
+import { sesionActual } from "@/lib/nube/cliente";
+import type { Aparato, EnLlamada, EstadoSala, MensajeLlamada, SenalLlamada } from "./sala";
+
+const STUN: RTCIceServer[] = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
+const AUDIO: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+const VIDEO: MediaTrackConstraints = { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15, max: 20 }, facingMode: "user" };
+/** Lo que gasta como mucho el vídeo que mandas a cada uno */
+const VIDEO_BPS = 300_000;
+
+async function servidoresIce(): Promise<RTCIceServer[]> {
+  try {
+    const s = await sesionActual();
+    const r = await fetch("/api/ice", { method: "POST", headers: s ? { Authorization: `Bearer ${s.access_token}` } : {} });
+    const d = (await r.json()) as { iceServers?: RTCIceServer[] };
+    return d.iceServers?.length ? d.iceServers : STUN;
+  } catch {
+    return STUN;
+  }
+}
+
+export type EstadoConexion = "conectando" | "bien" | "fallo";
+
+/** Una ventanita: tú o cada uno de los demás aparatos de la llamada */
+export interface Ventana {
+  aparato: string;
+  uid: string;
+  nombre: string;
+  yo: boolean;
+  stream: MediaStream | null;
+  mic: boolean;
+  cam: boolean;
+  estado: EstadoConexion;
+  hablando: boolean;
+}
+
+interface Conexion {
+  pc: RTCPeerConnection;
+  ofrezco: boolean;
+  /** Candidatos del otro que llegan antes que su descripción */
+  esperando: RTCIceCandidateInit[];
+  /** Los míos, que salen juntos cada poco */
+  salida: RTCIceCandidateInit[];
+  t: ReturnType<typeof setTimeout> | null;
+}
+
+interface Entrada {
+  stream: MediaStream;
+  ice: RTCIceServer[];
+}
+
+/** Lo que la llamada necesita de la sala (useSala) */
+export interface SalaLlamada {
+  pid: string | null;
+  estado: EstadoSala;
+  aparatos: Aparato[];
+  enviarLlamada: (s: SenalLlamada) => void;
+  escucharLlamada: (f: (m: MensajeLlamada) => void) => void;
+  ponerLlamada: (l: EnLlamada | null) => void;
+}
+
+const viva = (e: Entrada) => e.stream.getTracks().some((t) => t.readyState === "live");
+
+export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlamada, ponerLlamada }: SalaLlamada) {
+  const [entrada, setEntrada] = useState<Entrada | null>(null);
+  const [entrando, setEntrando] = useState(false);
+  const [mic, setMic] = useState(true);
+  const [cam, setCam] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [remotos, setRemotos] = useState<Record<string, { stream: MediaStream | null; estado: EstadoConexion }>>({});
+  const [hablando, setHablando] = useState("");
+  const [invitacion, setInvitacion] = useState<{ quien: string; n: number } | null>(null);
+  const conexiones = useRef(new Map<string, Conexion>());
+  /** La entrada con la que se está de verdad en la llamada (null al salir o al dejar la pantalla) */
+  const activa = useRef<Entrada | null>(null);
+
+  const yo = aparatos.find((a) => a.yo) ?? null;
+  const miAparato = yo?.aparato ?? null;
+  const enSala = estado === "directo";
+
+  const ponerRemoto = (ap: string, cambio: Partial<{ stream: MediaStream | null; estado: EstadoConexion }>) =>
+    setRemotos((r) => ({ ...r, [ap]: { stream: r[ap]?.stream ?? null, estado: r[ap]?.estado ?? "conectando", ...cambio } }));
+
+  const limitarVideo = (pc: RTCPeerConnection) => {
+    for (const s of pc.getSenders()) {
+      if (s.track?.kind !== "video") continue;
+      const p = s.getParameters();
+      if (!p.encodings?.length) continue;
+      p.encodings[0].maxBitrate = VIDEO_BPS;
+      void s.setParameters(p).catch(() => undefined);
+    }
+  };
+
+  const cerrar = (ap: string) => {
+    const c = conexiones.current.get(ap);
+    if (!c) return;
+    if (c.t) clearTimeout(c.t);
+    c.pc.close();
+    conexiones.current.delete(ap);
+  };
+
+  const crear = (ap: string, ofrezco: boolean, e: Entrada): Conexion => {
+    const pc = new RTCPeerConnection({ iceServers: e.ice });
+    const c: Conexion = { pc, ofrezco, esperando: [], salida: [], t: null };
+    conexiones.current.set(ap, c);
+    pc.onicecandidate = (ev) => {
+      if (!ev.candidate) return;
+      c.salida.push(ev.candidate.toJSON());
+      c.t ??= setTimeout(() => {
+        c.t = null;
+        const ice = c.salida.splice(0);
+        if (ice.length && conexiones.current.get(ap) === c) enviarLlamada({ tipo: "ice", para: ap, ice });
+      }, 150);
+    };
+    pc.ontrack = (ev) => {
+      if (conexiones.current.get(ap) === c) ponerRemoto(ap, { stream: ev.streams[0] ?? new MediaStream([ev.track]) });
+    };
+    pc.onconnectionstatechange = () => {
+      if (conexiones.current.get(ap) !== c) return;
+      const s = pc.connectionState;
+      if (s === "connected") {
+        ponerRemoto(ap, { estado: "bien" });
+        limitarVideo(pc);
+      } else if (s === "failed") {
+        // Se vuelve a buscar camino (solo al fallar: «disconnected» se arregla solo)
+        ponerRemoto(ap, { estado: "fallo" });
+        if (c.ofrezco) void ofrecer(ap, true);
+      }
+    };
+    return c;
+  };
+
+  const soltar = async (c: Conexion) => {
+    for (const i of c.esperando.splice(0)) await c.pc.addIceCandidate(i).catch(() => undefined);
+  };
+
+  const ofrecer = async (ap: string, reinicio = false) => {
+    const e = activa.current;
+    if (!e) return;
+    let c = conexiones.current.get(ap);
+    if (!c) {
+      c = crear(ap, true, e);
+      for (const t of e.stream.getTracks()) c.pc.addTrack(t, e.stream);
+      // Sin cámara (o sin micro), igualmente se recibe la de los demás
+      if (!e.stream.getAudioTracks().length) c.pc.addTransceiver("audio", { direction: "recvonly" });
+      if (!e.stream.getVideoTracks().length) c.pc.addTransceiver("video", { direction: "recvonly" });
+    }
+    const pc = c.pc;
+    try {
+      await pc.setLocalDescription(await pc.createOffer(reinicio ? { iceRestart: true } : undefined));
+      if (conexiones.current.get(ap) === c && pc.localDescription) enviarLlamada({ tipo: "sdp", para: ap, sdp: pc.localDescription.toJSON() });
+    } catch {
+      /* se vuelve a probar si cambia quién está */
+    }
+  };
+
+  const recibir = async (m: MensajeLlamada) => {
+    if (m.tipo === "llamo") {
+      if (!activa.current && miAparato && m.para.includes(miAparato)) setInvitacion({ quien: m.quien, n: Date.now() });
+      return;
+    }
+    const e = activa.current;
+    if (!e || m.para !== miAparato) return;
+    const ap = m.de;
+    if (m.tipo === "ice") {
+      const c = conexiones.current.get(ap);
+      if (!c) return;
+      if (c.pc.remoteDescription) for (const i of m.ice) await c.pc.addIceCandidate(i).catch(() => undefined);
+      else c.esperando.push(...m.ice);
+      return;
+    }
+    let c = conexiones.current.get(ap);
+    try {
+      if (m.sdp.type === "offer") {
+        const nueva = !c;
+        if (!c) c = crear(ap, false, e);
+        const pc = c.pc;
+        await pc.setRemoteDescription(m.sdp);
+        // (después de su oferta: así van por los mismos canales que abre él)
+        if (nueva) for (const t of e.stream.getTracks()) pc.addTrack(t, e.stream);
+        await soltar(c);
+        await pc.setLocalDescription(await pc.createAnswer());
+        if (conexiones.current.get(ap) === c && pc.localDescription) enviarLlamada({ tipo: "sdp", para: ap, sdp: pc.localDescription.toJSON() });
+      } else if (c && c.pc.signalingState === "have-local-offer") {
+        await c.pc.setRemoteDescription(m.sdp);
+        await soltar(c);
+      }
+    } catch {
+      /* esa conexión no sale: se ve en su ventanita («Conectando…») */
+    }
+  };
+  useEffect(() => {
+    escucharLlamada((m) => void recibir(m));
+  });
+
+  // Estar en la llamada: hasta salir, cambiar de canción o dejar la pantalla
+  useEffect(() => {
+    if (!entrada) return;
+    if (!pid || !viva(entrada)) {
+      // (se apagó al dejar la pantalla, o ya no hay sesión: fuera de la llamada)
+      for (const t of entrada.stream.getTracks()) t.stop();
+      const t = setTimeout(() => setEntrada(null));
+      return () => clearTimeout(t);
+    }
+    activa.current = entrada;
+    const mapa = conexiones.current;
+    return () => {
+      activa.current = null;
+      for (const c of mapa.values()) {
+        if (c.t) clearTimeout(c.t);
+        c.pc.close();
+      }
+      mapa.clear();
+      for (const t of entrada.stream.getTracks()) t.stop();
+      ponerLlamada(null);
+    };
+  }, [entrada, pid, ponerLlamada]);
+
+  // Que los demás sepan que estás (y con qué)
+  useEffect(() => {
+    if (entrada && pid && enSala && viva(entrada)) ponerLlamada({ mic, cam });
+  }, [entrada, pid, enSala, mic, cam, ponerLlamada]);
+
+  // Conectar con los que están en la llamada (y soltar a los que se van)
+  const otros = aparatos
+    .filter((a) => !a.yo && a.llamada)
+    .map((a) => a.aparato)
+    .sort()
+    .join(" ");
+  useEffect(() => {
+    if (!activa.current || !miAparato) return;
+    const quedan = new Set(otros ? otros.split(" ") : []);
+    const idos = [...conexiones.current.keys()].filter((ap) => !quedan.has(ap));
+    for (const ap of idos) cerrar(ap);
+    for (const ap of quedan) if (!conexiones.current.has(ap) && miAparato < ap) void ofrecer(ap);
+    if (!idos.length) return;
+    const t = setTimeout(() =>
+      setRemotos((r) => {
+        const n = { ...r };
+        for (const ap of idos) delete n[ap];
+        return n;
+      }),
+    );
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entrada, pid, miAparato, otros]);
+
+  // Quién habla: su ventanita se ilumina
+  useEffect(() => {
+    if (!entrada) return;
+    const t = setInterval(() => {
+      const quien: string[] = [];
+      for (const [ap, c] of conexiones.current) {
+        const r = c.pc.getReceivers().find((x) => x.track?.kind === "audio");
+        if ((r?.getSynchronizationSources?.()[0]?.audioLevel ?? 0) > 0.04) quien.push(ap);
+      }
+      const k = quien.sort().join(" ");
+      setHablando((h) => (h === k ? h : k));
+    }, 300);
+    return () => clearInterval(t);
+  }, [entrada]);
+
+  // Una llamada que no contestas se va sola
+  useEffect(() => {
+    if (!invitacion) return;
+    const t = setTimeout(() => setInvitacion(null), 30_000);
+    return () => clearTimeout(t);
+  }, [invitacion]);
+
+  const entrar = async () => {
+    if (entrando || entrada || !pid) return;
+    setError(null);
+    setInvitacion(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("Este navegador no deja usar la cámara ni el micro.");
+      return;
+    }
+    setEntrando(true);
+    // Con cámara si se puede; si no (no hay, o no la deja), solo con el micro
+    let stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO, video: VIDEO }).catch(() => null);
+    stream ??= await navigator.mediaDevices.getUserMedia({ audio: AUDIO }).catch(() => null);
+    if (!stream) {
+      setEntrando(false);
+      setError("Sin permiso para el micro: dale permiso en el navegador para entrar en la videollamada.");
+      return;
+    }
+    const ice = await servidoresIce();
+    setEntrando(false);
+    setRemotos({});
+    setMic(true);
+    setCam(stream.getVideoTracks().length > 0);
+    setEntrada({ stream, ice });
+  };
+  const alternarMic = () => {
+    if (!entrada) return;
+    for (const t of entrada.stream.getAudioTracks()) t.enabled = !mic;
+    setMic(!mic);
+  };
+  const alternarCam = () => {
+    if (!entrada || !entrada.stream.getVideoTracks().length) return;
+    for (const t of entrada.stream.getVideoTracks()) t.enabled = !cam;
+    setCam(!cam);
+  };
+  const porInvitar = aparatos.filter((a) => !a.yo && !a.llamada).map((a) => a.aparato);
+  const invitar = () => {
+    if (porInvitar.length) enviarLlamada({ tipo: "llamo", para: porInvitar });
+  };
+
+  const ventanas: Ventana[] = entrada
+    ? [
+        { aparato: miAparato ?? "yo", uid: yo?.uid ?? "", nombre: yo?.nombre ?? "", yo: true, stream: entrada.stream, mic, cam, estado: "bien", hablando: false },
+        ...aparatos
+          .filter((a) => !a.yo && a.llamada)
+          .map((a) => ({
+            aparato: a.aparato,
+            uid: a.uid,
+            nombre: a.nombre,
+            yo: false,
+            stream: remotos[a.aparato]?.stream ?? null,
+            mic: !!a.llamada?.mic,
+            cam: !!a.llamada?.cam,
+            estado: remotos[a.aparato]?.estado ?? "conectando",
+            hablando: hablando.split(" ").includes(a.aparato),
+          })),
+      ]
+    : [];
+
+  return {
+    dentro: !!entrada,
+    entrando,
+    error,
+    ventanas,
+    mic,
+    cam,
+    tieneCam: !!entrada && entrada.stream.getVideoTracks().length > 0,
+    /** Los que están en la sesión pero no en la llamada (para llamarles) */
+    porInvitar: porInvitar.length,
+    invitacion,
+    entrar,
+    salir: () => setEntrada(null),
+    alternarMic,
+    alternarCam,
+    invitar,
+    rechazar: () => setInvitacion(null),
+  };
+}

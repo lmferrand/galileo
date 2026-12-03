@@ -29,10 +29,12 @@ import { leerFormato, useFormato, type Formato } from "@/lib/pistas/formato";
 import { mantenerPantalla, type BloqueoPantalla } from "@/lib/pantalla";
 import { horaComun, useSala, type Compartido, type Mensaje, type Sala } from "@/lib/proyectos/sala";
 import SalaProyecto, { type VistaSala } from "./SalaProyecto";
+import Llamada, { type VistaLlamada } from "./Llamada";
 import PanelProyecto, { type VistaProyecto } from "./PanelProyecto";
 import { useCosasProyecto } from "@/lib/proyectos/cosas";
 import { proponer, quitarDelProyecto, subirPartitura, type CosasProyecto, type TipoCosa } from "@/lib/proyectos/cliente";
 import { bajarToma, compartirToma } from "@/lib/proyectos/tomas";
+import { useLlamada } from "@/lib/proyectos/llamada";
 
 /** Lo compartido en la sesión de un proyecto, siempre en el mismo orden (para compararlo como texto) */
 const compartidoDe = (a: Compartido): Compartido => ({
@@ -662,6 +664,20 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   });
   const enviarSala = sala.enviar;
   const soyElPrimero = sala.soyElPrimero;
+  // La videollamada del proyecto (va por la misma sala)
+  const llamada = useLlamada({
+    pid: pidSala,
+    estado: sala.estado,
+    aparatos: sala.aparatos,
+    enviarLlamada: sala.enviarLlamada,
+    escucharLlamada: sala.escucharLlamada,
+    ponerLlamada: sala.ponerLlamada,
+  });
+  const vistaLlamada: VistaLlamada = {
+    ...llamada,
+    enLlamada: sala.gente.filter((p) => p.llamada && !p.yo).map((p) => p.nombre),
+    entrar: () => void llamada.entrar(),
+  };
   const enDirecto = pidSala !== null && sala.estado === "directo";
 
   // Lo que cambias tú de lo compartido sale para los demás (lo que llega de ellos, no)
@@ -837,6 +853,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // (Solo se enseña con `conSala`)
   const vistaSala: VistaSala = {
     proyecto: vistaProyecto,
+    llamada: vistaLlamada,
     gente: sala.gente,
     estado: pidSala ? sala.estado : "conectando",
     aviso: avisoSala,
@@ -1515,6 +1532,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
           selector={canciones && onAbrirOtra ? { canciones, actual: cancion.id, onElegir: onAbrirOtra, onCambiadas: onCambiadas ?? (() => undefined) } : undefined}
         />
       )}
+
+      {/* Las ventanitas de la videollamada (encima de todo, también de la Mesa) */}
+      {conSala && (llamada.dentro || llamada.invitacion) && <Llamada llamada={vistaLlamada} />}
     </main>
   );
 }

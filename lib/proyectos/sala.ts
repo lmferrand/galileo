@@ -50,7 +50,33 @@ export interface Persona {
   uid: string;
   nombre: string;
   yo: boolean;
+  /** Está en la videollamada (desde alguno de sus aparatos) */
+  llamada: boolean;
 }
+
+/** En la videollamada: si tiene el micro y la cámara encendidos */
+export interface EnLlamada {
+  mic: boolean;
+  cam: boolean;
+}
+
+/** Cada aparato conectado (una persona puede tener dos): la videollamada va de aparato a aparato */
+export interface Aparato {
+  aparato: string;
+  uid: string;
+  nombre: string;
+  /** Es este aparato */
+  yo: boolean;
+  llamada: EnLlamada | null;
+}
+
+/** Las señales de la videollamada (lib/proyectos/llamada): van por el mismo canal, a un aparato */
+export type SenalLlamada =
+  | { tipo: "sdp"; para: string; sdp: RTCSessionDescriptionInit }
+  | { tipo: "ice"; para: string; ice: RTCIceCandidateInit[] }
+  /** Te llamo: que entren en la videollamada los aparatos `para` */
+  | { tipo: "llamo"; para: string[] };
+export type MensajeLlamada = SenalLlamada & { de: string; quien: string };
 
 export type EstadoSala = "conectando" | "directo" | "fallo";
 
@@ -103,17 +129,31 @@ interface Presente {
   nombre: string;
   /** Hora común a la que entró este aparato */
   desde: number;
+  llamada?: EnLlamada;
 }
 
 const AGRUPAR_MS = 120;
 const VACIA: Persona[] = [];
+const NINGUNO: Aparato[] = [];
 
-function genteDe(estado: Record<string, Presente[]>, miUid: string): Persona[] {
-  const todos = Object.values(estado)
-    .flat()
-    .sort((a, b) => a.desde - b.desde);
+/** Lo último que ha dicho cada aparato de sí mismo (al cambiar, se vuelve a presentar) */
+function aparatosDe(estado: Record<string, Presente[]>, miAparato: string): Aparato[] {
+  return Object.entries(estado)
+    .flatMap(([clave, lista]) => {
+      const p = lista[lista.length - 1];
+      return p ? [{ clave, p }] : [];
+    })
+    .sort((a, b) => a.p.desde - b.p.desde)
+    .map(({ clave, p }) => ({ aparato: clave, uid: p.uid, nombre: p.nombre, yo: clave === miAparato, llamada: p.llamada ?? null }));
+}
+
+function genteDe(aparatos: Aparato[], miUid: string): Persona[] {
   const vistos = new Map<string, Persona>();
-  for (const p of todos) if (!vistos.has(p.uid)) vistos.set(p.uid, { uid: p.uid, nombre: p.nombre, yo: p.uid === miUid });
+  for (const a of aparatos) {
+    const ya = vistos.get(a.uid);
+    if (ya) ya.llamada ||= !!a.llamada;
+    else vistos.set(a.uid, { uid: a.uid, nombre: a.nombre, yo: a.uid === miUid, llamada: !!a.llamada });
+  }
   const lista = [...vistos.values()];
   return [...lista.filter((p) => p.yo), ...lista.filter((p) => !p.yo)];
 }
@@ -124,13 +164,39 @@ function genteDe(estado: Record<string, Presente[]>, miUid: string): Persona[] {
  * pintada: así está siempre al día), con la sala para responder.
  */
 export function useSala(pid: string | null) {
-  const [estado, setEstado] = useState<{ pid: string; gente: Persona[]; estado: EstadoSala } | null>(null);
+  const [estado, setEstado] = useState<{ pid: string; gente: Persona[]; aparatos: Aparato[]; estado: EstadoSala } | null>(null);
   const canal = useRef<RealtimeChannel | null>(null);
   const yo = useRef<{ aparato: string; nombre: string } | null>(null);
   const presentes = useRef<Record<string, Presente[]>>({});
   const receptor = useRef<((m: Mensaje, sala: Sala) => void) | null>(null);
   const escuchar = useCallback((f: (m: Mensaje, sala: Sala) => void) => {
     receptor.current = f;
+  }, []);
+  // La videollamada: sus señales, a su propio receptor, y cómo está este aparato en ella
+  const receptorLlamada = useRef<((m: MensajeLlamada) => void) | null>(null);
+  const escucharLlamada = useCallback((f: (m: MensajeLlamada) => void) => {
+    receptorLlamada.current = f;
+  }, []);
+  const presencia = useRef<{ yo: Presente | null; llamada: EnLlamada | null }>({ yo: null, llamada: null });
+  const presentarse = useCallback(() => {
+    const ch = canal.current;
+    const { yo: p, llamada } = presencia.current;
+    if (!ch || !p) return Promise.resolve();
+    return ch.track(llamada ? { ...p, llamada } : p).then(() => undefined);
+  }, []);
+  /** Entra (con el micro y la cámara como estén) o sale (`null`) de la videollamada: lo ven todos */
+  const ponerLlamada = useCallback(
+    (l: EnLlamada | null) => {
+      presencia.current.llamada = l;
+      void presentarse().catch(() => undefined);
+    },
+    [presentarse],
+  );
+  const enviarLlamada = useCallback((s: SenalLlamada) => {
+    const ch = canal.current;
+    const y = yo.current;
+    if (!ch || !y) return;
+    void ch.send({ type: "broadcast", event: "llamada", payload: { ...s, de: y.aparato, quien: y.nombre } }).catch(() => undefined);
   }, []);
   /** Por tipo de orden: la que espera para salir y cuándo salió la última */
   const agrupadas = useRef(new Map<string, { t: ReturnType<typeof setTimeout> | null; ultimo: number; orden: Orden | null }>());
@@ -185,8 +251,15 @@ export function useSala(pid: string | null) {
     if (!pid) return;
     let vivo = true;
     let ch: RealtimeChannel | null = null;
-    const poner = (cambio: Partial<{ gente: Persona[]; estado: EstadoSala }>) => {
-      if (vivo) setEstado((e) => ({ pid, gente: e?.pid === pid ? e.gente : VACIA, estado: e?.pid === pid ? e.estado : "conectando", ...cambio }));
+    const poner = (cambio: Partial<{ gente: Persona[]; aparatos: Aparato[]; estado: EstadoSala }>) => {
+      if (vivo)
+        setEstado((e) => ({
+          pid,
+          gente: e?.pid === pid ? e.gente : VACIA,
+          aparatos: e?.pid === pid ? e.aparatos : NINGUNO,
+          estado: e?.pid === pid ? e.estado : "conectando",
+          ...cambio,
+        }));
     };
     (async () => {
       const sesion = await sesionActual();
@@ -211,11 +284,16 @@ export function useSala(pid: string | null) {
       ch.on("presence", { event: "sync" }, () => {
         if (!ch) return;
         presentes.current = ch.presenceState<Presente>();
-        poner({ gente: genteDe(presentes.current, uid) });
+        const aparatos = aparatosDe(presentes.current, aparato);
+        poner({ aparatos, gente: genteDe(aparatos, uid) });
       });
       ch.on("broadcast", { event: "orden" }, ({ payload }) => {
         const m = payload as Mensaje;
         if (m && m.de !== aparato) receptor.current?.(m, sala);
+      });
+      ch.on("broadcast", { event: "llamada" }, ({ payload }) => {
+        const m = payload as MensajeLlamada;
+        if (m && m.de !== aparato) receptorLlamada.current?.(m);
       });
       ch.subscribe((s) => {
         if (!vivo || !ch) return;
@@ -223,7 +301,8 @@ export function useSala(pid: string | null) {
           // (también al volver tras un corte: se vuelve a presentar y a pedir cómo va)
           canal.current = ch;
           poner({ estado: "directo" });
-          void ch.track({ uid, nombre: yo.current?.nombre ?? "", desde } satisfies Presente).then(() => enviar({ tipo: "hola" }));
+          presencia.current.yo = { uid, nombre: yo.current?.nombre ?? "", desde };
+          void presentarse().then(() => enviar({ tipo: "hola" }));
         } else if (s === "CHANNEL_ERROR" || s === "TIMED_OUT" || s === "CLOSED") {
           canal.current = null;
           poner({ estado: "fallo" });
@@ -236,21 +315,27 @@ export function useSala(pid: string | null) {
       for (const g of esperando.values()) if (g.t) clearTimeout(g.t);
       esperando.clear();
       presentes.current = {};
+      presencia.current = { yo: null, llamada: null };
       canal.current = null;
       yo.current = null;
       if (ch) void nube().removeChannel(ch);
     };
-  }, [pid, enviar, soyElPrimero]);
+  }, [pid, enviar, soyElPrimero, presentarse]);
 
   const actual = pid && estado?.pid === pid ? estado : null;
   return {
     /** Hay sesión (la canción es de un proyecto) */
     activa: !!pid,
     gente: actual?.gente ?? VACIA,
+    /** Cada aparato conectado, con cómo está en la videollamada */
+    aparatos: actual?.aparatos ?? NINGUNO,
     estado: actual?.estado ?? ("conectando" as EstadoSala),
     enviar,
     soyElPrimero,
     escuchar,
+    enviarLlamada,
+    escucharLlamada,
+    ponerLlamada,
   };
 }
 

@@ -7,6 +7,7 @@
 
 import { colorDe, iniciales, type EstadoSala, type Persona } from "@/lib/proyectos/sala";
 import type { VistaProyecto } from "./PanelProyecto";
+import type { VistaLlamada } from "./Llamada";
 
 export interface VistaSala {
   gente: Persona[];
@@ -17,6 +18,8 @@ export interface VistaSala {
   onOir: () => void;
   /** Las propuestas y las partituras del proyecto (PanelProyecto) */
   proyecto: VistaProyecto;
+  /** La videollamada (components/Llamada) */
+  llamada: VistaLlamada;
 }
 
 const enLista = (nombres: string[]) => (nombres.length < 2 ? nombres.join("") : `${nombres.slice(0, -1).join(", ")} y ${nombres[nombres.length - 1]}`);
@@ -33,24 +36,55 @@ export default function SalaProyecto({ sala, compacta = false, onAbrir }: { sala
           : "En directo: aún no ha entrado nadie más";
   return (
     <div className={`sala sala-${sala.estado}${compacta ? " sala-compacta" : ""}`}>
-      {/* En la Mesa es un botón: abre lo del proyecto (quién está, propuestas y partituras) */}
-      <Fila className="sala-fila" role={onAbrir ? undefined : "status"} aria-label={onAbrir ? `${texto}. Abrir el proyecto` : texto} title={compacta ? texto : undefined} onClick={onAbrir}>
-        <span className="sala-luz" aria-hidden="true" />
-        {sala.gente.length > 0 && (
-          <span className="sala-caras" aria-hidden="true">
-            {sala.gente.map((p) => (
-              <span key={p.uid} className={`sala-cara${p.yo ? " yo" : ""}`} style={{ background: colorDe(p.uid) }} title={p.yo ? `${p.nombre} (tú)` : p.nombre}>
-                {iniciales(p.nombre)}
-              </span>
-            ))}
-          </span>
+      <div className="sala-linea">
+        {/* En la Mesa es un botón: abre lo del proyecto (quién está, propuestas y partituras) */}
+        <Fila className="sala-fila" role={onAbrir ? undefined : "status"} aria-label={onAbrir ? `${texto}. Abrir el proyecto` : texto} title={compacta ? texto : undefined} onClick={onAbrir}>
+          <span className="sala-luz" aria-hidden="true" />
+          {sala.gente.length > 0 && (
+            <span className="sala-caras" aria-hidden="true">
+              {sala.gente.map((p) => (
+                <span
+                  key={p.uid}
+                  className={`sala-cara${p.yo ? " yo" : ""}${p.llamada ? " en-llamada" : ""}`}
+                  style={{ background: colorDe(p.uid) }}
+                  title={`${p.yo ? `${p.nombre} (tú)` : p.nombre}${p.llamada ? ", en la videollamada" : ""}`}
+                >
+                  {iniciales(p.nombre)}
+                </span>
+              ))}
+            </span>
+          )}
+          {!compacta && (
+            <span className="sala-texto" aria-hidden="true">
+              {texto}
+            </span>
+          )}
+        </Fila>
+        {/* Entrar en la videollamada (dentro, los mandos van con las ventanitas) */}
+        {sala.estado === "directo" && !sala.llamada.dentro && (
+          <button
+            type="button"
+            className={`sala-llamar${sala.llamada.enLlamada.length ? " hay" : ""}`}
+            onClick={sala.llamada.entrar}
+            disabled={sala.llamada.entrando}
+            aria-label={sala.llamada.enLlamada.length ? `Entrar en la videollamada con ${enLista(sala.llamada.enLlamada)}` : "Empezar una videollamada"}
+            title={compacta ? "Videollamada" : undefined}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="3" y="7" width="13" height="10" rx="2" />
+              <path d="M16 10.5l5-3v9l-5-3" />
+            </svg>
+            {!compacta && (
+              <span>{sala.llamada.entrando ? "Abriendo la cámara…" : sala.llamada.enLlamada.length ? `Entrar en la videollamada (${enLista(sala.llamada.enLlamada)})` : "Videollamada"}</span>
+            )}
+          </button>
         )}
-        {!compacta && (
-          <span className="sala-texto" aria-hidden="true">
-            {texto}
-          </span>
-        )}
-      </Fila>
+      </div>
+      {sala.llamada.error && (
+        <p className="sala-aviso" role="alert">
+          {sala.llamada.error}
+        </p>
+      )}
       {sala.sinSonido && (
         <button type="button" className="sala-oir" onClick={sala.onOir}>
           Toca para oír la sesión
