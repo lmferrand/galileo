@@ -52,12 +52,16 @@ export interface Persona {
   yo: boolean;
   /** Está en la videollamada (desde alguno de sus aparatos) */
   llamada: boolean;
+  /** Está grabando con REC en la Mesa */
+  grabando: boolean;
 }
 
 /** En la videollamada: si tiene el micro y la cámara encendidos */
 export interface EnLlamada {
   mic: boolean;
   cam: boolean;
+  /** Manda su sonido sin quitaecos (para que se oiga bien un instrumento; con auriculares) */
+  musica?: boolean;
 }
 
 /** Cada aparato conectado (una persona puede tener dos): la videollamada va de aparato a aparato */
@@ -68,6 +72,7 @@ export interface Aparato {
   /** Es este aparato */
   yo: boolean;
   llamada: EnLlamada | null;
+  grabando: boolean;
 }
 
 /** Las señales de la videollamada (lib/proyectos/llamada): van por el mismo canal, a un aparato */
@@ -130,6 +135,7 @@ interface Presente {
   /** Hora común a la que entró este aparato */
   desde: number;
   llamada?: EnLlamada;
+  grabando?: boolean;
 }
 
 const AGRUPAR_MS = 120;
@@ -144,15 +150,17 @@ function aparatosDe(estado: Record<string, Presente[]>, miAparato: string): Apar
       return p ? [{ clave, p }] : [];
     })
     .sort((a, b) => a.p.desde - b.p.desde)
-    .map(({ clave, p }) => ({ aparato: clave, uid: p.uid, nombre: p.nombre, yo: clave === miAparato, llamada: p.llamada ?? null }));
+    .map(({ clave, p }) => ({ aparato: clave, uid: p.uid, nombre: p.nombre, yo: clave === miAparato, llamada: p.llamada ?? null, grabando: !!p.grabando }));
 }
 
 function genteDe(aparatos: Aparato[], miUid: string): Persona[] {
   const vistos = new Map<string, Persona>();
   for (const a of aparatos) {
     const ya = vistos.get(a.uid);
-    if (ya) ya.llamada ||= !!a.llamada;
-    else vistos.set(a.uid, { uid: a.uid, nombre: a.nombre, yo: a.uid === miUid, llamada: !!a.llamada });
+    if (ya) {
+      ya.llamada ||= !!a.llamada;
+      ya.grabando ||= a.grabando;
+    } else vistos.set(a.uid, { uid: a.uid, nombre: a.nombre, yo: a.uid === miUid, llamada: !!a.llamada, grabando: a.grabando });
   }
   const lista = [...vistos.values()];
   return [...lista.filter((p) => p.yo), ...lista.filter((p) => !p.yo)];
@@ -177,13 +185,22 @@ export function useSala(pid: string | null) {
   const escucharLlamada = useCallback((f: (m: MensajeLlamada) => void) => {
     receptorLlamada.current = f;
   }, []);
-  const presencia = useRef<{ yo: Presente | null; llamada: EnLlamada | null }>({ yo: null, llamada: null });
+  const presencia = useRef<{ yo: Presente | null; llamada: EnLlamada | null; grabando: boolean }>({ yo: null, llamada: null, grabando: false });
   const presentarse = useCallback(() => {
     const ch = canal.current;
-    const { yo: p, llamada } = presencia.current;
+    const { yo: p, llamada, grabando } = presencia.current;
     if (!ch || !p) return Promise.resolve();
-    return ch.track(llamada ? { ...p, llamada } : p).then(() => undefined);
+    return ch.track({ ...p, ...(llamada ? { llamada } : {}), ...(grabando ? { grabando } : {}) }).then(() => undefined);
   }, []);
+  /** Estás grabando con REC (o dejas de grabar): lo ven todos */
+  const ponerGrabando = useCallback(
+    (si: boolean) => {
+      if (presencia.current.grabando === si) return;
+      presencia.current.grabando = si;
+      void presentarse().catch(() => undefined);
+    },
+    [presentarse],
+  );
   /** Entra (con el micro y la cámara como estén) o sale (`null`) de la videollamada: lo ven todos */
   const ponerLlamada = useCallback(
     (l: EnLlamada | null) => {
@@ -315,7 +332,7 @@ export function useSala(pid: string | null) {
       for (const g of esperando.values()) if (g.t) clearTimeout(g.t);
       esperando.clear();
       presentes.current = {};
-      presencia.current = { yo: null, llamada: null };
+      presencia.current = { yo: null, llamada: null, grabando: false };
       canal.current = null;
       yo.current = null;
       if (ch) void nube().removeChannel(ch);
@@ -336,6 +353,7 @@ export function useSala(pid: string | null) {
     enviarLlamada,
     escucharLlamada,
     ponerLlamada,
+    ponerGrabando,
   };
 }
 

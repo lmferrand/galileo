@@ -673,6 +673,16 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     escucharLlamada: sala.escucharLlamada,
     ponerLlamada: sala.ponerLlamada,
   });
+  // Grabas con REC en la Mesa: lo ven todos; al acabar, el micro de la llamada vuelve si lo perdió
+  const ponerGrabando = sala.ponerGrabando;
+  const revisarMicro = llamada.revisarMicro;
+  const alGrabar = useCallback(
+    (si: boolean) => {
+      ponerGrabando(si);
+      if (!si) revisarMicro();
+    },
+    [ponerGrabando, revisarMicro],
+  );
   const vistaLlamada: VistaLlamada = {
     ...llamada,
     enLlamada: sala.gente.filter((p) => p.llamada && !p.yo).map((p) => p.nombre),
@@ -1053,6 +1063,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     },
     pararToma: () => rep.current?.pararToma(),
     sala: conSala ? vistaSala : undefined,
+    alGrabar: conSala ? alGrabar : undefined,
     tomas: { lista: tomasCancion, tope: MAX_TOMAS_CANCION, anadir: anadirToma, onVolumen: volumenToma, onSilencio: silencioToma, onMover: moverToma, onNombre: nombreToma, borrar: borrarTomaAnadida,
       proyecto: conSala && cosasProyecto ? { yo: cosasProyecto.yo, dueno: cosasProyecto.dueno, compartir: compartirTomaAnadida, sinSitio } : undefined },
     mezclaConToma: async (toma: Toma, formato: Formato, alProgreso?: (hecho: number) => void) => {

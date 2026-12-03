@@ -4,16 +4,21 @@
 // y las señales para conectarse, a cada aparato. De cada pareja ofrece la conexión el aparato de id
 // menor: así no se cruzan dos ofertas.
 //
-// El micro va tal cual (con el quitaecos del navegador), nunca pasado por el audio de la app. El vídeo
-// es pequeño (320×240, 15 imágenes por segundo): son ventanitas. Al dejar la pantalla (otra pestaña,
-// otra canción) se sale de la llamada y se apagan cámara y micro.
+// El micro va tal cual (con el quitaecos del navegador), nunca pasado por el audio de la app. Con el
+// «modo música», sin quitaecos ni quitarruidos y con más calidad: para que se oiga bien un instrumento
+// (con auriculares, o se acopla). El vídeo es pequeño (320×240, 15 imágenes por segundo): son
+// ventanitas. Al dejar la pantalla (otra pestaña, otra canción) se sale de la llamada y se apagan
+// cámara y micro.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { sesionActual } from "@/lib/nube/cliente";
 import type { Aparato, EnLlamada, EstadoSala, MensajeLlamada, SenalLlamada } from "./sala";
 
 const STUN: RTCIceServer[] = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
 const AUDIO: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+const MUSICA: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+/** El sonido que mandas en modo música (la voz va con lo que decida el navegador, unos 32 kbps) */
+const MUSICA_BPS = 128_000;
 const VIDEO: MediaTrackConstraints = { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15, max: 20 }, facingMode: "user" };
 /** Lo que gasta como mucho el vídeo que mandas a cada uno */
 const VIDEO_BPS = 300_000;
@@ -42,6 +47,9 @@ export interface Ventana {
   cam: boolean;
   estado: EstadoConexion;
   hablando: boolean;
+  /** Graba con REC en la Mesa */
+  grabando: boolean;
+  musica: boolean;
 }
 
 interface Conexion {
@@ -80,6 +88,9 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
   const [remotos, setRemotos] = useState<Record<string, { stream: MediaStream | null; estado: EstadoConexion }>>({});
   const [hablando, setHablando] = useState("");
   const [invitacion, setInvitacion] = useState<{ quien: string; n: number } | null>(null);
+  const [musica, setMusica] = useState(false);
+  const [cambiandoMicro, setCambiandoMicro] = useState(false);
+  const musicaAhora = useRef(false);
   const conexiones = useRef(new Map<string, Conexion>());
   /** La entrada con la que se está de verdad en la llamada (null al salir o al dejar la pantalla) */
   const activa = useRef<Entrada | null>(null);
@@ -91,12 +102,14 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
   const ponerRemoto = (ap: string, cambio: Partial<{ stream: MediaStream | null; estado: EstadoConexion }>) =>
     setRemotos((r) => ({ ...r, [ap]: { stream: r[ap]?.stream ?? null, estado: r[ap]?.estado ?? "conectando", ...cambio } }));
 
-  const limitarVideo = (pc: RTCPeerConnection) => {
+  /** Lo que gasta cada envío: el vídeo, poco; el sonido, más en modo música */
+  const limitar = (pc: RTCPeerConnection) => {
     for (const s of pc.getSenders()) {
-      if (s.track?.kind !== "video") continue;
       const p = s.getParameters();
-      if (!p.encodings?.length) continue;
-      p.encodings[0].maxBitrate = VIDEO_BPS;
+      if (!p.encodings?.length || !s.track) continue;
+      if (s.track.kind === "video") p.encodings[0].maxBitrate = VIDEO_BPS;
+      else if (musicaAhora.current) p.encodings[0].maxBitrate = MUSICA_BPS;
+      else delete p.encodings[0].maxBitrate;
       void s.setParameters(p).catch(() => undefined);
     }
   };
@@ -130,7 +143,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
       const s = pc.connectionState;
       if (s === "connected") {
         ponerRemoto(ap, { estado: "bien" });
-        limitarVideo(pc);
+        limitar(pc);
       } else if (s === "failed") {
         // Se vuelve a buscar camino (solo al fallar: «disconnected» se arregla solo)
         ponerRemoto(ap, { estado: "fallo" });
@@ -228,8 +241,8 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
 
   // Que los demás sepan que estás (y con qué)
   useEffect(() => {
-    if (entrada && pid && enSala && viva(entrada)) ponerLlamada({ mic, cam });
-  }, [entrada, pid, enSala, mic, cam, ponerLlamada]);
+    if (entrada && pid && enSala && viva(entrada)) ponerLlamada({ mic, cam, ...(musica ? { musica } : {}) });
+  }, [entrada, pid, enSala, mic, cam, musica, ponerLlamada]);
 
   // Conectar con los que están en la llamada (y soltar a los que se van)
   const otros = aparatos
@@ -297,9 +310,57 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     const ice = await servidoresIce();
     setEntrando(false);
     setRemotos({});
+    setMusica(false);
+    musicaAhora.current = false;
     setMic(true);
     setCam(stream.getVideoTracks().length > 0);
     setEntrada({ stream, ice });
+  };
+  /** Cambia el micro de la llamada por otro (con o sin quitaecos) sin cortar a nadie */
+  const cambiarMicro = async (enMusica: boolean): Promise<boolean> => {
+    const e = activa.current;
+    if (!e) return false;
+    const nuevo = await navigator.mediaDevices
+      .getUserMedia({ audio: enMusica ? MUSICA : AUDIO })
+      .then((s) => s.getAudioTracks()[0] ?? null)
+      .catch(() => null);
+    if (!nuevo) return false;
+    if (activa.current !== e) {
+      nuevo.stop();
+      return false;
+    }
+    const viejo = e.stream.getAudioTracks()[0] ?? null;
+    nuevo.enabled = viejo ? viejo.enabled : true;
+    musicaAhora.current = enMusica;
+    for (const c of conexiones.current.values()) {
+      const s = c.pc.getSenders().find((x) => x.track === viejo || (!x.track && viejo === null));
+      if (s) await s.replaceTrack(nuevo).catch(() => undefined);
+      limitar(c.pc);
+    }
+    if (viejo) {
+      e.stream.removeTrack(viejo);
+      viejo.stop();
+    }
+    e.stream.addTrack(nuevo);
+    return true;
+  };
+  const cambiarMicroAhora = useRef(cambiarMicro);
+  useEffect(() => {
+    cambiarMicroAhora.current = cambiarMicro;
+  });
+  /**
+   * Tras grabar con REC: si el aparato le ha quitado el micro a la llamada (el iPhone solo deja uno),
+   * se recupera. Siempre la misma función.
+   */
+  const revisarMicro = useCallback(() => {
+    const t = activa.current?.stream.getAudioTracks()[0];
+    if (activa.current && (!t || t.readyState === "ended" || t.muted)) void cambiarMicroAhora.current(musicaAhora.current);
+  }, []);
+  const alternarMusica = async () => {
+    if (!entrada || cambiandoMicro) return;
+    setCambiandoMicro(true);
+    if (await cambiarMicro(!musica)) setMusica(!musica);
+    setCambiandoMicro(false);
   };
   const alternarMic = () => {
     if (!entrada) return;
@@ -318,7 +379,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
 
   const ventanas: Ventana[] = entrada
     ? [
-        { aparato: miAparato ?? "yo", uid: yo?.uid ?? "", nombre: yo?.nombre ?? "", yo: true, stream: entrada.stream, mic, cam, estado: "bien", hablando: false },
+        { aparato: miAparato ?? "yo", uid: yo?.uid ?? "", nombre: yo?.nombre ?? "", yo: true, stream: entrada.stream, mic, cam, estado: "bien", hablando: false, grabando: !!yo?.grabando, musica },
         ...aparatos
           .filter((a) => !a.yo && a.llamada)
           .map((a) => ({
@@ -331,6 +392,8 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
             cam: !!a.llamada?.cam,
             estado: remotos[a.aparato]?.estado ?? "conectando",
             hablando: hablando.split(" ").includes(a.aparato),
+            grabando: a.grabando,
+            musica: !!a.llamada?.musica,
           })),
       ]
     : [];
@@ -342,6 +405,10 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     ventanas,
     mic,
     cam,
+    musica,
+    cambiandoMicro,
+    alternarMusica: () => void alternarMusica(),
+    revisarMicro,
     tieneCam: !!entrada && entrada.stream.getVideoTracks().length > 0,
     /** Los que están en la sesión pero no en la llamada (para llamarles) */
     porInvitar: porInvitar.length,

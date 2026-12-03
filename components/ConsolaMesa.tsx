@@ -104,6 +104,8 @@ export interface PistasMesa {
   pararToma: () => void;
   /** La sesión en directo, si la canción es de un proyecto: quién está y lo último que ha hecho otro */
   sala?: VistaSala;
+  /** Empiezas o dejas de grabar con REC (para que lo vean los de la sesión). Siempre la misma función. */
+  alGrabar?: (si: boolean) => void;
   /** Tus tomas añadidas a la canción */
   tomas: TomasDeCancion;
   /** La canción entera (como suena ahora) con la toma encima, en el formato pedido (`aviso`: si el MP3 no se ha podido hacer y va en WAV) */
@@ -636,6 +638,14 @@ export default function ConsolaMesa({
   const relojCuenta = useRef<ReturnType<typeof setTimeout>[]>([]);
   const numeroToma = useRef(0);
   const tocandoCancion = pistas?.transporte.tocando ?? false;
+  // Los de la sesión ven que grabas (también durante la cuenta de entrada)
+  const grabandoAhora = !!grabando || cuenta !== null;
+  const alGrabar = pistas?.alGrabar;
+  useEffect(() => {
+    if (!alGrabar) return;
+    alGrabar(grabandoAhora);
+    return () => alGrabar(false);
+  }, [grabandoAhora, alGrabar]);
   // Otra canción (elegida en la placa): la consola sigue montada, pero lo grabado era sobre la otra:
   // se deja de grabar y la lista de tomas empieza de nuevo
   const idCancion = pistas?.id;

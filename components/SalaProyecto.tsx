@@ -26,6 +26,7 @@ const enLista = (nombres: string[]) => (nombres.length < 2 ? nombres.join("") : 
 
 export default function SalaProyecto({ sala, compacta = false, onAbrir }: { sala: VistaSala; compacta?: boolean; onAbrir?: () => void }) {
   const otros = sala.gente.filter((p) => !p.yo);
+  const grabandoOtros = otros.filter((p) => p.grabando).map((p) => p.nombre);
   const texto =
     sala.estado === "fallo"
       ? "Sin conexión con la sesión"
@@ -45,9 +46,9 @@ export default function SalaProyecto({ sala, compacta = false, onAbrir }: { sala
               {sala.gente.map((p) => (
                 <span
                   key={p.uid}
-                  className={`sala-cara${p.yo ? " yo" : ""}${p.llamada ? " en-llamada" : ""}`}
+                  className={`sala-cara${p.yo ? " yo" : ""}${p.llamada ? " en-llamada" : ""}${p.grabando ? " grabando" : ""}`}
                   style={{ background: colorDe(p.uid) }}
-                  title={`${p.yo ? `${p.nombre} (tú)` : p.nombre}${p.llamada ? ", en la videollamada" : ""}`}
+                  title={`${p.yo ? `${p.nombre} (tú)` : p.nombre}${p.llamada ? ", en la videollamada" : ""}${p.grabando ? ", grabando" : ""}`}
                 >
                   {iniciales(p.nombre)}
                 </span>
@@ -80,6 +81,13 @@ export default function SalaProyecto({ sala, compacta = false, onAbrir }: { sala
           </button>
         )}
       </div>
+      {/* Mientras otro graba con REC: que se sepa (y no se toque la canción sin querer) */}
+      {grabandoOtros.length > 0 && (
+        <p className="sala-grabando" role="status">
+          <span className="sala-rec" aria-hidden="true" />
+          {enLista(grabandoOtros)} {grabandoOtros.length > 1 ? "están" : "está"} grabando
+        </p>
+      )}
       {sala.llamada.error && (
         <p className="sala-aviso" role="alert">
           {sala.llamada.error}

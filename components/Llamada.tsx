@@ -18,6 +18,9 @@ export interface VistaLlamada {
   ventanas: Ventana[];
   mic: boolean;
   cam: boolean;
+  /** Sin quitaecos y con más calidad (para un instrumento; con auriculares) */
+  musica: boolean;
+  cambiandoMicro: boolean;
   tieneCam: boolean;
   porInvitar: number;
   invitacion: { quien: string; n: number } | null;
@@ -27,6 +30,7 @@ export interface VistaLlamada {
   salir: () => void;
   alternarMic: () => void;
   alternarCam: () => void;
+  alternarMusica: () => void;
   invitar: () => void;
   rechazar: () => void;
 }
@@ -47,6 +51,7 @@ export default function Llamada({ llamada }: { llamada: VistaLlamada }) {
   const [grande, setGrande] = useState<string | null>(null);
   const [oculta, setOculta] = useState(false);
   const [llamados, setLlamados] = useState(0);
+  const [nota, setNota] = useState<{ texto: string; n: number } | null>(null);
   const { ventanas, invitacion } = llamada;
 
   // Arrastrar las ventanitas: un toque sin moverse es un toque (agranda), si se mueve, se lleva
@@ -145,6 +150,19 @@ export default function Llamada({ llamada }: { llamada: VistaLlamada }) {
                 <IconoLlamar />
               </button>
             )}
+            <button
+              type="button"
+              className="llamada-mando"
+              aria-pressed={llamada.musica}
+              disabled={llamada.cambiandoMicro}
+              onClick={() => {
+                setNota({ texto: llamada.musica ? "Modo voz: con quitaecos." : "Modo música: tu instrumento se oye tal cual. Ponte auriculares, o se acopla.", n: Date.now() });
+                llamada.alternarMusica();
+              }}
+              aria-label={llamada.musica ? "Quitar el modo música (volver al modo voz)" : "Modo música: que se oiga bien tu instrumento (con auriculares)"}
+            >
+              <IconoMusica />
+            </button>
             <button type="button" className="llamada-mando" aria-pressed={oculta} onClick={() => setOculta((o) => !o)} aria-label={oculta ? "Ver las ventanitas" : "Ocultar las ventanitas (se sigue oyendo)"}>
               <IconoVentanas oculta={oculta} />
             </button>
@@ -152,6 +170,11 @@ export default function Llamada({ llamada }: { llamada: VistaLlamada }) {
               <IconoColgar />
             </button>
           </div>
+          {nota && (
+            <p className="llamada-nota" role="status" key={nota.n} onAnimationEnd={() => setNota(null)}>
+              {nota.texto}
+            </p>
+          )}
         </div>
       )}
     </>,
@@ -165,9 +188,9 @@ function VentanaVideo({ v, grande, onToque }: { v: Ventana; grande: boolean; onT
   return (
     <button
       type="button"
-      className={`llamada-ventana${v.yo ? " yo" : ""}${v.hablando ? " hablando" : ""}${grande ? " grande" : ""}`}
+      className={`llamada-ventana${v.yo ? " yo" : ""}${v.hablando ? " hablando" : ""}${v.grabando ? " grabando" : ""}${grande ? " grande" : ""}`}
       onClick={onToque}
-      aria-label={`${nombre}${v.mic ? "" : ", con el micro apagado"}. ${grande ? "Hacerla pequeña" : "Verla más grande"}`}
+      aria-label={`${nombre}${v.grabando ? ", grabando" : ""}${v.mic ? "" : ", con el micro apagado"}${v.musica ? ", en modo música" : ""}. ${grande ? "Hacerla pequeña" : "Verla más grande"}`}
     >
       {/* (el vídeo también suena: si no hay imagen, se queda escondido pero sigue sonando) */}
       <video
@@ -186,8 +209,14 @@ function VentanaVideo({ v, grande, onToque }: { v: Ventana; grande: boolean; onT
       )}
       <span className="llamada-nombre" aria-hidden="true">
         {!v.mic && <IconoMicro apagado pequeno />}
+        {v.musica && v.mic && <IconoMusica pequeno />}
         {nombre}
       </span>
+      {v.grabando && (
+        <span className="llamada-rec" aria-hidden="true">
+          REC
+        </span>
+      )}
       {!v.yo && v.estado !== "bien" && (
         <span className="llamada-estado" aria-hidden="true">
           {v.estado === "fallo" ? "Sin conexión" : "Conectando…"}
@@ -213,6 +242,16 @@ function IconoCamara({ apagada = false }: { apagada?: boolean }) {
       <rect x="3" y="7" width="13" height="10" rx="2" />
       <path d="M16 10.5l5-3v9l-5-3" />
       {apagada && <path d="M3 4l18 16" />}
+    </svg>
+  );
+}
+
+function IconoMusica({ pequeno = false }: { pequeno?: boolean }) {
+  return (
+    <svg className={pequeno ? "llamada-icono-pequeno musica" : undefined} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 18V5l11-2v13" />
+      <circle cx="6.5" cy="18" r="2.5" />
+      <circle cx="17.5" cy="16" r="2.5" />
     </svg>
   );
 }
