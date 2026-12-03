@@ -68,7 +68,16 @@ export interface TomasDeCancion {
   /** Moverla `ms` milisegundos (positivo: suena después; 0: a donde se grabó) */
   onMover: (id: string, ms: number) => void;
   onNombre: (id: string, nombre: string) => void;
-  borrar: (id: string) => Promise<void>;
+  /** Si está en el proyecto, se quita también de él. Devuelve el motivo si no se puede. */
+  borrar: (id: string) => Promise<string | null>;
+  /** La canción es de un proyecto: las tuyas se pueden compartir y las de los demás llegan solas */
+  proyecto?: {
+    yo: string;
+    dueno: string;
+    compartir: (id: string) => Promise<string | null>;
+    /** Tomas del proyecto que no caben (la canción ya tiene `tope`) */
+    sinSitio: number;
+  };
 }
 
 /** Las pistas de la canción que suena en Pistas, para tenerlas como canales 3 a 8. */
@@ -902,7 +911,21 @@ export default function ConsolaMesa({
       return;
     }
     setBorrarArmado(null);
-    void pistas?.tomas.borrar(id);
+    if (!pistas) return;
+    void pistas.tomas.borrar(id).then((motivo) => {
+      if (motivo) setEstadoToma(motivo);
+    });
+  };
+  // Compartir una toma añadida con el proyecto (las de los demás llegan solas)
+  const [compartiendo, setCompartiendo] = useState<string | null>(null);
+  const compartirAnadida = async (id: string) => {
+    const proyecto = pistas?.tomas.proyecto;
+    if (!proyecto || compartiendo) return;
+    setCompartiendo(id);
+    setEstadoToma("Compartiendo la toma con el proyecto…");
+    const motivo = await proyecto.compartir(id);
+    setCompartiendo(null);
+    setEstadoToma(motivo ?? "Compartida: ya la tienen los demás músicos del proyecto.");
   };
   useEffect(
     () => () => {
@@ -1965,20 +1988,38 @@ export default function ConsolaMesa({
                           </button>
                         )}
                         <span className="toma-dur">
+                          {t.proyecto && (
+                            <span className={`toma-de${t.proyecto.autor === pistas.tomas.proyecto?.yo ? " tuya" : ""}`}>
+                              {t.proyecto.autor === pistas.tomas.proyecto?.yo ? "Compartida" : `de ${t.proyecto.autorNombre}`}
+                            </span>
+                          )}
                           desde {formatoTiempo(t.desde / FRECUENCIA)} · dura {formatoTiempo(t.frames / FRECUENCIA)}
                         </span>
                         <span className="toma-botones">
                           <button type="button" className="boton-secundario toma-boton" aria-pressed={t.silencio} onClick={() => pistas.tomas.onSilencio(t.id)}>
                             {t.silencio ? "Callada" : "Suena"}
                           </button>
-                          <button
-                            type="button"
-                            className={`boton-texto peligro toma-boton${borrarArmado === t.id ? " armado" : ""}`}
-                            onClick={() => borrarAnadida(t.id)}
-                            aria-label={borrarArmado === t.id ? `Sí, borrar ${t.nombre} de la canción` : `Borrar ${t.nombre} de la canción`}
-                          >
-                            {borrarArmado === t.id ? "¿Seguro? Borrar" : "Borrar"}
-                          </button>
+                          {pistas.tomas.proyecto && !t.proyecto && (
+                            <button type="button" className="boton-secundario toma-boton toma-compartir" disabled={compartiendo !== null} onClick={() => void compartirAnadida(t.id)}>
+                              {compartiendo === t.id ? "Compartiendo…" : "Compartir con el proyecto"}
+                            </button>
+                          )}
+                          {(!t.proyecto || !pistas.tomas.proyecto || t.proyecto.autor === pistas.tomas.proyecto.yo || pistas.tomas.proyecto.dueno === pistas.tomas.proyecto.yo) && (
+                            <button
+                              type="button"
+                              className={`boton-texto peligro toma-boton${borrarArmado === t.id ? " armado" : ""}`}
+                              onClick={() => borrarAnadida(t.id)}
+                              aria-label={
+                                borrarArmado === t.id
+                                  ? t.proyecto
+                                    ? `Sí, borrar ${t.nombre} de la canción y del proyecto`
+                                    : `Sí, borrar ${t.nombre} de la canción`
+                                  : `Borrar ${t.nombre} de la canción`
+                              }
+                            >
+                              {borrarArmado === t.id ? (t.proyecto ? "¿Seguro? Se borra para todos" : "¿Seguro? Borrar") : "Borrar"}
+                            </button>
+                          )}
                         </span>
                         <label className="toma-volumen">
                           <span>Volumen</span>
@@ -2011,8 +2052,14 @@ export default function ConsolaMesa({
                       </li>
                     ))}
                   </ul>
+                  {!!pistas.tomas.proyecto?.sinSitio && (
+                    <p className="toma-estado">
+                      {pistas.tomas.proyecto.sinSitio === 1 ? "Hay 1 toma más en el proyecto" : `Hay ${pistas.tomas.proyecto.sinSitio} tomas más en el proyecto`}, pero aquí caben {pistas.tomas.tope}: borra alguna para que llegue.
+                    </p>
+                  )}
                   <p className="toma-ayuda">
                     Suenan con la canción desde su sitio (también en Pistas y al exportar la mezcla). Caben {pistas.tomas.tope}. Llevan los efectos con que las grabaste. Si una se oye tarde, «◀ Antes»; si se adelanta, «Después ▶» (de 10 en 10 ms, con la canción sonando). Toca su nombre para cambiarlo.
+                    {pistas.tomas.proyecto && " «Compartir con el proyecto» se la manda a los demás músicos; las que compartan ellos llegan solas."}
                   </p>
                 </section>
               )}

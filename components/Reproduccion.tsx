@@ -9,7 +9,8 @@ import Escenario from "./Escenario";
 import EstudioMesa from "./EstudioMesa";
 import type { PistasMesa } from "./ConsolaMesa";
 import { useHorizontal } from "@/lib/horizontal";
-import { actualizarCancion, borrarTomaCancion, renombrarCancion } from "@/lib/pistas/almacen";
+import { actualizarCancion, borrarTomaCancion, guardarTomaCancion, renombrarCancion } from "@/lib/pistas/almacen";
+import { crearWav } from "@/lib/pistas/wav";
 import { anadirTomaACancion, gananciaDeToma, leerTomasDeCancion, MAX_TOMAS_CANCION } from "@/lib/pistas/tomas";
 import { Reproductor } from "@/lib/pistas/reproductor";
 import { separadaConRoformer } from "@/lib/pistas/importar";
@@ -30,7 +31,8 @@ import { horaComun, useSala, type Compartido, type Mensaje, type Sala } from "@/
 import SalaProyecto, { type VistaSala } from "./SalaProyecto";
 import PanelProyecto, { type VistaProyecto } from "./PanelProyecto";
 import { useCosasProyecto } from "@/lib/proyectos/cosas";
-import { proponer, quitarDelProyecto, subirPartitura, type TipoCosa } from "@/lib/proyectos/cliente";
+import { proponer, quitarDelProyecto, subirPartitura, type CosasProyecto, type TipoCosa } from "@/lib/proyectos/cliente";
+import { bajarToma, compartirToma } from "@/lib/proyectos/tomas";
 
 /** Lo compartido en la sesión de un proyecto, siempre en el mismo orden (para compararlo como texto) */
 const compartidoDe = (a: Compartido): Compartido => ({
@@ -152,6 +154,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const tomasAhora = useRef<TomaCancion[]>([]);
   /** El guardado de sus fichas que espera (mover un volumen no escribe en cada paso) */
   const fichasPendientes = useRef<{ t: ReturnType<typeof setTimeout>; escribir: () => void } | null>(null);
+  /** Tomas del proyecto que no caben en la canción (ya tiene MAX_TOMAS_CANCION) */
+  const [sinSitio, setSinSitio] = useState(0);
   // Lo que la canción recuerda de la última vez (mezcla, velocidad, marcas de sus partes)
   const [inicial] = useState(() => (typeof window === "undefined" ? ajustesPorDefecto(PISTAS.length) : leerAjustesCancion(cancion.id, PISTAS.length)));
   const [volumen, setVolumen] = useState<number[]>(() => inicial.volumen);
@@ -218,6 +222,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setEntrenar(false);
     setVueltasAqui(0);
     setTomasCancion([]);
+    setSinSitio(0);
     setVolumen(a.volumen);
     setSilencio(a.silencio);
     setSolo(PISTAS.map(() => false));
@@ -497,7 +502,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       return (e as Error).message || "No se ha podido añadir la toma.";
     }
   };
-  const borrarTomaAnadida = async (idToma: string) => {
+  /** Quita una toma de la canción en este aparato (no del proyecto) */
+  const quitarTomaAqui = async (idToma: string) => {
     const id = cancion.id;
     soltarFichas();
     rep.current?.quitarToma(idToma);
@@ -723,9 +729,110 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     onQuitar: async (tipo, id) => {
       if (!cancion.proyecto) return;
       await quitarDelProyecto(cancion.proyecto, tipo, id);
+      const t = tipo === "toma" && cosasProyecto ? tomasAhora.current.find((x) => x.proyecto?.id === id) : undefined;
+      if (t && cosasProyecto) await fueraDelProyecto(t, cosasProyecto.yo);
       cambiado(QUITADO[tipo]);
     },
   };
+
+  // ---- Las tomas compartidas del proyecto (lib/proyectos/tomas) ----
+  /** Ya no está en el proyecto: la tuya se queda en la canción (sin compartir); la de otro se va */
+  const fueraDelProyecto = async (t: TomaCancion, yo: string) => {
+    if (t.proyecto?.autor === yo) cambiarToma(t.id, (x) => ({ ...x, proyecto: undefined }));
+    else await quitarTomaAqui(t.id);
+  };
+  /** Sube al proyecto una toma tuya añadida a la canción. Devuelve el motivo si no se puede. */
+  const compartirTomaAnadida = async (idToma: string): Promise<string | null> => {
+    const pid = cancion.proyecto;
+    const id = cancion.id;
+    const t = tomasAhora.current.find((x) => x.id === idToma);
+    if (!pid || !t || t.proyecto) return null;
+    soltarFichas();
+    try {
+      const subida = await compartirToma(pid, id, t);
+      if (idVivo.current === id) cambiarToma(idToma, (x) => ({ ...x, proyecto: { id: subida.id, autor: subida.autor, autorNombre: subida.autorNombre, creada: subida.creada } }));
+      cambiado("ha compartido una toma");
+      return null;
+    } catch (e) {
+      return (e as Error).message || "No se ha podido compartir la toma. Comprueba la conexión.";
+    }
+  };
+  /** Borra una toma añadida; si está en el proyecto, se quita también de él (para todos) */
+  const borrarTomaAnadida = async (idToma: string): Promise<string | null> => {
+    const t = tomasAhora.current.find((x) => x.id === idToma);
+    const pid = cancion.proyecto;
+    if (t?.proyecto && pid) {
+      try {
+        await quitarDelProyecto(pid, "toma", t.proyecto.id);
+      } catch (e) {
+        return (e as Error).message || "No se ha podido quitar del proyecto. Comprueba la conexión.";
+      }
+      cambiado("ha quitado una toma");
+    }
+    await quitarTomaAqui(idToma);
+    return null;
+  };
+  /** Pone al día las tomas de la canción con las del proyecto: baja las nuevas y quita las quitadas */
+  const traerTomas = async () => {
+    const lista = cosasAhora.current;
+    const id = idVivo.current;
+    if (!lista || !rep.current) return;
+    const enProyecto = new Set(lista.tomas.map((t) => t.id));
+    for (const t of tomasAhora.current) {
+      if (!t.proyecto || enProyecto.has(t.proyecto.id)) continue;
+      // (la tuya recién compartida puede no estar aún en una lista leída antes)
+      if (t.proyecto.autor === lista.yo && horaComun() - t.proyecto.creada < 120_000) continue;
+      await fueraDelProyecto(t, lista.yo);
+      if (idVivo.current !== id) return;
+    }
+    // Las que faltan aquí (también las tuyas compartidas desde otro aparato), de la más antigua a la más nueva
+    const aqui = new Set(tomasAhora.current.flatMap((t) => (t.proyecto ? [t.proyecto.id] : [])));
+    const nuevas = lista.tomas.filter((t) => !aqui.has(t.id) && t.url).sort((a, b) => a.creada - b.creada);
+    let fuera = 0;
+    for (const t of nuevas) {
+      if (tomasAhora.current.length >= MAX_TOMAS_CANCION) {
+        fuera++;
+        continue;
+      }
+      try {
+        const { ficha, datos } = await bajarToma(id, t);
+        if (idVivo.current !== id) return;
+        if (tomasAhora.current.some((x) => x.proyecto?.id === t.id)) continue;
+        soltarFichas();
+        await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), MAX_TOMAS_CANCION);
+        if (idVivo.current !== id) return;
+        rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
+        ponerTomas([...tomasAhora.current, ficha]);
+      } catch {
+        /* esa no ha llegado: se prueba otra vez la próxima vez que se lea el proyecto */
+      }
+    }
+    setSinSitio(fuera);
+  };
+  // Una puesta al día cada vez (si llega otra lista mientras tanto, se hace otra vuelta al acabar)
+  const sincronia = useRef({ corriendo: false, otra: false });
+  const cosasAhora = useRef<CosasProyecto | null>(null);
+  const ponerAlDiaTomas = async () => {
+    const s = sincronia.current;
+    if (s.corriendo) {
+      s.otra = true;
+      return;
+    }
+    s.corriendo = true;
+    try {
+      do {
+        s.otra = false;
+        await traerTomas();
+      } while (s.otra);
+    } finally {
+      s.corriendo = false;
+    }
+  };
+  useEffect(() => {
+    cosasAhora.current = cosasProyecto;
+    if (cosasProyecto && !cargando && !error) void ponerAlDiaTomas();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cosasProyecto, cargando, error]);
 
   // (Solo se enseña con `conSala`)
   const vistaSala: VistaSala = {
@@ -929,7 +1036,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     },
     pararToma: () => rep.current?.pararToma(),
     sala: conSala ? vistaSala : undefined,
-    tomas: { lista: tomasCancion, tope: MAX_TOMAS_CANCION, anadir: anadirToma, onVolumen: volumenToma, onSilencio: silencioToma, onMover: moverToma, onNombre: nombreToma, borrar: borrarTomaAnadida },
+    tomas: { lista: tomasCancion, tope: MAX_TOMAS_CANCION, anadir: anadirToma, onVolumen: volumenToma, onSilencio: silencioToma, onMover: moverToma, onNombre: nombreToma, borrar: borrarTomaAnadida,
+      proyecto: conSala && cosasProyecto ? { yo: cosasProyecto.yo, dueno: cosasProyecto.dueno, compartir: compartirTomaAnadida, sinSitio } : undefined },
     mezclaConToma: async (toma: Toma, formato: Formato, alProgreso?: (hecho: number) => void) => {
       const a = await mezclarCancion(cancion, efectivas, { muestras: tomaA(toma, FRECUENCIA), desde: (toma.desde ?? 0) * FRECUENCIA }, formato, alProgreso);
       return { ...a, nombre: nombreArchivo({ ...cancion, nombre }, efectivas, a.formato).replace(/\.(\w+)$/, " + mi toma.$1") };
@@ -1172,7 +1280,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                 <div key={t.id} className={`canal canal-toma ${t.silencio || t.volumen < 0.005 ? "apagado" : ""}`}>
                   <div className="canal-cabeza">
                     <span className="canal-nombre">
-                      {t.nombre} <small>desde {formatoTiempo(t.desde / FRECUENCIA)}</small>
+                      {t.nombre} <small>{t.proyecto && cosasProyecto && t.proyecto.autor !== cosasProyecto.yo ? `de ${t.proyecto.autorNombre}, ` : ""}desde {formatoTiempo(t.desde / FRECUENCIA)}</small>
                     </span>
                     <button
                       type="button"

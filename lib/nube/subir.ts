@@ -7,9 +7,10 @@ import { leerWav } from "@/lib/pistas/wav";
 import { PISTAS, type Cancion } from "@/lib/pistas/tipos";
 import { nube, permisosSubida, type InfoNube } from "./cliente";
 
-const KBPS = 112;
+export const KBPS = 112;
 
-function codificar(datos: Int16Array): Promise<ArrayBuffer> {
+/** A MP3 en otro hilo (public/codificador.worker.js). El worker se queda las muestras: pásale una copia. */
+export function codificar(datos: Int16Array): Promise<ArrayBuffer> {
   return new Promise((ok, mal) => {
     const w = new Worker("/codificador.worker.js", { type: "module" });
     w.onmessage = (e: MessageEvent) => {

@@ -7,7 +7,7 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
-import { formatoTiempo } from "@/lib/pistas/tipos";
+import { formatoTiempo, FRECUENCIA } from "@/lib/pistas/tipos";
 import type { CosasProyecto, Partitura, TipoCosa } from "@/lib/proyectos/cliente";
 
 export interface VistaProyecto {
@@ -136,6 +136,29 @@ export default function PanelProyecto({ proyecto }: { proyecto: VistaProyecto })
           ))}
         </ul>
       )}
+
+      <h3 className="proyectos-sub">Tomas</h3>
+      {cosas && cosas.tomas.length === 0 && <p className="pp-vacio">Aún no hay tomas compartidas. Graba la tuya en la Mesa, añádela a la canción y toca «Compartir con el proyecto».</p>}
+      {cosas && cosas.tomas.length > 0 && (
+        <ul className="pp-lista">
+          {cosas.tomas.map((t) => (
+            <li key={t.id} className="pp-propuesta">
+              {/* (su sitio va sin el retraso del MP3: unas centésimas antes de donde suena) */}
+              <button type="button" className="pp-punto" onClick={() => proyecto.onIr(t.desde)} aria-label={`Ir al ${formatoTiempo(Math.round(t.desde))}`}>
+                {formatoTiempo(Math.round(t.desde))}
+              </button>
+              <div className="pp-cuerpo">
+                <p className="pp-texto">{t.nombre}</p>
+                <p className="pp-de">
+                  {t.autor === cosas.yo ? "Tuya" : t.autorNombre}, {dia(t.creada)} · dura {formatoTiempo(t.frames / FRECUENCIA)}
+                </p>
+              </div>
+              {puedeQuitar(t.autor) && botonQuitar("toma", t.id)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {cosas && cosas.tomas.length > 0 && <p className="pp-vacio">Suenan con la canción en la Mesa y en Pistas, cada una en su sitio.</p>}
 
       <h3 className="proyectos-sub">Partituras</h3>
       {cosas && cosas.partituras.length === 0 && <p className="pp-vacio">Sube la partitura o la letra de tu parte: un PDF o una foto.</p>}

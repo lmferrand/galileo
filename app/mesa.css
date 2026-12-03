@@ -2034,6 +2034,21 @@ html.con-mesa body::before {
   color: #d8c4a6;
   font-variant-numeric: tabular-nums;
 }
+/* De quién es una toma del proyecto («de Marta»), o que la tuya ya está compartida */
+.toma-de {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--laton) 55%, transparent);
+  color: var(--laton-claro);
+  font-size: 12px;
+  font-weight: 700;
+}
+.toma-de.tuya {
+  border-style: dashed;
+  color: #d8c4a6;
+}
 .toma-botones {
   display: flex;
   flex-wrap: wrap;

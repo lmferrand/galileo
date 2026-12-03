@@ -325,7 +325,8 @@ async function guardarToma(uid: string, c: Cuerpo) {
   const toma: TomaProyecto = {
     id: c.id,
     nombre: textoCorto(c.nombre, 40) || "Toma",
-    desde: Math.round(desde * 1000) / 1000,
+    // (al fotograma: con milésimas se movería hasta medio milisegundo)
+    desde: Math.round(desde * 1e6) / 1e6,
     frames,
     bytes,
     autor: uid,

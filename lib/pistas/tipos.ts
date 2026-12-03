@@ -26,6 +26,8 @@ export interface TomaCancion {
   volumen: number;
   silencio: boolean;
   creada: number;
+  /** Compartida en el proyecto de la canción (tuya) o llegada de otro músico (lib/proyectos/tomas) */
+  proyecto?: { id: string; autor: string; autorNombre: string; creada: number };
 }
 
 export interface Cancion {
