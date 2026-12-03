@@ -9,6 +9,7 @@
 // silencio son los del reproductor; sus efectos, los de su canal en lib/pistas/reproductor.
 // En el móvil de pie pide girarlo: la mesa necesita la pantalla tumbada.
 
+import type { VistaSala } from "./SalaProyecto";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from "react";
 import EfectosMesa, { efectosActivos } from "./EfectosMesa";
 import MesaFoto, { ANCHO_MESA, BISEL_MESA, ZONA_MESA, type CanalFoto } from "./MesaFoto";
@@ -92,6 +93,8 @@ export interface PistasMesa {
   /** Escuchar la toma de REC con la canción, desde donde empezó */
   escucharToma: (t: Toma) => void;
   pararToma: () => void;
+  /** La sesión en directo, si la canción es de un proyecto: quién está y lo último que ha hecho otro */
+  sala?: VistaSala;
   /** Tus tomas añadidas a la canción */
   tomas: TomasDeCancion;
   /** La canción entera (como suena ahora) con la toma encima, en el formato pedido (`aviso`: si el MP3 no se ha podido hacer y va en WAV) */

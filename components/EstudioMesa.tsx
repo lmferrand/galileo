@@ -14,6 +14,7 @@ import ConsolaMesa, { type PistasMesa } from "./ConsolaMesa";
 import { usePantallaTumbada } from "@/lib/mesa/tumbada";
 import { usePasoAtras } from "@/lib/atras";
 import Navegacion from "./Navegacion";
+import SalaProyecto, { type VistaSala } from "./SalaProyecto";
 import type { Cancion } from "@/lib/pistas/tipos";
 
 /** Para el selector de canciones de la grabadora */
@@ -236,7 +237,7 @@ export default function EstudioMesa({
         // La barra va dentro de la consola: así la hoja de efectos la tapa
         <div className="estudio-consola">
           {/* Dentro de la consola no hay ✕: se sale hacia atrás (canal → mesa → las dos) y «Salir del estudio» */}
-          <Arriba onEstudio={() => (enMarco ? enMarco.alSalir() : setFase("volviendo"))} />
+          <Arriba onEstudio={() => (enMarco ? enMarco.alSalir() : setFase("volviendo"))} sala={pistas?.sala} />
           <ConsolaMesa tumbada={tumbada} alVerTumbada={alVerTumbada} pistas={pistas} canciones={selector ? { lista: selector.canciones, actual: selector.actual, onElegir: selector.onElegir, onCambiadas: selector.onCambiadas } : undefined} />
         </div>
       ) : pagina ? (
@@ -252,13 +253,13 @@ export default function EstudioMesa({
           )}
         </header>
       ) : (
-        <Arriba onCerrar={onCerrar} />
+        <Arriba onCerrar={onCerrar} sala={pistas?.sala} />
       )}
     </div>
   );
 }
 
-function Arriba({ onCerrar, onEstudio }: { onCerrar?: () => void; onEstudio?: () => void }) {
+function Arriba({ onCerrar, onEstudio, sala }: { onCerrar?: () => void; onEstudio?: () => void; sala?: VistaSala }) {
   return (
     <div className="estudio-arriba">
       {onEstudio && (
@@ -269,6 +270,8 @@ function Arriba({ onCerrar, onEstudio }: { onCerrar?: () => void; onEstudio?: ()
           Salir del estudio
         </button>
       )}
+      {/* La sesión en directo del proyecto: a la derecha (a la izquierda queda «Salir del estudio») */}
+      {sala && <SalaProyecto sala={sala} compacta />}
       {onCerrar && (
         <button type="button" className="estudio-boton estudio-cerrar" onClick={onCerrar} aria-label="Cerrar la Mesa">
           <svg viewBox="0 0 24 24" aria-hidden="true">

@@ -2262,3 +2262,139 @@ html:is([data-pestana="pistas"], :not([data-pestana])):has(.app-pistas) body {
   display: block;
   margin-top: 2px;
 }
+
+/* ---------- La sesión en directo de un proyecto (SalaProyecto) ----------
+   Una pastilla oscura como los botones del estudio: la luz roja de «en directo» de un estudio de
+   grabación, las caras (iniciales) de quien está y, debajo, lo último que ha hecho otro. */
+.sala {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 10px;
+  min-width: 0;
+}
+.sala-fila {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 3px 12px 3px 10px;
+  border-radius: 99px;
+  border: 1px solid rgba(243, 232, 214, 0.18);
+  background: rgba(18, 10, 6, 0.55);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--texto);
+  font-size: 14px;
+}
+.sala-luz {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e5533d;
+  box-shadow: 0 0 0 2px rgba(229, 83, 61, 0.22), 0 0 10px rgba(229, 83, 61, 0.75);
+  animation: sala-luz 2.6s ease-in-out infinite;
+}
+.sala-conectando .sala-luz {
+  background: var(--texto-3);
+  box-shadow: none;
+  animation: none;
+}
+.sala-fallo .sala-luz {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--peligro);
+  animation: none;
+}
+@keyframes sala-luz {
+  50% {
+    opacity: 0.55;
+  }
+}
+.sala-caras {
+  display: flex;
+  flex: none;
+}
+.sala-cara {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-left: -6px;
+  border-radius: 50%;
+  border: 2px solid #1d100c;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.sala-cara:first-child {
+  margin-left: 0;
+}
+.sala-cara.yo {
+  box-shadow: 0 0 0 1.5px var(--laton);
+}
+.sala-texto {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sala-aviso {
+  margin: 0;
+  max-width: 100%;
+  padding: 5px 11px;
+  border-radius: 10px;
+  background: rgba(217, 178, 106, 0.18);
+  border: 1px solid rgba(217, 178, 106, 0.28);
+  color: var(--laton-claro);
+  font-size: 13px;
+  animation: sala-aviso 200ms ease-out;
+}
+@keyframes sala-aviso {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.sala-oir {
+  height: 36px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 99px;
+  background: var(--laton);
+  color: #1d100c;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sala-oir:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 2px;
+}
+/* En la Mesa: pequeña, arriba a la derecha, a la altura de «Salir del estudio» */
+.sala-compacta {
+  margin: 0 0 0 auto;
+  align-items: flex-end;
+  pointer-events: auto;
+}
+.sala-compacta .sala-fila {
+  min-height: 40px;
+  padding: 0 10px;
+}
+.sala-compacta + .estudio-cerrar {
+  margin-left: 8px;
+}
+/* En la consola, a la izquierda del «?» de la ayuda (fijo arriba a la derecha) */
+.estudio-consola .sala-compacta {
+  margin-right: calc(max(12px, env(safe-area-inset-right)) - 12px + 48px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sala-luz,
+  .sala-aviso {
+    animation: none;
+  }
+}

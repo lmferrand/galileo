@@ -200,6 +200,11 @@ export class Reproductor {
     this.nodo?.port.postMessage({ tipo: "pausar" });
   }
 
+  /** El sonido está en marcha (en el iPhone, hasta el primer toque no lo está) */
+  suena(): boolean {
+    return this.ctx?.state === "running";
+  }
+
   ir(segundo: number) {
     this.nodo?.port.postMessage({ tipo: "ir", frame: Math.round(segundo * FRECUENCIA) });
   }

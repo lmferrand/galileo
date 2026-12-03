@@ -26,6 +26,45 @@ import PracticaBucle, { type Practica } from "./PracticaBucle";
 import SelectorFormato from "./SelectorFormato";
 import { leerFormato, useFormato, type Formato } from "@/lib/pistas/formato";
 import { mantenerPantalla, type BloqueoPantalla } from "@/lib/pantalla";
+import { horaComun, useSala, type Compartido, type Mensaje, type Sala } from "@/lib/proyectos/sala";
+import SalaProyecto, { type VistaSala } from "./SalaProyecto";
+
+/** Lo compartido en la sesión de un proyecto, siempre en el mismo orden (para compararlo como texto) */
+const compartidoDe = (a: Compartido): Compartido => ({
+  volumen: a.volumen,
+  silencio: a.silencio,
+  solo: a.solo,
+  velocidad: a.velocidad,
+  tono: a.tono,
+  desde: a.desde,
+  hasta: a.hasta,
+  repetir: a.repetir,
+});
+
+/** Lo que ha cambiado otro en la sesión, para su aviso («Marta ha puesto la velocidad al 80 %») */
+function queHaCambiado(antes: Compartido, ahora: Compartido): string | null {
+  if (ahora.velocidad !== antes.velocidad) return `ha puesto la velocidad al ${Math.round(ahora.velocidad * 100)} %`;
+  if (ahora.tono !== antes.tono) return "ha cambiado el tono";
+  if (ahora.desde !== antes.desde || ahora.hasta !== antes.hasta || ahora.repetir !== antes.repetir) {
+    if (ahora.repetir && ahora.desde !== null && ahora.hasta !== null) return `repite de ${formatoTiempo(ahora.desde)} a ${formatoTiempo(ahora.hasta)}`;
+    if (antes.repetir && !ahora.repetir) return "ha quitado el trozo que se repetía";
+    return "está marcando un trozo";
+  }
+  if (JSON.stringify([antes.volumen, antes.silencio, antes.solo]) !== JSON.stringify([ahora.volumen, ahora.silencio, ahora.solo])) return "ha cambiado la mezcla";
+  return null;
+}
+
+/** Que lo que llega por la red tenga la forma de lo compartido (si no, no se toca nada) */
+const compartidoValido = (a: Compartido | undefined, n: number): a is Compartido =>
+  !!a &&
+  Array.isArray(a.volumen) &&
+  a.volumen.length === n &&
+  Array.isArray(a.silencio) &&
+  a.silencio.length === n &&
+  Array.isArray(a.solo) &&
+  a.solo.length === n &&
+  typeof a.velocidad === "number" &&
+  typeof a.tono === "number";
 
 
 const MEZCLAS: { nombre: string; sin: Pista | null }[] = [
@@ -159,9 +198,15 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // (antes la tecla estaba desactivada sin que se notara: «le doy al play y no funciona»)
   const [esperaTocar, setEsperaTocar] = useState(false);
   const tocarAlCargar = useRef(false);
+  // La sesión en directo (canciones de un proyecto): lo último que ha hecho otro y si llegó un play
+  // que este aparato aún no puede sonar (el iPhone necesita un toque antes)
+  const [avisoSala, setAvisoSala] = useState<{ texto: string; clave: string; n: number } | null>(null);
+  const [sinSonido, setSinSonido] = useState(false);
   const [idActual, setIdActual] = useState(cancion.id);
   if (cancion.id !== idActual) {
     setEsperaTocar(false);
+    setAvisoSala(null);
+    setSinSonido(false);
     const a = leerAjustesCancion(cancion.id, PISTAS.length);
     setIdActual(cancion.id);
     setCargando(true);
@@ -194,6 +239,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setSoloFuera(false);
   }, [setVerMesa, setSoloFuera]);
   const ultimo = useRef({ segundo: -1, tocando: false });
+  /** El último aviso del reproductor, sin redondear y con cuándo llegó (para saber el punto exacto) */
+  const reloj = useRef({ s: 0, t: 0, tocando: false });
+  /** Lo que espera en la sesión en directo: un play que empieza luego y mirar si de verdad suena */
+  const esperas = useRef<{ arranque?: ReturnType<typeof setTimeout>; sonido?: ReturnType<typeof setTimeout> }>({});
   // Dónde acaban los instrumentos del escenario y lo de arriba: el panel de mandos empieza debajo.
   const [pie, setPie] = useState(0);
   const [finArriba, setFinArriba] = useState(0);
@@ -240,6 +289,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       setVueltasAqui(e.n);
     };
     r.alCambiar = ({ tocando: t, segundo: s }) => {
+      // Al detalle (llega unas 60 veces por segundo): para la sesión en directo
+      reloj.current = { s, t: performance.now(), tocando: t };
       if (t !== ultimo.current.tocando || Math.abs(s - ultimo.current.segundo) >= 0.1) {
         ultimo.current = { tocando: t, segundo: s };
         setTocando(t);
@@ -273,8 +324,12 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         if (vivo) setError((e as Error).message || "No se han podido abrir las pistas.");
       }
     })();
+    const espera = esperas.current;
     return () => {
       vivo = false;
+      // Un play de la sesión que iba a empezar luego ya no es para esta canción
+      clearTimeout(espera.arranque);
+      clearTimeout(espera.sonido);
       // Lo que quedara por guardar de las tomas de esta canción, ya
       if (fichasPendientes.current) {
         clearTimeout(fichasPendientes.current.t);
@@ -471,6 +526,183 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setGuardado((g) => (g && g.estado !== "preparando" ? null : g));
   }, [claveGanancias]);
 
+  /** Moverse en la canción solo en este aparato */
+  const irAqui = (s: number) => {
+    const v = Math.max(0, Math.min(cancion.duracion, s));
+    rep.current?.ir(v);
+    posicion.poner(v);
+    reloj.current = { ...reloj.current, s: v, t: performance.now() };
+    return v;
+  };
+
+  // ---- La sesión en directo del proyecto (lib/proyectos/sala) ----
+  // Si la canción es la base de un proyecto, los que la tienen abierta a la vez la llevan juntos:
+  // tocar, parar, moverse, el trozo que se repite, la velocidad, el tono y la mezcla cambian en todos
+  // los aparatos. Se entra al acabar de cargar (antes no hay nada que poner en marcha).
+  const conSala = !!cancion.proyecto && !error;
+  const pidSala = conSala && !cargando ? (cancion.proyecto ?? null) : null;
+  const compartido = compartidoDe({ volumen, silencio, solo, velocidad, tono, desde, hasta, repetir });
+  const claveCompartido = JSON.stringify(compartido);
+  /** Lo último mandado o recibido: lo que llega de otro no se vuelve a mandar */
+  const claveSala = useRef<string | null>(null);
+  /** Por dónde va ahora mismo, al detalle (lo que enseña la pantalla va redondeado) */
+  const segundoAhora = () => {
+    const k = reloj.current;
+    return k.tocando ? Math.min(cancion.duracion, k.s + ((performance.now() - k.t) / 1000) * velocidad) : k.s;
+  };
+  const avisar = (m: Mensaje, que: string) => {
+    const clave = `${m.de}|${m.tipo}`;
+    // Lo mismo seguido (arrastrar la barra, mover un fader) cambia el texto sin volver a aparecer
+    setAvisoSala((a) => ({ texto: `${m.quien} ${que}`, clave, n: a?.clave === clave ? a.n : (a?.n ?? 0) + 1 }));
+  };
+  const tocarAqui = () => {
+    const r = rep.current;
+    if (!r) return;
+    void r.tocar();
+    clearTimeout(esperas.current.sonido);
+    esperas.current.sonido = setTimeout(() => {
+      if (rep.current === r && !r.suena()) setSinSonido(true);
+    }, 900);
+  };
+  /** Que suene (o no) desde `segundo`, contando lo que ha pasado desde la hora común `hora` */
+  const moverAqui = (suena: boolean, segundo: number, hora: number, vel: number) => {
+    const r = rep.current;
+    if (!r) return;
+    clearTimeout(esperas.current.arranque);
+    if (!suena) {
+      r.pausar();
+      irAqui(segundo);
+      return;
+    }
+    const falta = hora - horaComun();
+    if (falta > 20) {
+      // Quien graba con la cuenta de entrada empieza un poco después: aquí, a la vez que él
+      r.pausar();
+      irAqui(segundo);
+      esperas.current.arranque = setTimeout(tocarAqui, falta);
+      return;
+    }
+    // Ya sonaba allí: se salta lo que se ha perdido por el camino
+    irAqui(segundo + (-falta / 1000) * vel);
+    tocarAqui();
+  };
+  const ponerCompartido = (a: Compartido) => {
+    const c = compartidoDe(a);
+    claveSala.current = JSON.stringify(c);
+    setVolumen(c.volumen);
+    setSilencio(c.silencio);
+    setSolo(c.solo);
+    setVelocidad(c.velocidad);
+    setTono(c.tono);
+    setDesde(c.desde);
+    setHasta(c.hasta);
+    setRepetir(c.repetir);
+  };
+  const recibirDeSala = (m: Mensaje, s: Sala) => {
+    if (!rep.current || cargando) return;
+    const pasado = (hora: number) => Math.max(0, (horaComun() - hora) / 1000);
+    switch (m.tipo) {
+      case "hola":
+        // Al que entra se lo cuenta el que más tiempo lleva (uno solo)
+        if (s.soyElPrimero()) s.enviar({ tipo: "todo", para: m.de, tocando: reloj.current.tocando, segundo: segundoAhora(), hora: horaComun(), ajustes: compartido });
+        return;
+      case "todo":
+        if (m.para !== s.aparato) return;
+        if (compartidoValido(m.ajustes, PISTAS.length)) ponerCompartido(m.ajustes);
+        moverAqui(m.tocando, m.segundo, m.hora, compartidoValido(m.ajustes, PISTAS.length) ? m.ajustes.velocidad : velocidad);
+        return;
+      case "tocar":
+        moverAqui(true, m.segundo, m.hora, velocidad);
+        avisar(m, "ha dado al play");
+        return;
+      case "pausa":
+        moverAqui(false, m.segundo, 0, velocidad);
+        avisar(m, "ha parado");
+        return;
+      case "ir":
+        irAqui(reloj.current.tocando ? m.segundo + pasado(m.hora) * velocidad : m.segundo);
+        avisar(m, `ha ido al ${formatoTiempo(m.segundo)}`);
+        return;
+      case "pulso": {
+        // Solo corrige si se ha separado (y no arranca a nadie: eso lo hace el play)
+        if (!reloj.current.tocando) return;
+        const t = m.segundo + pasado(m.hora) * velocidad;
+        if (Math.abs(t - segundoAhora()) > 0.1) irAqui(t);
+        return;
+      }
+      case "ajustes": {
+        if (!compartidoValido(m.ajustes, PISTAS.length)) return;
+        const que = queHaCambiado(compartido, compartidoDe(m.ajustes));
+        ponerCompartido(m.ajustes);
+        if (que) avisar(m, que);
+        return;
+      }
+    }
+  };
+  const sala = useSala(pidSala);
+  const escucharSala = sala.escuchar;
+  useEffect(() => {
+    escucharSala(recibirDeSala);
+  });
+  const enviarSala = sala.enviar;
+  const soyElPrimero = sala.soyElPrimero;
+  const enDirecto = pidSala !== null && sala.estado === "directo";
+
+  // Lo que cambias tú de lo compartido sale para los demás (lo que llega de ellos, no)
+  useEffect(() => {
+    if (claveSala.current === claveCompartido) return;
+    claveSala.current = claveCompartido;
+    if (enDirecto) enviarSala({ tipo: "ajustes", ajustes: JSON.parse(claveCompartido) as Compartido }, true);
+  }, [claveCompartido, enDirecto, enviarSala]);
+
+  // Mientras suena, el que hace de reloj dice cada poco por dónde va (los demás se corrigen si hace falta)
+  useEffect(() => {
+    if (!enDirecto || !tocando) return;
+    const t = setInterval(() => {
+      const k = reloj.current;
+      if (!k.tocando || !soyElPrimero()) return;
+      enviarSala({ tipo: "pulso", segundo: k.s + ((performance.now() - k.t) / 1000) * velocidad, hora: horaComun() });
+    }, 4000);
+    return () => clearInterval(t);
+  }, [enDirecto, tocando, velocidad, enviarSala, soyElPrimero]);
+
+  // En el iPhone el sonido no arranca hasta un toque: cualquier toque en la pantalla lo deja listo,
+  // para que el play de otro suene aquí
+  useEffect(() => {
+    if (!conSala) return;
+    const despertar = () => {
+      const r = rep.current;
+      if (r && !r.suena()) r.desbloquear();
+    };
+    document.addEventListener("pointerup", despertar, true);
+    document.addEventListener("keydown", despertar, true);
+    return () => {
+      document.removeEventListener("pointerup", despertar, true);
+      document.removeEventListener("keydown", despertar, true);
+    };
+  }, [conSala]);
+
+  // El aviso de lo que ha hecho otro se va solo
+  useEffect(() => {
+    if (!avisoSala) return;
+    const t = setTimeout(() => setAvisoSala(null), 3500);
+    return () => clearTimeout(t);
+  }, [avisoSala]);
+
+  // (Solo se enseña con `conSala`)
+  const vistaSala: VistaSala = {
+    gente: sala.gente,
+    estado: pidSala ? sala.estado : "conectando",
+    aviso: avisoSala,
+    sinSonido,
+    onOir: () => {
+      rep.current?.desbloquear();
+      setSinSonido(false);
+      // Que el que hace de reloj diga otra vez cómo va (lo de antes del toque no ha sonado)
+      enviarSala({ tipo: "hola" });
+    },
+  };
+
   const alternar = () => {
     const r = rep.current;
     if (!r) return;
@@ -482,14 +714,24 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       if (apuntar) r.desbloquear();
       return;
     }
-    if (tocando) r.pausar();
-    else void r.tocar();
+    if (tocando) {
+      const s = segundoAhora();
+      r.pausar();
+      if (conSala) {
+        // Todos se quedan en el mismo punto
+        irAqui(s);
+        enviarSala({ tipo: "pausa", segundo: s });
+      }
+    } else {
+      void r.tocar();
+      enviarSala({ tipo: "tocar", segundo: segundoAhora(), hora: horaComun() });
+    }
   };
 
+  /** Moverse en la canción (en la sesión de un proyecto, en todos los aparatos) */
   const ir = (s: number) => {
-    const v = Math.max(0, Math.min(cancion.duracion, s));
-    rep.current?.ir(v);
-    posicion.poner(v);
+    const v = irAqui(s);
+    enviarSala({ tipo: "ir", segundo: v, hora: horaComun() }, true);
   };
 
   const aplicarMezcla = (sin: Pista | null) => {
@@ -640,11 +882,14 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     escucharToma: async (toma: Toma) => {
       const r = rep.current;
       if (!r || cargando || toma.desde === null) return;
-      ir(toma.desde);
+      irAqui(toma.desde);
+      // En la sesión, la canción va a ese punto para todos (tu toma solo suena aquí)
+      enviarSala({ tipo: "tocar", segundo: toma.desde, hora: horaComun() });
       if (!tocando) await r.tocar();
       r.tocarToma(tomaA(toma, FRECUENCIA), FRECUENCIA);
     },
     pararToma: () => rep.current?.pararToma(),
+    sala: conSala ? vistaSala : undefined,
     tomas: { lista: tomasCancion, tope: MAX_TOMAS_CANCION, anadir: anadirToma, onVolumen: volumenToma, onSilencio: silencioToma, onMover: moverToma, onNombre: nombreToma, borrar: borrarTomaAnadida },
     mezclaConToma: async (toma: Toma, formato: Formato, alProgreso?: (hecho: number) => void) => {
       const a = await mezclarCancion(cancion, efectivas, { muestras: tomaA(toma, FRECUENCIA), desde: (toma.desde ?? 0) * FRECUENCIA }, formato, alProgreso);
@@ -670,7 +915,12 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       tocarConCuenta: async (segundos) => {
         const r = rep.current;
         if (!r || cargando) return 0;
-        return r.tocar({ cuenta: true, segundosCuenta: segundos, forzarCuenta: true });
+        const antes = horaComun();
+        const desdeAqui = segundoAhora();
+        const cuenta = await r.tocar({ cuenta: true, segundosCuenta: segundos, forzarCuenta: true });
+        // En la sesión, a los demás les empieza cuando acaba tu cuenta: a la vez que a ti
+        enviarSala({ tipo: "tocar", segundo: desdeAqui, hora: antes + cuenta * 1000 });
+        return cuenta;
       },
     },
   };
@@ -765,6 +1015,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
             )}
           </div>
         )}
+
+        {conSala && <SalaProyecto sala={vistaSala} />}
 
         {!error && (
           <section className="transporte" aria-label="Reproducción">

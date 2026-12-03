@@ -1,0 +1,267 @@
+// La sesión en directo de un proyecto: quién tiene abierta ahora mismo la canción del proyecto y lo
+// que hace cada uno con ella (tocar, parar, moverse, el trozo que se repite, la velocidad, el tono y
+// la mezcla), para que suene igual en todos los aparatos a la vez.
+//
+// Cada aparato suena con SU copia de la canción: por la red solo viajan las órdenes, por un canal de
+// Supabase Realtime para cada proyecto («proyecto:<id>»), con la presencia de cada aparato.
+// Para tocar a la vez, cada aparato mide la hora del servidor (/api/hora): cada orden lleva la hora
+// común en que se dio y quien la recibe cuenta lo que ha pasado desde entonces (si la canción ya
+// sonaba, salta lo que se ha perdido por el camino).
+//
+// El que más tiempo lleva conectado hace de reloj: cuenta cómo va todo al que entra y, mientras suena,
+// cada pocos segundos dice por dónde va (los demás se corrigen solo si se han separado).
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { RealtimeChannel } from "@supabase/supabase-js";
+import { nube, sesionActual } from "@/lib/nube/cliente";
+import { verProyecto } from "./cliente";
+
+/** Lo que comparten todos: lo que se oye y cómo */
+export interface Compartido {
+  volumen: number[];
+  silencio: boolean[];
+  solo: boolean[];
+  velocidad: number;
+  tono: number;
+  desde: number | null;
+  hasta: number | null;
+  repetir: boolean;
+}
+
+export type Orden =
+  /** Acabo de entrar: que me cuenten cómo va */
+  | { tipo: "hola" }
+  /** Cómo va todo, para el que acaba de entrar (`para`: su aparato) */
+  | { tipo: "todo"; para: string; tocando: boolean; segundo: number; hora: number; ajustes: Compartido }
+  /** Suena desde `segundo` a la hora común `hora` (puede ser un poco después: con la cuenta de entrada) */
+  | { tipo: "tocar"; segundo: number; hora: number }
+  | { tipo: "pausa"; segundo: number }
+  | { tipo: "ir"; segundo: number; hora: number }
+  /** Por dónde va (del que hace de reloj, mientras suena) */
+  | { tipo: "pulso"; segundo: number; hora: number }
+  | { tipo: "ajustes"; ajustes: Compartido };
+
+/** Una orden como llega: de qué aparato y el nombre de quien la ha dado */
+export type Mensaje = Orden & { de: string; quien: string };
+
+export interface Persona {
+  uid: string;
+  nombre: string;
+  yo: boolean;
+}
+
+export type EstadoSala = "conectando" | "directo" | "fallo";
+
+/** Lo que la pantalla necesita de la sala para mandar y responder */
+export interface Sala {
+  /**
+   * Manda una orden a los demás. Con `agrupar`, como mucho una de su tipo cada poco (la última): al
+   * mover un fader o arrastrar la barra salen muchas seguidas.
+   */
+  enviar: (o: Orden, agrupar?: boolean) => void;
+  /** Este aparato es el que más tiempo lleva conectado (hace de reloj) */
+  soyElPrimero: () => boolean;
+  aparato: string;
+}
+
+// ---------- La hora común ----------
+let desfase = 0;
+let medida: Promise<void> | null = null;
+
+/** La hora del servidor, en milisegundos, según el reloj de este aparato */
+export const horaComun = () => Date.now() + desfase;
+
+function medirHora(): Promise<void> {
+  if (!medida) {
+    medida = (async () => {
+      // Varias veces, y vale la que menos tarda en ir y volver: es la más fiable
+      let mejor = Infinity;
+      for (let i = 0; i < 4; i++) {
+        const t0 = Date.now();
+        const r = await fetch("/api/hora", { method: "POST" })
+          .then((x) => x.json() as Promise<{ ahora?: number }>)
+          .catch(() => null);
+        const t1 = Date.now();
+        if (typeof r?.ahora !== "number") continue;
+        if (t1 - t0 < mejor) {
+          mejor = t1 - t0;
+          desfase = r.ahora - (t0 + t1) / 2;
+        }
+      }
+      // Sin respuesta: se vuelve a probar la próxima vez
+      if (mejor === Infinity) medida = null;
+    })();
+  }
+  return medida;
+}
+
+// ---------- El canal del proyecto ----------
+interface Presente {
+  uid: string;
+  nombre: string;
+  /** Hora común a la que entró este aparato */
+  desde: number;
+}
+
+const AGRUPAR_MS = 120;
+const VACIA: Persona[] = [];
+
+function genteDe(estado: Record<string, Presente[]>, miUid: string): Persona[] {
+  const todos = Object.values(estado)
+    .flat()
+    .sort((a, b) => a.desde - b.desde);
+  const vistos = new Map<string, Persona>();
+  for (const p of todos) if (!vistos.has(p.uid)) vistos.set(p.uid, { uid: p.uid, nombre: p.nombre, yo: p.uid === miUid });
+  const lista = [...vistos.values()];
+  return [...lista.filter((p) => p.yo), ...lista.filter((p) => !p.yo)];
+}
+
+/**
+ * Entra en la sesión del proyecto `pid` (con `null`, fuera). Lo que hacen los demás (nunca lo que
+ * manda este mismo aparato) llega a la función que se dé con `escuchar` (desde un efecto, en cada
+ * pintada: así está siempre al día), con la sala para responder.
+ */
+export function useSala(pid: string | null) {
+  const [estado, setEstado] = useState<{ pid: string; gente: Persona[]; estado: EstadoSala } | null>(null);
+  const canal = useRef<RealtimeChannel | null>(null);
+  const yo = useRef<{ aparato: string; nombre: string } | null>(null);
+  const presentes = useRef<Record<string, Presente[]>>({});
+  const receptor = useRef<((m: Mensaje, sala: Sala) => void) | null>(null);
+  const escuchar = useCallback((f: (m: Mensaje, sala: Sala) => void) => {
+    receptor.current = f;
+  }, []);
+  /** Por tipo de orden: la que espera para salir y cuándo salió la última */
+  const agrupadas = useRef(new Map<string, { t: ReturnType<typeof setTimeout> | null; ultimo: number; orden: Orden | null }>());
+
+  const enviar = useCallback((o: Orden, agrupar = false) => {
+    const mandar = (x: Orden) => {
+      const ch = canal.current;
+      const y = yo.current;
+      if (!ch || !y) return;
+      void ch.send({ type: "broadcast", event: "orden", payload: { ...x, de: y.aparato, quien: y.nombre } }).catch(() => undefined);
+    };
+    if (!canal.current) return;
+    if (!agrupar) {
+      // Lo que esperaba sale antes: que lleguen en el orden en que se hicieron
+      for (const g of agrupadas.current.values()) {
+        if (!g.t) continue;
+        clearTimeout(g.t);
+        g.t = null;
+        g.ultimo = Date.now();
+        if (g.orden) mandar(g.orden);
+        g.orden = null;
+      }
+      return mandar(o);
+    }
+    let g = agrupadas.current.get(o.tipo);
+    if (!g) agrupadas.current.set(o.tipo, (g = { t: null, ultimo: 0, orden: null }));
+    const slot = g;
+    slot.orden = o;
+    if (slot.t) return;
+    slot.t = setTimeout(
+      () => {
+        slot.t = null;
+        slot.ultimo = Date.now();
+        if (slot.orden) mandar(slot.orden);
+        slot.orden = null;
+      },
+      Math.max(0, slot.ultimo + AGRUPAR_MS - Date.now()),
+    );
+  }, []);
+
+  const soyElPrimero = useCallback(() => {
+    const y = yo.current;
+    if (!y) return false;
+    let primero: { clave: string; desde: number } | null = null;
+    for (const [clave, lista] of Object.entries(presentes.current)) {
+      for (const p of lista) if (!primero || p.desde < primero.desde || (p.desde === primero.desde && clave < primero.clave)) primero = { clave, desde: p.desde };
+    }
+    return primero?.clave === y.aparato;
+  }, []);
+
+  useEffect(() => {
+    if (!pid) return;
+    let vivo = true;
+    let ch: RealtimeChannel | null = null;
+    const poner = (cambio: Partial<{ gente: Persona[]; estado: EstadoSala }>) => {
+      if (vivo) setEstado((e) => ({ pid, gente: e?.pid === pid ? e.gente : VACIA, estado: e?.pid === pid ? e.estado : "conectando", ...cambio }));
+    };
+    (async () => {
+      const sesion = await sesionActual();
+      if (!vivo) return;
+      if (!sesion) return poner({ estado: "fallo" });
+      const uid = sesion.user.id;
+      // Que sea de verdad de este proyecto (y el nombre con el que le conocen en él)
+      let nombre = "";
+      try {
+        const v = await verProyecto(pid);
+        nombre = v.miembros.find((m) => m.uid === uid)?.nombre ?? "";
+      } catch {
+        return poner({ estado: "fallo" });
+      }
+      await medirHora();
+      if (!vivo) return;
+      const aparato = crypto.randomUUID();
+      yo.current = { aparato, nombre: nombre || "Alguien" };
+      const sala: Sala = { enviar, soyElPrimero, aparato };
+      const desde = horaComun();
+      ch = nube().channel(`proyecto:${pid}`, { config: { presence: { key: aparato }, broadcast: { self: false } } });
+      ch.on("presence", { event: "sync" }, () => {
+        if (!ch) return;
+        presentes.current = ch.presenceState<Presente>();
+        poner({ gente: genteDe(presentes.current, uid) });
+      });
+      ch.on("broadcast", { event: "orden" }, ({ payload }) => {
+        const m = payload as Mensaje;
+        if (m && m.de !== aparato) receptor.current?.(m, sala);
+      });
+      ch.subscribe((s) => {
+        if (!vivo || !ch) return;
+        if (s === "SUBSCRIBED") {
+          // (también al volver tras un corte: se vuelve a presentar y a pedir cómo va)
+          canal.current = ch;
+          poner({ estado: "directo" });
+          void ch.track({ uid, nombre: yo.current?.nombre ?? "", desde } satisfies Presente).then(() => enviar({ tipo: "hola" }));
+        } else if (s === "CHANNEL_ERROR" || s === "TIMED_OUT" || s === "CLOSED") {
+          canal.current = null;
+          poner({ estado: "fallo" });
+        }
+      });
+    })();
+    const esperando = agrupadas.current;
+    return () => {
+      vivo = false;
+      for (const g of esperando.values()) if (g.t) clearTimeout(g.t);
+      esperando.clear();
+      presentes.current = {};
+      canal.current = null;
+      yo.current = null;
+      if (ch) void nube().removeChannel(ch);
+    };
+  }, [pid, enviar, soyElPrimero]);
+
+  const actual = pid && estado?.pid === pid ? estado : null;
+  return {
+    /** Hay sesión (la canción es de un proyecto) */
+    activa: !!pid,
+    gente: actual?.gente ?? VACIA,
+    estado: actual?.estado ?? ("conectando" as EstadoSala),
+    enviar,
+    soyElPrimero,
+    escuchar,
+  };
+}
+
+/** Las iniciales de un nombre («Marta López» → «ML») */
+export function iniciales(nombre: string): string {
+  const p = nombre.trim().split(/\s+/).filter(Boolean);
+  return ((p[0]?.[0] ?? "?") + (p[1]?.[0] ?? "")).toUpperCase();
+}
+
+/** Un color propio para cada músico (siempre el mismo) */
+export function colorDe(uid: string): string {
+  let h = 0;
+  for (let i = 0; i < uid.length; i++) h = (h * 31 + uid.charCodeAt(i)) >>> 0;
+  const tonos = [18, 34, 48, 140, 168, 198, 222, 268, 320, 352];
+  return `hsl(${tonos[h % tonos.length]} 55% 46%)`;
+}
