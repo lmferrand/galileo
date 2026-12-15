@@ -3047,3 +3047,287 @@ button.sala-fila:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---- La vista de pistas (components/VistaPistas): cada pista en su fila, como en un estudio ---- */
+.boton-filas {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.boton-filas .icono {
+  width: 20px;
+  height: 20px;
+}
+.vp {
+  --vp-fila: 52px;
+  --vp-regla: 26px;
+  --vp-nombres: 96px;
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--texto);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.vp-cabecera {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px max(12px, env(safe-area-inset-right, 0px)) 8px max(12px, env(safe-area-inset-left, 0px));
+  border-bottom: 1px solid var(--linea);
+}
+.vp-cabecera h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 17px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vp-mandos {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vp-tocar {
+  min-width: 52px;
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 15px;
+}
+.vp-cuerpo {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--vp-nombres) 1fr;
+  align-items: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.vp-nombres {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--bg);
+  border-right: 1px solid var(--linea);
+}
+.vp-regla-hueco {
+  height: var(--vp-regla);
+  border-bottom: 1px solid var(--linea);
+}
+.vp-nombre,
+.vp-nombre-hueco {
+  height: var(--vp-fila);
+  border-bottom: 1px solid var(--linea);
+}
+.vp-nombre {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  width: 100%;
+  padding: 0 8px;
+  border-top: 0;
+  border-left: 0;
+  border-right: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.vp-nombre span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vp-nombre small {
+  font-weight: 600;
+  font-size: 11px;
+  color: var(--texto-3);
+}
+.vp-nombre.apagada span {
+  color: var(--texto-3);
+  text-decoration: line-through;
+}
+.vp-grupo span {
+  color: var(--laton-claro);
+}
+.vp-apartada {
+  padding-left: 16px;
+  color: var(--texto-2);
+  font-weight: 600;
+}
+.vp-separador {
+  height: 22px;
+  padding: 3px 8px 0;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--laton);
+  border-bottom: 1px solid var(--linea);
+  background: color-mix(in oklab, var(--laton) 8%, transparent);
+}
+.vp-carriles {
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+.vp-lienzo {
+  position: relative;
+  min-width: 100%;
+  overflow: hidden;
+  cursor: pointer;
+}
+.vp-regla {
+  position: relative;
+  height: var(--vp-regla);
+  border-bottom: 1px solid var(--linea);
+  font-size: 11px;
+  color: var(--texto-3);
+  font-variant-numeric: tabular-nums;
+}
+.vp-regla span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding: 5px 0 0 4px;
+  border-left: 1px solid var(--linea);
+  white-space: nowrap;
+}
+.vp-regla .vp-parte {
+  top: auto;
+  bottom: 0;
+  height: 12px;
+  padding: 0 4px;
+  border-left: 2px solid var(--laton);
+  color: var(--laton-claro);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 12px;
+}
+.vp-carril {
+  position: relative;
+  height: var(--vp-fila);
+  border-bottom: 1px solid var(--linea);
+  background: color-mix(in oklab, var(--superficie) 70%, transparent);
+}
+.vp-carril.apagada {
+  opacity: 0.35;
+}
+.vp-carril-tomas {
+  background: transparent;
+}
+.vp-onda {
+  position: absolute;
+  inset: 6px 0;
+  width: 100%;
+  height: calc(100% - 12px);
+  fill: color-mix(in oklab, var(--texto-2) 70%, transparent);
+}
+/* Una toma: un bloque que se arrastra (sin mover la vista al tocarlo) */
+.vp-bloque {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  overflow: hidden;
+  border-radius: 7px;
+  border: 1px solid color-mix(in oklab, var(--laton) 80%, black);
+  background: color-mix(in oklab, var(--laton) 38%, var(--superficie));
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.vp-bloque .vp-onda {
+  inset: 14px 0 3px;
+  height: calc(100% - 17px);
+  fill: color-mix(in oklab, var(--laton-claro) 85%, transparent);
+}
+.vp-bloque-nombre {
+  position: absolute;
+  top: 1px;
+  left: 6px;
+  right: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--laton-claro);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.vp-bloque.aparte {
+  border-style: dashed;
+  background: color-mix(in oklab, var(--laton) 12%, var(--superficie));
+  opacity: 0.8;
+}
+.vp-bloque.callada {
+  opacity: 0.45;
+}
+.vp-bloque.elegida {
+  box-shadow: 0 0 0 2px var(--laton-claro);
+}
+.vp-bloque.moviendo {
+  cursor: grabbing;
+  z-index: 1;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 0 2px var(--laton-claro);
+}
+.vp-bloque:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 1px;
+}
+/* La línea que avanza con la canción */
+.vp-linea {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 2px;
+  background: var(--fuera);
+  box-shadow: 0 0 6px color-mix(in oklab, var(--fuera) 70%, transparent);
+  pointer-events: none;
+  will-change: transform;
+}
+.vp-pie {
+  display: grid;
+  gap: 8px;
+  min-height: 64px;
+  padding: 10px max(14px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
+  border-top: 1px solid var(--linea);
+  background: var(--superficie);
+  font-size: 14px;
+}
+.vp-pie p {
+  margin: 0;
+}
+.vp-pie-botones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.vp-pie-botones button {
+  min-height: 38px;
+}
+.vp-ayuda {
+  color: var(--texto-2);
+  font-size: 13px;
+}
+.vp-aviso {
+  color: var(--fuera);
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vp-bloque.moviendo {
+    box-shadow: 0 0 0 2px var(--laton-claro);
+  }
+}

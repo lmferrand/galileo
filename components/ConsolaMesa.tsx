@@ -2224,7 +2224,7 @@ export default function ConsolaMesa({
                       ts.length === 1 && !ts[0].aparte ? (
                         filaQueSuena(pistas.tomas, ts[0], false)
                       ) : (
-                        <li key={grupoDeToma(ts[0])} className="toma-grupo">
+                        <li key={`g:${grupoDeToma(ts[0])}`} className="toma-grupo">
                           <p className="toma-grupo-cabeza">
                             {etiquetaGrupo(ts)} · {ts.length === 1 ? "1 toma" : `${ts.length} tomas`}
                           </p>

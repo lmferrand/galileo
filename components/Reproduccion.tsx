@@ -17,7 +17,8 @@ import { sinLimpiarBajo } from "@/lib/pistas/importar";
 import { describirMezcla, guardarArchivo, mezclarCancion, nombreArchivo } from "@/lib/pistas/exportar";
 import { conArticuloDePista, formatoTiempo, FRECUENCIA, grupoDeToma, nombreDePista, PISTAS, pistaVacia, type Cancion, type Pista, type TomaCancion } from "@/lib/pistas/tipos";
 import { tomaA, type Toma } from "@/lib/mesa/toma";
-import { ondaDe } from "@/lib/pistas/onda";
+import { ondaDe, ondaFina } from "@/lib/pistas/onda";
+import VistaPistas from "./VistaPistas";
 import { leerPistasDeCancion, pulsoDeCancion } from "@/lib/pistas/cargar";
 import {
   ajustesPorDefecto,
@@ -206,6 +207,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const [mesaDirecta, setMesaDirecta] = useState(mesaAlEntrar);
   // La onda de la canción, para la pantalla de la Mesa
   const [onda, setOnda] = useState<Float32Array | null>(null);
+  // La vista de pistas (cada una en su fila, como en un estudio): la onda de cada pista y la de cada toma
+  const [verFilas, setVerFilas] = useState(false);
+  const [ondasPistas, setOndasPistas] = useState<Float32Array[] | null>(null);
+  const ondasTomas = useRef(new Map<string, Float32Array>());
   // Un «Solo» en una entrada de la Mesa: las pistas sin «Solo» se callan
   const [soloFuera, setSoloFuera] = useState(false);
   // Otra canción sin desmontar (elegida en la placa de la Mesa): la Mesa se queda montada y lo de la
@@ -250,6 +255,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setVerCredito(false);
     setGuardado(null);
     setOnda(null);
+    setOndasPistas(null);
+    setVerFilas(false);
   }
   const cerrarMesa = useCallback(() => {
     setVerMesa(false);
@@ -324,6 +331,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         if (!datos || !vivo) return;
         // Antes de cargar: al reproductor las pistas pasan al hilo de audio y dejan de valer aquí
         setOnda(ondaDe(datos, cancion.frames));
+        setOndasPistas(datos.map((d) => ondaFina(d, cancion.frames)));
         await r.cargar(datos, cancion.frames, efectivas);
         if (!vivo) return;
         // Tus tomas añadidas: al reproductor, después de las pistas (si alguna falla, sin ella)
@@ -488,11 +496,23 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     const limpio = nombreNuevoToma.trim().slice(0, 40);
     if (limpio) cambiarToma(idToma, (t) => ({ ...t, nombre: limpio }));
   };
+  /** Lleva la toma a otro sitio (fotograma de la canción): arrastrándola en la vista de pistas */
+  const sitioToma = (idToma: string, desde: number) => {
+    const antes = tomasAhora.current.find((t) => t.id === idToma);
+    if (!antes) return;
+    const original = antes.desde - Math.round(((antes.movida ?? 0) / 1000) * FRECUENCIA);
+    const nuevo = Math.max(0, Math.round(desde));
+    const movida = Math.round(((nuevo - original) / FRECUENCIA) * 1000);
+    cambiarToma(idToma, (t) => ({ ...t, desde: nuevo, movida }));
+    rep.current?.moverToma(idToma, nuevo);
+  };
   /** Mueve la toma `ms` milisegundos (positivo: suena después); con 0, vuelve a donde se grabó. */
   const moverToma = (idToma: string, ms: number) => {
     const antes = tomasAhora.current.find((t) => t.id === idToma);
     if (!antes) return;
-    const movida = ms === 0 ? 0 : Math.max(-500, Math.min(500, (antes.movida ?? 0) + ms));
+    const ya = antes.movida ?? 0;
+    // (de 10 en 10 ms, hasta medio segundo; si se llevó más lejos arrastrándola, desde ahí)
+    const movida = ms === 0 ? 0 : Math.abs(ya) > 500 ? ya + ms : Math.max(-500, Math.min(500, ya + ms));
     const paso = Math.round(((movida - (antes.movida ?? 0)) / 1000) * FRECUENCIA);
     const desde = Math.max(0, antes.desde + paso);
     cambiarToma(idToma, (t) => ({ ...t, desde, movida }), 400);
@@ -1421,6 +1441,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               ))}
             </section>
 
+            <button type="button" className="boton-secundario ancho boton-filas" onClick={() => setVerFilas(true)} disabled={cargando || !ondasPistas}>
+              <IconoFilas />
+              <span>Vista de pistas</span>
+            </button>
+
             <button type="button" className="boton-mesa-pistas" onClick={() => setVerMesa(true)}>
               <IconoMesa />
               <span>Entrar en la Mesa</span>
@@ -1626,6 +1651,40 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         />
       )}
 
+      {verFilas && ondasPistas && (
+        <VistaPistas
+          nombre={nombre}
+          duracion={cancion.duracion}
+          posicion={posicion}
+          tocando={tocando}
+          onAlternar={alternar}
+          onIr={ir}
+          pistas={PISTAS.flatMap((p, i) =>
+            pistaVacia(cancion, p.id)
+              ? []
+              : [{ id: p.id, nombre: nombreDePista(cancion, p.id), onda: ondasPistas[i] ?? null, apagada: efectivas[i] === 0, onSilencio: () => setSilencio((s) => cambiar(s, i)) }],
+          )}
+          tomas={tomasCancion}
+          partes={marcas}
+          ondaToma={async (t) => {
+            const clave = `${cancion.id}:${t.id}`;
+            const ya = ondasTomas.current.get(clave);
+            if (ya) return ya;
+            try {
+              const o = ondaFina(await sonidoDeToma(cancion.id, t));
+              ondasTomas.current.set(clave, o);
+              return o;
+            } catch {
+              return null;
+            }
+          }}
+          onSitio={sitioToma}
+          onSilencioToma={silencioToma}
+          onElegir={(idToma) => sonarToma(idToma, true)}
+          onCerrar={() => setVerFilas(false)}
+        />
+      )}
+
       {/* Las ventanitas de la videollamada (encima de todo, también de la Mesa) */}
       {conSala && (llamada.dentro || llamada.invitacion) && <Llamada llamada={vistaLlamada} />}
     </main>
@@ -1668,6 +1727,17 @@ function IconoSalto({ atras }: { atras?: boolean }) {
       <text x="12" y="15.2" textAnchor="middle" className="icono-texto" style={atras ? { transform: "scaleX(-1)", transformOrigin: "12px 12px" } : undefined}>
         10
       </text>
+    </svg>
+  );
+}
+
+function IconoFilas() {
+  return (
+    <svg viewBox="0 0 24 24" className="icono" aria-hidden="true">
+      <path d="M3 6.5h4M3 12h4M3 17.5h4" />
+      <rect x="9" y="4.5" width="9" height="4" rx="1" />
+      <rect x="12" y="10" width="9" height="4" rx="1" />
+      <rect x="9" y="15.5" width="6" height="4" rx="1" />
     </svg>
   );
 }
