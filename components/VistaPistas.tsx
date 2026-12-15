@@ -6,13 +6,16 @@
 // abre y sale cada toma en su fila, y la que tocas pasa a ser la que suena. Pasando el dedo por un
 // trozo de una toma, ese trozo pasa a sonar de ella: «Lo mejor» de cada toma (lib/pistas/comp).
 // Arrastrar una carpeta (o una toma suelta) la hace entrar antes o después. Tocar la regla o una pista
-// lleva la canción ahí.
+// lleva la canción ahí. Una toma elegida se edita (lib/pistas/editar): sus bordes se arrastran para
+// recortarla, «✂ Cortar aquí» la parte en la línea, tocando dentro se elige un trozo y se borra; y
+// todo se puede deshacer.
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
 import { formatoTiempo, FRECUENCIA, grupoDeToma, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
 import type { Marca } from "@/lib/pistas/ajustesCancion";
 import type { Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
+import { MINIMO, piezasDe, type Edicion } from "@/lib/pistas/editar";
 
 export interface FilaPista {
   id: string;
@@ -43,8 +46,16 @@ interface Props {
   onElegir: (id: string) => Promise<string | null>;
   /** Ese trozo de esa toma pasa a sonar en «Lo mejor» de su carpeta; el motivo si no se puede */
   onTrozo: (grupo: string, trozo: Trozo) => Promise<string | null>;
+  /** Editar una toma: recortarla, cortarla o borrar un trozo (fotogramas desde su principio); el motivo si no se puede */
+  onEditar: (id: string, e: Edicion) => Promise<string | null>;
+  /** Cuántos cambios se pueden deshacer */
+  deshacer: number;
+  onDeshacer: () => Promise<string | null>;
   onCerrar: () => void;
 }
+
+/** Para guardar la onda de cada versión de una toma (al editarla cambia) */
+const claveOnda = (t: TomaCancion) => `${t.id}:${t.ver ?? ""}`;
 
 /** Cuánto se acerca: veces la canción entera en la pantalla */
 const ZOOMS = [1, 2, 4, 8, 16, 32];
@@ -103,8 +114,11 @@ interface Arrastre {
   desde0: number[];
   /** El grupo de la toma (para «Lo mejor») */
   grupo: string;
-  /** mover: se lleva a otro sitio; barrer: se elige ese trozo («Lo mejor»); fijo: solo se toca */
+  /** mover: se lleva a otro sitio; barrer: se elige ese trozo («Lo mejor»); fijo: solo se toca; asa: se recorta un borde */
   modo: Modo;
+  /** Con el asa: qué borde y cuánto dura la toma */
+  lado?: "izq" | "der";
+  frames?: number;
   x0: number;
   /** Dónde estaba el principio de la canción en la pantalla al empezar */
   lienzoX: number;
@@ -113,7 +127,7 @@ interface Arrastre {
   toque: Toque;
 }
 type Toque = "carpeta" | "dentro" | "suelta";
-type Modo = "mover" | "barrer" | "fijo";
+type Modo = "mover" | "barrer" | "fijo" | "asa";
 /** Un bloque: `ts`, lo que se mueve con él (la carpeta entera o él solo) */
 interface ComoBloque {
   ts: TomaCancion[];
@@ -141,7 +155,26 @@ interface FilaTomas {
   cogido?: Trozo[];
 }
 
-export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlternar, onIr, pistas, tomas, partes, ondaToma, onSitio, onSilencioToma, onElegir, onTrozo, onCerrar }: Props) {
+export default function VistaPistas({
+  nombre,
+  duracion,
+  posicion,
+  tocando,
+  onAlternar,
+  onIr,
+  pistas,
+  tomas,
+  partes,
+  ondaToma,
+  onSitio,
+  onSilencioToma,
+  onElegir,
+  onTrozo,
+  onEditar,
+  deshacer,
+  onDeshacer,
+  onCerrar,
+}: Props) {
   // (por encima de todo lo de la Mesa: se puede abrir encima de ella)
   usePasoAtras(true, 7, onCerrar);
   const carriles = useRef<HTMLDivElement>(null);
@@ -204,10 +237,11 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
   const pedidas = useRef(new Set<string>());
   useEffect(() => {
     for (const t of tomas) {
-      if (pedidas.current.has(t.id)) continue;
-      pedidas.current.add(t.id);
+      const clave = claveOnda(t);
+      if (pedidas.current.has(clave)) continue;
+      pedidas.current.add(clave);
       void ondaToma(t).then((o) => {
-        if (o) setOndas((ya) => ({ ...ya, [t.id]: o }));
+        if (o) setOndas((ya) => ({ ...ya, [clave]: o }));
       });
     }
   }, [tomas, ondaToma]);
@@ -244,19 +278,33 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
   /** El trozo que vas eligiendo con el dedo (fotogramas de la canción) */
   const [barrido, setBarrido] = useState<{ toma: string; de: number; a: number } | null>(null);
   const [componiendo, setComponiendo] = useState(false);
+  /** El trozo elegido de una toma (entre sus cortes) y el recorte que vas haciendo con un asa */
+  const [pieza, setPieza] = useState<{ id: string; ini: number; fin: number } | null>(null);
+  const [recorte, setRecorte] = useState<{ id: string; ini: number; fin: number } | null>(null);
+  const [editando, setEditando] = useState(false);
   const [nota, setNota] = useState<string | null>(null);
   const tomaSel = elegida ? (tomas.find((t) => t.id === elegida.id) ?? null) : null;
+  const piezaSel = pieza && tomaSel && !elegida?.carpeta && pieza.id === tomaSel.id && piezasDe(tomaSel).some((x) => x.ini === pieza.ini && x.fin === pieza.fin) ? pieza : null;
+  /** La elegida se puede editar (no una carpeta entera ni «Lo mejor», que se hace con trozos de las demás) */
+  const editable = !!tomaSel && !elegida?.carpeta && !tomaSel.trozos;
   const carpetaSel = elegida?.carpeta ? tomas.filter((t) => grupoDeToma(t) === elegida.carpeta) : [];
 
   // ---- Arrastrar: a la izquierda entra antes; a la derecha, después. Sin mover el dedo, es tocar ----
   const empezar = (e: EventoPuntero<HTMLDivElement>, a: Omit<Arrastre, "x0" | "movido" | "lienzoX">) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    const lienzoX = e.currentTarget.parentElement?.getBoundingClientRect().left ?? 0;
+    const lienzoX = (e.currentTarget.closest(".vp-carril") as HTMLElement | null)?.getBoundingClientRect().left ?? 0;
     arrastre.current = { ...a, x0: e.clientX, lienzoX, movido: false };
   };
   /** El fotograma de la canción bajo el dedo */
   const fotogramaEn = (a: Arrastre, x: number) => (pxs > 0 ? Math.max(0, ((x - a.lienzoX) / pxs) * FRECUENCIA) : 0);
+  /** Lo que queda de la toma moviendo un asa hasta `x` (fotogramas desde su principio) */
+  const recorteEn = (a: Arrastre, x: number) => {
+    // (lo que mueves el dedo, no dónde lo pusiste en el asa)
+    const total = a.frames ?? 0;
+    const d = pxs > 0 ? Math.round(((x - a.x0) / pxs) * FRECUENCIA) : 0;
+    return a.lado === "izq" ? { id: a.id, ini: Math.max(0, Math.min(d, total - MINIMO)), fin: total } : { id: a.id, ini: 0, fin: Math.min(total, Math.max(total + d, MINIMO)) };
+  };
   const mover = (e: EventoPuntero<HTMLDivElement>) => {
     const a = arrastre.current;
     if (!a) return;
@@ -269,6 +317,7 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
       if (a.modo === "mover") setElegida({ id: a.id, carpeta: a.carpeta });
     }
     if (a.modo === "barrer") setBarrido({ toma: a.id, de: fotogramaEn(a, a.x0), a: fotogramaEn(a, e.clientX) });
+    else if (a.modo === "asa") setRecorte(recorteEn(a, e.clientX));
     else setMovida({ ids: a.ids, dx, minimo: Math.min(...a.desde0) });
   };
   const soltar = (e: EventoPuntero<HTMLDivElement>) => {
@@ -276,7 +325,24 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
     arrastre.current = null;
     setMovida(null);
     setBarrido(null);
+    setRecorte(null);
     if (!a) return;
+    if (a.modo === "asa") {
+      if (!a.movido) return;
+      const r = recorteEn(a, e.clientX);
+      if (r.ini > 0 || r.fin < (a.frames ?? 0)) void editar(a.id, { tipo: "recortar", ini: r.ini, fin: r.fin });
+      return;
+    }
+    // Tocar dentro de la toma elegida: la línea va ahí y, si está cortada, se elige ese trozo
+    const ya = !a.movido && !a.carpeta && elegida?.id === a.id && !elegida.carpeta ? tomas.find((t) => t.id === a.id && !t.trozos) : undefined;
+    if (ya) {
+      const en = fotogramaEn(a, e.clientX);
+      onIr(en / FRECUENCIA);
+      const trozos = piezasDe(ya);
+      const p = trozos.find((x) => en - ya.desde >= x.ini && en - ya.desde < x.fin);
+      setPieza(p && trozos.length > 1 ? { id: ya.id, ...p } : null);
+      return;
+    }
     if (!a.movido) return tocar(a.toque, a.id, a.carpeta);
     if (a.modo === "barrer") {
       const de = fotogramaEn(a, a.x0);
@@ -299,6 +365,17 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
     arrastre.current = null;
     setMovida(null);
     setBarrido(null);
+    setRecorte(null);
+  };
+  /** Un cambio en una toma (recortar, cortar, borrar un trozo) o deshacer el último */
+  const editar = async (id: string | null, e: Edicion | null) => {
+    setAviso(null);
+    setNota(null);
+    setEditando(true);
+    const motivo = id && e ? await onEditar(id, e) : await onDeshacer();
+    setEditando(false);
+    setPieza(null);
+    if (motivo) setAviso(motivo);
   };
   /** Dónde empieza una toma ahora (mientras se arrastra, donde va el dedo) */
   const desdeDe = (t: TomaCancion) => (movida?.ids.includes(t.id) && pxs > 0 ? t.desde + Math.max(-movida.minimo, (movida.dx / pxs) * FRECUENCIA) : t.desde);
@@ -346,7 +423,16 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
       key={t.id}
       className={`vp-bloque${o.clase ?? ""}${t.aparte ? " aparte" : ""}${t.silencio ? " callada" : ""}${elegida?.id === t.id && elegida.carpeta === o.carpeta ? " elegida" : ""}${movida?.ids.includes(t.id) ? " moviendo" : ""}`}
       style={{ left: (desdeDe(t) / FRECUENCIA) * pxs, width: Math.max(4, (t.frames / FRECUENCIA) * pxs) }}
-      onPointerDown={(e) => empezar(e, { id: t.id, carpeta: o.carpeta, grupo: grupoDeToma(t), modo: o.modo, ids: o.ts.map((x) => x.id), desde0: o.ts.map((x) => x.desde), toque: o.toque })}
+      onPointerDown={(e) => {
+        // (en un asa de la elegida, se recorta ese borde; en el resto, lo de siempre)
+        const lado = (e.target as HTMLElement).dataset.lado;
+        empezar(
+          e,
+          lado === "izq" || lado === "der"
+            ? { id: t.id, carpeta: null, grupo: grupoDeToma(t), modo: "asa", lado, frames: t.frames, ids: [t.id], desde0: [t.desde], toque: o.toque }
+            : { id: t.id, carpeta: o.carpeta, grupo: grupoDeToma(t), modo: o.modo, ids: o.ts.map((x) => x.id), desde0: o.ts.map((x) => x.desde), toque: o.toque },
+        );
+      }}
       onPointerMove={mover}
       onPointerUp={soltar}
       onPointerCancel={cancelar}
@@ -365,9 +451,29 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
         }
       }}
     >
-      {ondas[t.id] && <Onda onda={ondas[t.id]} />}
+      {ondas[claveOnda(t)] && <Onda onda={ondas[claveOnda(t)]} />}
       <span className="vp-bloque-nombre">{o.rotulo}</span>
       {o.cuenta && <span className="vp-cuenta">{o.cuenta}</span>}
+      {!o.carpeta && !t.trozos && (
+        <>
+          {(t.cortes ?? []).map((c) => (
+            <span key={c} className="vp-corte" style={{ left: (c / FRECUENCIA) * pxs }} aria-hidden="true" />
+          ))}
+          {piezaSel?.id === t.id && <span className="vp-pieza" style={{ left: (piezaSel.ini / FRECUENCIA) * pxs, width: ((piezaSel.fin - piezaSel.ini) / FRECUENCIA) * pxs }} aria-hidden="true" />}
+          {recorte?.id === t.id && (
+            <>
+              <span className="vp-quita" style={{ left: 0, width: (recorte.ini / FRECUENCIA) * pxs }} aria-hidden="true" />
+              <span className="vp-quita" style={{ left: (recorte.fin / FRECUENCIA) * pxs, right: 0 }} aria-hidden="true" />
+            </>
+          )}
+          {elegida?.id === t.id && !elegida.carpeta && (
+            <>
+              <span className="vp-asa izq" data-lado="izq" aria-hidden="true" />
+              <span className="vp-asa der" data-lado="der" aria-hidden="true" />
+            </>
+          )}
+        </>
+      )}
     </div>
   );
 
@@ -481,6 +587,14 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
         </button>
         <h2>{nombre}</h2>
         <div className="vp-mandos">
+          {deshacer > 0 && (
+            <button type="button" className="boton-redondo vp-deshacer" onClick={() => void editar(null, null)} disabled={editando} aria-label="Deshacer el último cambio de una toma">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 14 4 9l5-5" />
+                <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+              </svg>
+            </button>
+          )}
           <button type="button" className="boton-redondo" onClick={() => setZoom((z) => Math.max(0, z - 1))} disabled={zoom === 0} aria-label="Alejar">
             −
           </button>
@@ -602,7 +716,42 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
                 </button>
               )}
             </div>
-            {aviso && <p className="vp-aviso">{aviso}</p>}
+            {editable && (
+              <div className="vp-pie-botones vp-editar">
+                <button
+                  type="button"
+                  className="boton-secundario"
+                  disabled={editando}
+                  onClick={() => {
+                    const en = Math.round(posicion.leer() * FRECUENCIA) - tomaSel.desde;
+                    if (en <= 0 || en >= tomaSel.frames) return setAviso("Pon la línea dentro de la toma: tócala justo donde quieras cortar.");
+                    void editar(tomaSel.id, { tipo: "cortar", en });
+                  }}
+                >
+                  ✂ Cortar aquí
+                </button>
+                {piezaSel && (
+                  <button type="button" className="boton-secundario vp-borrar" disabled={editando} onClick={() => void editar(tomaSel.id, { tipo: "borrar", ini: piezaSel.ini, fin: piezaSel.fin })}>
+                    Borrar este trozo
+                  </button>
+                )}
+              </div>
+            )}
+            {aviso ? (
+              <p className="vp-aviso">{aviso}</p>
+            ) : editando ? (
+              <p className="vp-ayuda">Guardando el cambio…</p>
+            ) : editable ? (
+              <p className="vp-ayuda">
+                {piezaSel
+                  ? "«Borrar este trozo» lo quita; si está en medio, se queda un hueco en silencio."
+                  : (tomaSel.cortes?.length ?? 0) > 0
+                    ? "Toca un trozo de la toma para elegirlo y borrarlo. Arrastra sus bordes para recortarla."
+                    : "Arrastra los bordes de la toma para recortarla. Para quitar un trozo de en medio, tócala donde empieza, ✂, donde acaba, ✂, y toca el trozo."}
+              </p>
+            ) : tomaSel.trozos ? (
+              <p className="vp-ayuda">«Lo mejor» se cambia pasando el dedo por las tomas de su carpeta.</p>
+            ) : null}
           </>
         ) : (
           <>

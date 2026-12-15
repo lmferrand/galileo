@@ -52,7 +52,9 @@ a.marca {
   font-size: 14.5px;
   color: var(--texto-2);
   text-decoration: none;
-  transition: background 160ms, color 160ms;
+  transition:
+    background 160ms,
+    color 160ms;
 }
 .pestanas a[aria-current="page"] {
   background: var(--superficie-2);
@@ -450,7 +452,10 @@ a.marca {
   font-size: 14px;
   color: var(--texto-2);
   background: color-mix(in oklab, var(--superficie) 55%, transparent);
-  transition: background 160ms, color 160ms, border-color 160ms;
+  transition:
+    background 160ms,
+    color 160ms,
+    border-color 160ms;
 }
 .chip[aria-pressed="true"] {
   color: #26160a;
@@ -589,7 +594,9 @@ a.marca {
   border: 1.5px solid currentColor;
   background: transparent;
   color: var(--texto-2);
-  font: italic 700 15px/1 Georgia, serif;
+  font:
+    italic 700 15px/1 Georgia,
+    serif;
   cursor: pointer;
 }
 .credito-i[aria-expanded="true"] {
@@ -942,13 +949,7 @@ a.marca {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   padding: 26px 16px max(28px, env(safe-area-inset-bottom));
-  background: linear-gradient(
-    to bottom,
-    rgba(18, 9, 5, 0) 0,
-    rgba(18, 9, 5, 0.74) 34px,
-    rgba(18, 9, 5, 0.9) 120px,
-    rgba(18, 9, 5, 0.94) 100%
-  );
+  background: linear-gradient(to bottom, rgba(18, 9, 5, 0) 0, rgba(18, 9, 5, 0.74) 34px, rgba(18, 9, 5, 0.9) 120px, rgba(18, 9, 5, 0.94) 100%);
 }
 .reproductor-panel .mezclas {
   margin-top: 0;
@@ -1033,7 +1034,9 @@ a.marca {
   font-weight: 700;
   font-size: 13.5px;
   cursor: pointer;
-  transition: transform 120ms ease, background 160ms ease;
+  transition:
+    transform 120ms ease,
+    background 160ms ease;
 }
 .bloque .icono {
   width: 28px;
@@ -2300,7 +2303,9 @@ html:is([data-pestana="pistas"], :not([data-pestana])):has(.app-pistas) body {
   height: 9px;
   border-radius: 50%;
   background: #e5533d;
-  box-shadow: 0 0 0 2px rgba(229, 83, 61, 0.22), 0 0 10px rgba(229, 83, 61, 0.75);
+  box-shadow:
+    0 0 0 2px rgba(229, 83, 61, 0.22),
+    0 0 10px rgba(229, 83, 61, 0.75);
   animation: sala-luz 2.6s ease-in-out infinite;
 }
 .sala-conectando .sala-luz {
@@ -3337,7 +3342,9 @@ button.sala-fila:focus-visible {
 .vp-bloque.moviendo {
   cursor: grabbing;
   z-index: 1;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 0 2px var(--laton-claro);
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.45),
+    0 0 0 2px var(--laton-claro);
 }
 .vp-bloque:focus-visible {
   outline: 2px solid var(--laton-claro);
@@ -3393,6 +3400,80 @@ button.sala-fila:focus-visible {
 }
 .vp-pie p {
   margin: 0;
+}
+/* Editar la elegida: sus cortes, el trozo elegido, lo que quita un asa y las asas de sus bordes */
+.vp-corte {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 2px dashed var(--laton-claro);
+  margin-left: -1px;
+  pointer-events: none;
+}
+.vp-pieza {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in oklab, var(--laton-claro) 30%, transparent);
+  box-shadow: inset 0 0 0 2px var(--laton-claro);
+  pointer-events: none;
+}
+.vp-quita {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(135deg, rgba(0, 0, 0, 0.62) 0 6px, rgba(0, 0, 0, 0.45) 6px 12px);
+  pointer-events: none;
+}
+.vp-asa {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 16px;
+  background: var(--laton-claro);
+  cursor: ew-resize;
+  touch-action: none;
+}
+.vp-asa.izq {
+  left: 0;
+  border-radius: 6px 0 0 6px;
+}
+.vp-asa.der {
+  right: 0;
+  border-radius: 0 6px 6px 0;
+}
+/* Las dos rayas para agarrarla */
+.vp-asa::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 5px;
+  width: 6px;
+  height: 18px;
+  transform: translateY(-50%);
+  border-left: 2px solid rgba(0, 0, 0, 0.55);
+  border-right: 2px solid rgba(0, 0, 0, 0.55);
+}
+/* (con asas, el nombre se aparta de ellas) */
+.vp-bloque.elegida:has(.vp-asa) .vp-bloque-nombre {
+  left: 20px;
+  right: 20px;
+}
+.vp-editar {
+  margin-top: 8px;
+}
+.vp-borrar {
+  color: var(--fuera);
+}
+.vp-deshacer svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .vp-pie-botones {
   display: flex;

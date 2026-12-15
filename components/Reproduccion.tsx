@@ -9,8 +9,9 @@ import Escenario from "./Escenario";
 import EstudioMesa from "./EstudioMesa";
 import type { PistasMesa } from "./ConsolaMesa";
 import { useHorizontal } from "@/lib/horizontal";
-import { actualizarCancion, borrarTomaCancion, guardarTomaCancion, renombrarCancion } from "@/lib/pistas/almacen";
-import { crearWav } from "@/lib/pistas/wav";
+import { actualizarCancion, borrarTomaCancion, guardarTomaCancion, leerAudioToma, renombrarCancion } from "@/lib/pistas/almacen";
+import { crearWav, leerWav } from "@/lib/pistas/wav";
+import { callarSonido, comoBorrar, conCorte, fichaRecortada, MINIMO, recortarSonido, type Edicion } from "@/lib/pistas/editar";
 import { componer, corridaDe, fichaLoMejor, ponerTrozo, TROZO_MINIMO as TROZO_MINIMO_TOMA } from "@/lib/pistas/comp";
 import { gananciaDeToma, guardarTomaGrabada, idNuevo, leerTomasDeCancion, MAX_TOMAS_CANCION, queSuenan, sonidoDeToma, tomaDeSonido } from "@/lib/pistas/tomas";
 import { Reproductor } from "@/lib/pistas/reproductor";
@@ -216,10 +217,16 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const fuentesTomas = useRef(new Map<string, Int16Array>());
   /** «Lo mejor» se compone de uno en uno (si pasas el dedo dos veces seguidas, la segunda espera) */
   const colaLoMejor = useRef<Promise<unknown>>(Promise.resolve());
+  /** Lo de antes de cada cambio de una toma, para «Deshacer» (`tras`: dónde empezaba después del cambio) */
+  const deshacerTomas = useRef<{ ficha: TomaCancion; audio: Blob | null; tras: number }[]>([]);
+  const [cuantosDeshacer, setCuantosDeshacer] = useState(0);
   // (el sonido de las tomas ocupa: al cambiar de canción, fuera el de la otra)
   useEffect(() => {
     const fuentes = fuentesTomas.current;
-    return () => fuentes.clear();
+    return () => {
+      fuentes.clear();
+      deshacerTomas.current = [];
+    };
   }, [cancion.id]);
   // Un «Solo» en una entrada de la Mesa: las pistas sin «Solo» se callan
   const [soloFuera, setSoloFuera] = useState(false);
@@ -267,6 +274,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setOnda(null);
     setOndasPistas(null);
     setVerFilas(false);
+    setCuantosDeshacer(0);
   }
   const cerrarMesa = useCallback(() => {
     setVerMesa(false);
@@ -596,14 +604,73 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     apuntarFichas(lista);
     return null;
   };
+  /** Lo que cambia el sonido de las tomas va de uno en uno (si tocas dos cosas seguidas, la segunda espera) */
+  const enCola = <T,>(hacer: () => Promise<T>): Promise<T> => {
+    const vez = colaLoMejor.current.then(hacer, hacer);
+    colaLoMejor.current = vez.catch(() => undefined);
+    return vez;
+  };
+  /** El sonido de una toma (guardado a mano mientras no cambie) */
+  const fuenteDe = async (t: TomaCancion) => {
+    const clave = `${cancion.id}:${t.id}:${t.ver ?? ""}`;
+    let datos = fuentesTomas.current.get(clave);
+    if (!datos) {
+      datos = await sonidoDeToma(cancion.id, t);
+      fuentesTomas.current.set(clave, datos);
+    }
+    return datos;
+  };
+  const motivoDe = (e: unknown, si: string) => {
+    const m = (e as Error)?.message || "";
+    return /quota|QuotaExceeded/i.test(m) ? "No cabe en el aparato: borra tomas o canciones que no uses." : m || si;
+  };
+  /**
+   * Compone y guarda «Lo mejor» de una carpeta con esos trozos (en lugar de `antes`, si lo había).
+   * Con `sonar`, pasa a ser la que suena de la carpeta; si no, se queda como estaba `antes`.
+   */
+  const montarLoMejor = async (grupo: string, trozos: Trozo[], antes: TomaCancion | undefined, sonar: boolean): Promise<string | null> => {
+    const id = cancion.id;
+    const g = tomasAhora.current.filter((t) => grupoDeToma(t) === grupo);
+    const fuentes = new Map<string, { datos: Int16Array; desde: number }>();
+    try {
+      for (const z of trozos) {
+        if (fuentes.has(z.toma)) continue;
+        const t = g.find((x) => x.id === z.toma);
+        if (t) fuentes.set(t.id, { datos: await fuenteDe(t), desde: t.desde });
+      }
+    } catch (e) {
+      return motivoDe(e, "No se ha podido leer esa toma.");
+    }
+    if (idVivo.current !== id) return null;
+    const { datos, desde } = componer(trozos, fuentes);
+    if (datos.length < 2) return null;
+    soltarFichas();
+    const ficha: TomaCancion = {
+      ...fichaLoMejor(idNuevo(), grupo, Math.max(0, desde + (antes ? corridaDe(antes) : 0)), datos.length >> 1, trozos, antes),
+      ...(sonar ? {} : { aparte: antes?.aparte }),
+    };
+    const apartar = (t: TomaCancion) => sonar && grupoDeToma(t) === grupo && !t.aparte;
+    try {
+      await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), sonar ? MAX_TOMAS_CANCION : Infinity, (lista) =>
+        lista.filter((t) => t.id !== antes?.id).map((t) => (apartar(t) ? { ...t, aparte: true } : t)),
+      );
+    } catch (e) {
+      return motivoDe(e, "No se ha podido guardar «Lo mejor».");
+    }
+    if (antes) await borrarTomaCancion(id, antes.id).catch(() => undefined);
+    if (idVivo.current !== id) return null;
+    for (const t of tomasAhora.current) if (apartar(t) || t.id === antes?.id) rep.current?.quitarToma(t.id);
+    if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
+    ponerTomas([...tomasAhora.current.filter((t) => t.id !== antes?.id).map((t) => (apartar(t) ? { ...t, aparte: true } : t)), ficha]);
+    return null;
+  };
   /**
    * «Lo mejor» de una carpeta: ese trozo de esa toma pasa a sonar (encima de lo que había elegido; la
    * primera vez, encima de la toma que sonaba). Se compone su sonido, se guarda como una toma más de la
    * carpeta y suena en lugar de las demás. Devuelve el motivo si no se puede.
    */
-  const componerTrozo = (grupo: string, nuevo: Trozo): Promise<string | null> => {
-    const hacer = async (): Promise<string | null> => {
-      const id = cancion.id;
+  const componerTrozo = (grupo: string, nuevo: Trozo): Promise<string | null> =>
+    enCola(async () => {
       const g = tomasAhora.current.filter((t) => grupoDeToma(t) === grupo);
       const fuente = g.find((t) => t.id === nuevo.toma && !t.trozos);
       if (!fuente) return null;
@@ -616,46 +683,91 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       if (!antes && trozos.length === 1 && trozos[0].desde <= fuente.desde && trozos[0].hasta >= fuente.desde + fuente.frames) return fuente.aparte ? sonarToma(fuente.id, true) : null;
       if (!g.some((t) => !t.aparte) && queSuenan(tomasAhora.current).length >= MAX_TOMAS_CANCION)
         return `Ya suenan ${MAX_TOMAS_CANCION} tomas en esta canción: borra o calla alguna para que suene otra.`;
-      const fuentes = new Map<string, { datos: Int16Array; desde: number }>();
-      try {
-        for (const z of trozos) {
-          if (fuentes.has(z.toma)) continue;
-          const t = g.find((x) => x.id === z.toma);
-          if (!t) continue;
-          const clave = `${id}:${t.id}`;
-          let datos = fuentesTomas.current.get(clave);
-          if (!datos) {
-            datos = await sonidoDeToma(id, t);
-            fuentesTomas.current.set(clave, datos);
-          }
-          fuentes.set(t.id, { datos, desde: t.desde });
-        }
-      } catch (e) {
-        return (e as Error).message || "No se ha podido leer esa toma.";
-      }
-      if (idVivo.current !== id) return null;
-      const { datos, desde } = componer(trozos, fuentes);
-      if (datos.length < 2) return null;
-      soltarFichas();
-      const ficha = fichaLoMejor(idNuevo(), grupo, Math.max(0, desde + (antes ? corridaDe(antes) : 0)), datos.length >> 1, trozos, antes);
-      const apartar = (t: TomaCancion) => grupoDeToma(t) === grupo && !t.aparte;
-      try {
-        await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), MAX_TOMAS_CANCION, (lista) => lista.filter((t) => t.id !== antes?.id).map((t) => (apartar(t) ? { ...t, aparte: true } : t)));
-      } catch (e) {
-        const m = (e as Error).message || "";
-        return /quota|QuotaExceeded/i.test(m) ? "No cabe en el aparato: borra tomas o canciones que no uses." : m || "No se ha podido guardar «Lo mejor».";
-      }
-      if (antes) await borrarTomaCancion(id, antes.id).catch(() => undefined);
-      if (idVivo.current !== id) return null;
-      for (const t of tomasAhora.current) if (apartar(t)) rep.current?.quitarToma(t.id);
-      rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
-      ponerTomas([...tomasAhora.current.filter((t) => t.id !== antes?.id).map((t) => (apartar(t) ? { ...t, aparte: true } : t)), ficha]);
-      return null;
-    };
-    const vez = colaLoMejor.current.then(hacer, hacer);
-    colaLoMejor.current = vez;
-    return vez;
+      return montarLoMejor(grupo, trozos, antes, true);
+    });
+  /** Si «Lo mejor» de su carpeta usa esta toma, se rehace con su sonido nuevo */
+  const rehacerLoMejorDe = async (t: TomaCancion) => {
+    const grupo = grupoDeToma(t);
+    const comp = tomasAhora.current.find((x) => x.trozos && grupoDeToma(x) === grupo && x.trozos.some((z) => z.toma === t.id));
+    return comp?.trozos ? montarLoMejor(grupo, comp.trozos, comp, false) : null;
   };
+
+  // ---- Editar una toma: recortar sus bordes, cortarla y borrar el trozo que sobra (lib/pistas/editar) ----
+  const apuntarDeshacer = (ficha: TomaCancion, audio: Blob | null, tras: number) => {
+    deshacerTomas.current = [...deshacerTomas.current, { ficha, audio, tras }].slice(-12);
+    setCuantosDeshacer(deshacerTomas.current.length);
+  };
+  /** Una toma con su sonido nuevo (la misma toma): en el aparato, en lo que suena y en la lista */
+  const reponerToma = async (ficha: TomaCancion, audio: Blob, datos: Int16Array) => {
+    const id = cancion.id;
+    soltarFichas();
+    await guardarTomaCancion(id, ficha, audio);
+    if (idVivo.current !== id) return;
+    rep.current?.quitarToma(ficha.id);
+    if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
+    const lista = tomasAhora.current.map((t) => (t.id === ficha.id ? ficha : t));
+    ponerTomas(lista);
+    apuntarFichas(lista);
+  };
+  const editarToma = (idToma: string, e: Edicion): Promise<string | null> =>
+    enCola(async () => {
+      const t = tomasAhora.current.find((x) => x.id === idToma);
+      if (!t || t.trozos) return null;
+      if (e.tipo === "cortar") {
+        const nueva = conCorte(t, e.en);
+        if (!nueva) return "Ahí no se puede cortar: está muy cerca del borde o de otro corte.";
+        apuntarDeshacer(t, null, t.desde);
+        const lista = tomasAhora.current.map((x) => (x.id === idToma ? nueva : x));
+        ponerTomas(lista);
+        apuntarFichas(lista);
+        return null;
+      }
+      const como = e.tipo === "recortar" ? { tipo: "recortar" as const, ini: e.ini, fin: e.fin } : comoBorrar(t, e.ini, e.fin);
+      if (!como) return "Ese trozo es la toma entera: para quitarla, «Borrar» en «Tus tomas».";
+      if (como.tipo === "recortar" && como.fin - como.ini < MINIMO) return "Así se quedaría sin nada.";
+      let audio: Blob | null;
+      let datos: Int16Array;
+      try {
+        audio = await leerAudioToma(cancion.id, t.id);
+        if (!audio) return "Esa toma ya no está en el aparato.";
+        datos = await fuenteDe(t);
+      } catch (err) {
+        return motivoDe(err, "No se ha podido leer esa toma.");
+      }
+      const ver = idNuevo();
+      const nuevo = como.tipo === "recortar" ? recortarSonido(datos, como.ini, como.fin) : callarSonido(datos, como.ini, como.fin);
+      const ficha = como.tipo === "recortar" ? fichaRecortada(t, como.ini, como.fin, ver) : { ...t, ver };
+      try {
+        await reponerToma(ficha, crearWav(nuevo, FRECUENCIA), nuevo);
+      } catch (err) {
+        return motivoDe(err, "No se ha podido guardar el cambio.");
+      }
+      apuntarDeshacer(t, audio, ficha.desde);
+      return rehacerLoMejorDe(ficha);
+    });
+  /** Deshace el último cambio de una toma (aunque luego la hayas movido: se queda donde la pusiste) */
+  const deshacerEdicion = (): Promise<string | null> =>
+    enCola(async () => {
+      const ultimo = deshacerTomas.current[deshacerTomas.current.length - 1];
+      deshacerTomas.current = deshacerTomas.current.slice(0, -1);
+      setCuantosDeshacer(deshacerTomas.current.length);
+      if (!ultimo) return null;
+      const ahora = tomasAhora.current.find((x) => x.id === ultimo.ficha.id);
+      if (!ahora) return "Esa toma ya no está.";
+      const ficha: TomaCancion = { ...ahora, desde: Math.max(0, ahora.desde - (ultimo.tras - ultimo.ficha.desde)), frames: ultimo.ficha.frames, cortes: ultimo.ficha.cortes, ver: ultimo.ficha.ver };
+      if (!ultimo.audio) {
+        const lista = tomasAhora.current.map((x) => (x.id === ficha.id ? ficha : x));
+        ponerTomas(lista);
+        apuntarFichas(lista);
+        return null;
+      }
+      try {
+        await reponerToma(ficha, ultimo.audio, await leerWav(ultimo.audio));
+      } catch (err) {
+        return motivoDe(err, "No se ha podido deshacer.");
+      }
+      return rehacerLoMejorDe(ficha);
+    });
   /** Mientras grabas otra toma de una parte: calla las de esa parte (`null`: que vuelvan a sonar) */
   const callarTomas = (ids: string[] | null) => {
     for (const t of queSuenan(tomasAhora.current)) rep.current?.gananciaToma(t.id, ids?.includes(t.id) ? 0 : gananciaDeToma(t));
@@ -1320,7 +1432,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         tomas={tomasCancion}
         partes={marcas}
         ondaToma={async (t) => {
-          const clave = `${cancion.id}:${t.id}`;
+          const clave = `${cancion.id}:${t.id}:${t.ver ?? ""}`;
           const ya = ondasTomas.current.get(clave);
           if (ya) return ya;
           try {
@@ -1335,6 +1447,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onSilencioToma={silencioToma}
         onElegir={(idToma) => sonarToma(idToma, true)}
         onTrozo={componerTrozo}
+        onEditar={editarToma}
+        deshacer={cuantosDeshacer}
+        onDeshacer={deshacerEdicion}
         onCerrar={() => setVerFilas(false)}
       />
     ) : null;
