@@ -20,10 +20,10 @@ import { canalDePista, formatoTiempo, FRECUENCIA, grupoDeToma, MAX_VOCES, vozDe,
 import type { ClickCancion, Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import type { Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
-import { MINIMO, piezasDe, type Edicion } from "@/lib/pistas/editar";
+import { MINIMO, piezasDe, trozoMovido, type Edicion } from "@/lib/pistas/editar";
 import { ONDA_DETALLE_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
 import { nombreAfinada, nombreTonalidad, type Modo as ModoEscala, type Tonalidad } from "@/lib/pistas/afinarVoz";
-import { esCopiaAlRitmo, nombreAlRitmo, REJILLAS, type Rejilla } from "@/lib/pistas/alRitmo";
+import { esCopiaAlRitmo, puntosRejilla, REJILLAS, type Rejilla } from "@/lib/pistas/alRitmo";
 import { leerPreferencias } from "@/lib/preferencias";
 import { IconoMarca } from "./TransporteMesa";
 
@@ -66,15 +66,13 @@ interface Props {
   onTonalidad: (id: string) => Promise<Tonalidad | null>;
   /** Afinar la voz de una toma: sale una toma nueva afinada en su carpeta, que pasa a sonar */
   onAfinar: (id: string, tonalidad: Tonalidad, fuerza: number, progreso: (p: number) => void) => Promise<string | null>;
-  /** El pulso de la base (las líneas del compás y «Al ritmo»); null si aún no se sabe */
+  /** El pulso de la base (las líneas del compás y la cuadrícula con imán); null si aún no se sabe */
   pulso: ClickCancion | null;
   buscandoPulso: "no" | "buscando" | "sin";
   onBuscarPulso: () => void;
   /** El pulso al doble o a la mitad (si lo ha cogido a la mitad o al doble); sin ellos, no se puede */
   onDoble?: () => void;
   onMitad?: () => void;
-  /** Llevar la voz de una toma al ritmo de la base: sale una toma nueva en su carpeta, que pasa a sonar. `movidas`: cuántas sílabas */
-  onAlRitmo: (id: string, rejilla: Rejilla, fuerza: number, progreso: (p: number) => void) => Promise<{ motivo?: string; movidas?: number }>;
   /** Quitar «Al ritmo» de toda la canción: vuelven a sonar las tomas de las que salieron y las copias se borran; el motivo si no se puede */
   onQuitarAlRitmo: () => Promise<string | null>;
   /** Borrar una toma entera (se puede deshacer); el motivo si no se puede */
@@ -204,12 +202,6 @@ function tiempoFino(s: number) {
 }
 
 /** Lo fuerte que afina: de «Natural» a «Robot» */
-/** La fuerza de «Al ritmo», en palabras */
-function textoFuerzaRitmo(f: number): string {
-  const que = f >= 0.95 ? "Justo en el golpe" : f >= 0.6 ? "Cerca" : "Suave";
-  return `${que} · ${Math.round(f * 100)} %`;
-}
-
 function textoFuerza(f: number) {
   const p = `${Math.round(f * 100)} %`;
   return f < 0.25 ? `Natural · ${p}` : f < 0.6 ? `Media · ${p}` : f < 0.9 ? `Fuerte · ${p}` : `Robot · ${p}`;
@@ -233,8 +225,10 @@ interface Arrastre {
   desde0: number[];
   /** El grupo de la toma (para «Lo mejor») */
   grupo: string;
-  /** mover: se lleva a otro sitio; barrer: se elige ese trozo («Lo mejor»); fijo: solo se toca; asa: se recorta un borde */
+  /** mover: se lleva a otro sitio; barrer: se elige ese trozo («Lo mejor»); fijo: solo se toca; asa: se recorta un borde; trozo: se mueve el trozo elegido */
   modo: Modo;
+  /** El trozo que se arrastra (fotogramas desde el principio de la toma) */
+  trozo?: { ini: number; fin: number };
   /** Con el asa: qué borde y cuánto dura la toma */
   lado?: "izq" | "der";
   frames?: number;
@@ -246,7 +240,7 @@ interface Arrastre {
   toque: Toque;
 }
 type Toque = "carpeta" | "dentro" | "suelta";
-type Modo = "mover" | "barrer" | "fijo" | "asa";
+type Modo = "mover" | "barrer" | "fijo" | "asa" | "trozo";
 /** Un bloque: `ts`, lo que se mueve con él (la carpeta entera o él solo) */
 interface ComoBloque {
   ts: TomaCancion[];
@@ -302,7 +296,6 @@ export default function VistaPistas({
   onBuscarPulso,
   onDoble,
   onMitad,
-  onAlRitmo,
   onQuitarAlRitmo,
   onBorrar,
   deshacer,
@@ -561,7 +554,6 @@ export default function VistaPistas({
   const abrirAfinar = (t: TomaCancion) => {
     setAviso(null);
     setNota(null);
-    setRitmo(null);
     setAfinar({ id: t.id, sola: null, elegida: "sola", fuerza: 0.5 });
     void onTonalidad(t.id).then((ton) => setAfinar((a) => (a && a.id === t.id ? { ...a, sola: ton ?? { tonica: 0, modo: "cromatica" } } : a)));
   };
@@ -588,28 +580,31 @@ export default function VistaPistas({
     setNota(`«${nombreAfinada(t.nombre)}» suena ahora (${nombreTonalidad(ton, notacion)}). La original sigue en su carpeta: tócala para comparar.`);
   };
 
-  // ---- Llevar la voz al ritmo de la base: la rejilla (negras, corcheas…) y la fuerza ----
-  const [ritmo, setRitmo] = useState<{ id: string; div: Rejilla; fuerza: number } | null>(null);
-  /** Moviendo las sílabas: lo que va (de 0 a 1) */
-  const [moviendo, setMoviendo] = useState<number | null>(null);
-  const hacerRitmo = async () => {
-    const r = ritmo;
-    const t = r ? tomas.find((x) => x.id === r.id) : undefined;
-    if (!r || !t) return;
-    setAviso(null);
-    setNota(null);
-    setMoviendo(0);
-    const res = await onAlRitmo(r.id, r.div, r.fuerza, (p) => setMoviendo(p));
-    setMoviendo(null);
-    if (res.motivo) return setAviso(res.motivo);
-    if (res.movidas === undefined) return;
-    setRitmo(null);
-    setElegida(null);
-    abrirCarpeta(grupoDeToma(t), true);
-    const rejilla = REJILLAS.find((x) => x.div === r.div)?.nombre.toLowerCase() ?? "";
-    setNota(
-      `«${nombreAlRitmo(t.nombre)}» suena ahora: ${res.movidas} ${res.movidas === 1 ? "sílaba llevada" : "sílabas llevadas"} a las ${rejilla} (${Math.round(r.fuerza * 100)} %). La original sigue en su carpeta: tócala para comparar.`,
-    );
+  // ---- La cuadrícula con imán: el trozo que arrastras se pega a sus líneas (negras, corcheas…) ----
+  const [iman, setIman] = useState<0 | Rejilla>(2);
+  const rejilla = pulso && iman ? puntosRejilla(pulso.golpes, iman) : [];
+  /** El punto de la cuadrícula más cercano a ese fotograma de la canción (sin cuadrícula, él mismo) */
+  const alaRejilla = (f: number, puntos: number[] = rejilla) => {
+    if (!puntos.length) return Math.round(f);
+    const s = f / FRECUENCIA;
+    let lo = 0;
+    let hi = puntos.length - 1;
+    while (hi - lo > 1) {
+      const m = (lo + hi) >> 1;
+      if (puntos[m] <= s) lo = m;
+      else hi = m;
+    }
+    return Math.round((Math.abs(puntos[lo] - s) <= Math.abs(puntos[hi] - s) ? puntos[lo] : puntos[hi]) * FRECUENCIA);
+  };
+  /** El trozo que arrastras y cuánto lo llevas (fotogramas; ya pegado a la cuadrícula) */
+  const [arrastreTrozo, setArrastreTrozo] = useState<{ id: string; ini: number; fin: number; d: number } | null>(null);
+  /** Cuánto se mueve el trozo arrastrado con el dedo en `x`: su principio, a la línea más cercana (nunca antes de la canción) */
+  const pasoTrozo = (a: Arrastre, x: number) => {
+    const t = tomas.find((y) => y.id === a.id);
+    if (!t || !a.trozo || pxs <= 0) return 0;
+    const ini = t.desde + a.trozo.ini;
+    const destino = alaRejilla(ini + ((x - a.x0) / pxs) * FRECUENCIA);
+    return Math.max(-ini, destino - ini);
   };
   // Quitar «Al ritmo» de toda la canción (vuelven las originales)
   const copiasRitmo = tomas.filter((t) => esCopiaAlRitmo(t.nombre)).length;
@@ -623,12 +618,12 @@ export default function VistaPistas({
     if (motivo) setAviso(motivo);
     else setNota("Listo: vuelven a sonar tus tomas originales, sin «Al ritmo».");
   };
-  // Las líneas del pulso que se ven: el 1 de cada compás más marcado; con «Al ritmo» abierto, también la rejilla
+  // Las líneas del pulso que se ven: el 1 de cada compás más marcado y, más finas, las de la cuadrícula
   const lineasPulso: { k: string; s: number; como: "uno" | "golpe" | "sub" }[] = [];
   if (pulso && pulso.golpes.length > 1) {
     const g = pulso.golpes;
     const medio = (g[g.length - 1] - g[0]) / (g.length - 1);
-    const sub = ritmo ? ritmo.div : 1;
+    const sub = iman || 1;
     const verGolpes = medio * pxs >= 7;
     const verSub = sub > 1 && (medio * pxs) / sub >= 7;
     if (verGolpes || medio * pulso.compas * pxs >= 7)
@@ -693,6 +688,7 @@ export default function VistaPistas({
     }
     if (a.modo === "barrer") setBarrido({ toma: a.id, de: fotogramaEn(a, a.x0), a: fotogramaEn(a, e.clientX) });
     else if (a.modo === "asa") setRecorte(recorteEn(a, e.clientX));
+    else if (a.modo === "trozo" && a.trozo) setArrastreTrozo({ id: a.id, ...a.trozo, d: pasoTrozo(a, e.clientX) });
     else setMovida({ ids: a.ids, dx, minimo: Math.min(...a.desde0) });
   };
   const soltar = (e: EventoPuntero<HTMLDivElement>) => {
@@ -701,7 +697,14 @@ export default function VistaPistas({
     setMovida(null);
     setBarrido(null);
     setRecorte(null);
+    setArrastreTrozo(null);
     if (!a) return;
+    if (a.modo === "trozo" && a.movido) {
+      const t = tomas.find((x) => x.id === a.id);
+      const d = pasoTrozo(a, e.clientX);
+      if (t && a.trozo && d) moverPieza(t, a.trozo, d);
+      return;
+    }
     if (a.modo === "asa") {
       if (!a.movido) return;
       const r = recorteEn(a, e.clientX);
@@ -754,19 +757,37 @@ export default function VistaPistas({
   };
   const cancelar = () => {
     arrastre.current = null;
+    setArrastreTrozo(null);
     setMovida(null);
     setBarrido(null);
     setRecorte(null);
   };
   /** Un cambio en una toma (recortar, cortar, borrar un trozo) o deshacer el último */
-  const editar = async (id: string | null, e: Edicion | null) => {
+  /** `luego`: el trozo que queda elegido si sale bien (al mover uno, sigue elegido en su sitio nuevo) */
+  const editar = async (id: string | null, e: Edicion | null, luego?: { ini: number; fin: number }) => {
     setAviso(null);
     setNota(null);
     setEditando(true);
     const motivo = id && e ? await onEditar(id, e) : await onDeshacer();
     setEditando(false);
-    setPieza(null);
+    setPieza(id && luego && !motivo ? { id, ...luego } : null);
     if (motivo) setAviso(motivo);
+  };
+  /** Mover el trozo elegido `d` fotogramas, entero (sin estirarlo); sigue elegido en su sitio nuevo */
+  const moverPieza = (t: TomaCancion, p: { ini: number; fin: number }, d: number) => {
+    const paso = Math.max(-(t.desde + p.ini), Math.round(d));
+    if (!paso) return setAviso("Ya está al principio de la canción: no puede entrar antes.");
+    const total = Math.max(t.frames, p.ini + paso + (p.fin - p.ini)) - Math.min(0, p.ini + paso);
+    void editar(t.id, { tipo: "mover", ini: p.ini, fin: p.fin, d: paso }, trozoMovido(p.ini, p.fin, paso, total));
+  };
+  /** El principio del trozo, a la línea más cercana de la cuadrícula (sin imán, al golpe más cercano) */
+  const alGolpe = (t: TomaCancion, p: { ini: number; fin: number }) => {
+    const puntos = rejilla.length ? rejilla : pulso ? puntosRejilla(pulso.golpes, 1) : [];
+    if (!puntos.length) return setAviso("Aún no sé el ritmo de la base: espera a que lo encuentre.");
+    const ini = t.desde + p.ini;
+    const d = alaRejilla(ini, puntos) - ini;
+    if (!d) return setNota("Ya está en su golpe.");
+    moverPieza(t, p, d);
   };
   /** Borrar la toma elegida entera: se va de la vista y la flecha ↶ la recupera */
   const borrarToma = async (t: TomaCancion) => {
@@ -828,13 +849,17 @@ export default function VistaPistas({
       className={`vp-bloque${o.clase ?? ""}${t.aparte ? " aparte" : ""}${t.silencio ? " callada" : ""}${elegida?.id === t.id && elegida.carpeta === o.carpeta ? " elegida" : ""}${movida?.ids.includes(t.id) ? " moviendo" : ""}`}
       style={{ left: (desdeDe(t) / FRECUENCIA) * pxs, width: Math.max(4, (t.frames / FRECUENCIA) * pxs) }}
       onPointerDown={(e) => {
-        // (en un asa de la elegida, se recorta ese borde; en el resto, lo de siempre)
+        // (en un asa de la elegida, se recorta ese borde; dentro del trozo elegido, se mueve ese trozo; en el resto, lo de siempre)
         const lado = (e.target as HTMLElement).dataset.lado;
+        const en = pxs > 0 ? ((e.clientX - e.currentTarget.getBoundingClientRect().left) / pxs) * FRECUENCIA : -1;
+        const trozo = !o.carpeta && piezaSel?.id === t.id && en >= piezaSel.ini && en < piezaSel.fin ? { ini: piezaSel.ini, fin: piezaSel.fin } : undefined;
         empezar(
           e,
           lado === "izq" || lado === "der"
             ? { id: t.id, carpeta: null, grupo: grupoDeToma(t), modo: "asa", lado, frames: t.frames, ids: [t.id], desde0: [t.desde], toque: o.toque }
-            : { id: t.id, carpeta: o.carpeta, grupo: grupoDeToma(t), modo: o.modo, ids: o.ts.map((x) => x.id), desde0: o.ts.map((x) => x.desde), toque: o.toque },
+            : trozo
+              ? { id: t.id, carpeta: null, grupo: grupoDeToma(t), modo: "trozo", trozo, ids: [t.id], desde0: [t.desde], toque: o.toque }
+              : { id: t.id, carpeta: o.carpeta, grupo: grupoDeToma(t), modo: o.modo, ids: o.ts.map((x) => x.id), desde0: o.ts.map((x) => x.desde), toque: o.toque },
         );
       }}
       onPointerMove={mover}
@@ -864,7 +889,25 @@ export default function VistaPistas({
           {(t.cortes ?? []).map((c) => (
             <span key={c} className="vp-corte" style={{ left: (c / FRECUENCIA) * pxs }} aria-hidden="true" />
           ))}
-          {piezaSel?.id === t.id && <span className="vp-pieza" style={{ left: (piezaSel.ini / FRECUENCIA) * pxs, width: ((piezaSel.fin - piezaSel.ini) / FRECUENCIA) * pxs }} aria-hidden="true" />}
+          {piezaSel?.id === t.id && (
+            <span
+              className={`vp-pieza${arrastreTrozo?.id === t.id ? " dejada" : ""}`}
+              style={{ left: (piezaSel.ini / FRECUENCIA) * pxs, width: ((piezaSel.fin - piezaSel.ini) / FRECUENCIA) * pxs }}
+              aria-hidden="true"
+            />
+          )}
+          {arrastreTrozo?.id === t.id && (
+            <span
+              className="vp-pieza vp-fantasma"
+              style={{ left: ((arrastreTrozo.ini + arrastreTrozo.d) / FRECUENCIA) * pxs, width: ((arrastreTrozo.fin - arrastreTrozo.ini) / FRECUENCIA) * pxs }}
+              aria-hidden="true"
+            >
+              <span>
+                {arrastreTrozo.d > 0 ? "+" : ""}
+                {Math.round((arrastreTrozo.d / FRECUENCIA) * 1000)} ms
+              </span>
+            </span>
+          )}
           {recorte?.id === t.id && (
             <>
               <span className="vp-quita" style={{ left: 0, width: (recorte.ini / FRECUENCIA) * pxs }} aria-hidden="true" />
@@ -1242,18 +1285,18 @@ export default function VistaPistas({
                 )}
               </div>
             )}
-            {ritmo?.id === tomaSel.id ? (
-              <div className="vp-afinar">
+            {piezaSel && (
+              <div className="vp-afinar vp-trozo">
                 <div className="vp-ritmo-base">
                   {pulso ? (
                     <>
                       <span>
                         Ritmo de la base: <b>{Math.round(pulso.bpm)} por minuto</b>
                       </span>
-                      <button type="button" className="boton-texto" disabled={!onMitad || moviendo !== null} onClick={onMitad} title="Si lo ha cogido al doble de rápido">
+                      <button type="button" className="boton-texto" disabled={!onMitad || editando} onClick={onMitad} title="Si lo ha cogido al doble de rápido">
                         ÷2
                       </button>
-                      <button type="button" className="boton-texto" disabled={!onDoble || moviendo !== null} onClick={onDoble} title="Si lo ha cogido a la mitad de rápido">
+                      <button type="button" className="boton-texto" disabled={!onDoble || editando} onClick={onDoble} title="Si lo ha cogido a la mitad de rápido">
                         ×2
                       </button>
                     </>
@@ -1269,44 +1312,48 @@ export default function VistaPistas({
                   )}
                 </div>
                 <div className="vp-voz-mando">
-                  <span>Rejilla</span>
-                  <div className="vp-rejilla" role="group" aria-label="Rejilla">
-                    {REJILLAS.map((r) => (
-                      <button key={r.div} type="button" aria-pressed={ritmo.div === r.div} disabled={moviendo !== null} onClick={() => setRitmo({ ...ritmo, div: r.div })}>
+                  <span>Imán</span>
+                  <div className="vp-rejilla" role="group" aria-label="Imán de la cuadrícula">
+                    {[{ div: 0 as const, nombre: "No" }, ...REJILLAS].map((r) => (
+                      <button key={r.div} type="button" aria-pressed={iman === r.div} onClick={() => setIman(r.div)}>
                         {r.nombre}
                       </button>
                     ))}
                   </div>
                 </div>
-                <label className="vp-voz-mando">
-                  <span>Fuerza</span>
-                  <input
-                    type="range"
-                    className="metro-barra"
-                    min={0.1}
-                    max={1}
-                    step={0.05}
-                    value={ritmo.fuerza}
-                    disabled={moviendo !== null}
-                    onChange={(e) => setRitmo({ ...ritmo, fuerza: Number(e.target.value) })}
-                    aria-valuetext={textoFuerzaRitmo(ritmo.fuerza)}
-                  />
-                  <output>{textoFuerzaRitmo(ritmo.fuerza)}</output>
-                </label>
-                <div className="vp-pie-botones">
-                  <button type="button" className="boton-principal" disabled={moviendo !== null || !pulso} onClick={() => void hacerRitmo()}>
-                    {moviendo !== null ? `Moviendo… ${Math.round(moviendo * 100)} %` : "Llevar al ritmo"}
+                <div className="vp-pie-botones vp-empujar">
+                  <span>Mover el trozo</span>
+                  <button
+                    type="button"
+                    className="boton-secundario"
+                    disabled={editando}
+                    onClick={() => moverPieza(tomaSel, piezaSel, (-pasoMs * FRECUENCIA) / 1000)}
+                    aria-label={`Mover el trozo ${pasoMs} ms antes`}
+                  >
+                    ◀ {pasoMs} ms
                   </button>
-                  <button type="button" className="boton-texto" disabled={moviendo !== null} onClick={() => setRitmo(null)}>
-                    Cancelar
+                  <button
+                    type="button"
+                    className="boton-secundario"
+                    disabled={editando}
+                    onClick={() => moverPieza(tomaSel, piezaSel, (pasoMs * FRECUENCIA) / 1000)}
+                    aria-label={`Mover el trozo ${pasoMs} ms después`}
+                  >
+                    {pasoMs} ms ▶
                   </button>
                 </div>
-                <p className="vp-ayuda">
-                  Busca dónde empieza cada sílaba y la acerca a su golpe, sin cambiar la nota ni tu voz. Las líneas finas son la rejilla. Sale una toma nueva en la misma carpeta y la original se queda
-                  para comparar.
-                </p>
+                <div className="vp-pie-botones">
+                  <button type="button" className="boton-principal" disabled={editando || (!pulso && !rejilla.length)} onClick={() => alGolpe(tomaSel, piezaSel)}>
+                    {iman
+                      ? `A la ${REJILLAS.find((r) => r.div === iman)
+                          ?.nombre.toLowerCase()
+                          .replace(/s$/, "")} más cercana`
+                      : "Al golpe más cercano"}
+                  </button>
+                </div>
               </div>
-            ) : afinar?.id === tomaSel.id ? (
+            )}
+            {afinar?.id === tomaSel.id ? (
               <div className="vp-afinar">
                 <label className="vp-voz-mando">
                   <span>Tonalidad</span>
@@ -1363,13 +1410,15 @@ export default function VistaPistas({
               <p className="vp-aviso">{aviso}</p>
             ) : editando ? (
               <p className="vp-ayuda">Guardando el cambio…</p>
-            ) : afinar?.id === tomaSel.id || ritmo?.id === tomaSel.id ? null : editable ? (
+            ) : nota && piezaSel ? (
+              <p className="vp-ayuda">{nota}</p>
+            ) : afinar?.id === tomaSel.id ? null : editable ? (
               <p className="vp-ayuda">
                 {piezaSel
-                  ? "«Borrar este trozo» lo quita; si está en medio, se queda un hueco en silencio."
+                  ? "Arrastra el trozo iluminado: su principio se pega a la línea más cercana de la cuadrícula (con «Imán: No», va libre). Se mueve entero, sin estirarse, y ↶ lo deshace. «Borrar este trozo» lo quita."
                   : (tomaSel.cortes?.length ?? 0) > 0
-                    ? "Toca un trozo de la toma para elegirlo y borrarlo. Arrastra sus bordes para recortarla."
-                    : "Arrastra los bordes de la toma para recortarla. Para quitar un trozo de en medio, tócala donde empieza, ✂, donde acaba, ✂, y toca el trozo."}
+                    ? "Toca un trozo de la toma para elegirlo: lo puedes llevar a la cuadrícula o borrarlo. Arrastra sus bordes para recortarla."
+                    : "Para mover una sílaba a su golpe: pon la línea donde empieza y ✂, y donde acaba y ✂; toca el trozo y arrástralo. Arrastra los bordes de la toma para recortarla."}
               </p>
             ) : tomaSel.trozos ? (
               <p className="vp-ayuda">Para cambiar «Lo mejor», pasa el dedo por las tomas de su carpeta; toca un trozo iluminado para quitarlo.</p>

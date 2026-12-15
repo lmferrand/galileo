@@ -12,9 +12,9 @@ import { useHorizontal } from "@/lib/horizontal";
 import { actualizarCancion, borrarTomaCancion, guardarTomaCancion, leerAudioToma, renombrarCancion } from "@/lib/pistas/almacen";
 import { crearWav, leerWav } from "@/lib/pistas/wav";
 import { afinarVoz, analizarVoz, nombreAfinada, tonalidadDe, type Analisis, type Tonalidad } from "@/lib/pistas/afinarVoz";
-import { alRitmo, esCopiaAlRitmo, nombreAlRitmo, puntosRejilla, type Rejilla } from "@/lib/pistas/alRitmo";
+import { esCopiaAlRitmo } from "@/lib/pistas/alRitmo";
 import { leerPreferencias } from "@/lib/preferencias";
-import { callarSonido, comoBorrar, conCorte, fichaRecortada, MINIMO, recortarSonido, type Edicion } from "@/lib/pistas/editar";
+import { callarSonido, comoBorrar, conCorte, fichaMovida, fichaRecortada, MINIMO, moverTrozo, recortarSonido, type Edicion } from "@/lib/pistas/editar";
 import { esEspacioParaTocar } from "@/lib/espacio";
 import { componer, corridaDe, fichaLoMejor, ponerTrozo, TROZO_MINIMO as TROZO_MINIMO_TOMA } from "@/lib/pistas/comp";
 import { gananciaDeToma, guardarTomaGrabada, idNuevo, leerTomasDeCancion, MAX_TOMAS_CANCION, queSuenan, sonidoDeToma, tomaDeSonido } from "@/lib/pistas/tomas";
@@ -553,7 +553,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // momento después de abrirla para no estorbar a la entrada)
   const faltaPulso = !click || pulsoAnticuado(click, VERSION_PULSO);
   useEffect(() => {
-    // (también al abrir la vista de pistas: sus líneas del compás y «Al ritmo» lo usan)
+    // (también al abrir la vista de pistas: sus líneas del compás y el imán de la cuadrícula lo usan)
     if (!(verMesa || verFilas) || cargando || !faltaPulso || buscandoPulso !== "no") return;
     // (en el móvil, algo más tarde: que antes se haya devuelto la memoria que pidió abrir la canción)
     const t = setTimeout(() => void sacarElPulso(false), esMovil() ? 3000 : 1200);
@@ -846,6 +846,29 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         apuntarFichas(lista);
         return null;
       }
+      if (e.tipo === "mover") {
+        // (entero, sin estirarlo; nada antes del principio de la canción)
+        const paso = Math.max(-(t.desde + e.ini), Math.round(e.d));
+        if (!paso) return "Ya está al principio de la canción: no puede entrar antes.";
+        let audio: Blob | null;
+        let datos: Int16Array;
+        try {
+          audio = await leerAudioToma(cancion.id, t.id);
+          if (!audio) return "Esa toma ya no está en el aparato.";
+          datos = await fuenteDe(t);
+        } catch (err) {
+          return motivoDe(err, "No se ha podido leer esa toma.");
+        }
+        const r = moverTrozo(datos, e.ini, e.fin, paso);
+        const ficha = fichaMovida(t, e.ini, e.fin, paso, r.empieza, r.datos.length >> 1, idNuevo());
+        try {
+          await reponerToma(ficha, crearWav(r.datos, FRECUENCIA), r.datos);
+        } catch (err) {
+          return motivoDe(err, "No se ha podido guardar el cambio.");
+        }
+        apuntarDeshacer(t, audio, ficha.desde);
+        return rehacerLoMejorDe(ficha);
+      }
       const como = e.tipo === "recortar" ? { tipo: "recortar" as const, ini: e.ini, fin: e.fin } : comoBorrar(t, e.ini, e.fin);
       if (!como) return "Ese trozo es la toma entera: para quitarla, toca «Borrar … entera» aquí abajo.";
       if (como.tipo === "recortar" && como.fin - como.ini < MINIMO) return "Así se quedaría sin nada.";
@@ -933,53 +956,6 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       ponerTomas([...tomasAhora.current, ficha]);
       apuntarFichas(tomasAhora.current);
       return sonarToma(ficha.id, true);
-    });
-  /** Lleva la voz de una toma al ritmo de la base: sale una toma nueva en su carpeta, que pasa a sonar. `movidas`: cuántas sílabas se han movido */
-  const alRitmoToma = (idToma: string, div: Rejilla, fuerza: number, progreso: (p: number) => void): Promise<{ motivo?: string; movidas?: number }> =>
-    enCola(async () => {
-      const t = tomasAhora.current.find((x) => x.id === idToma);
-      if (!t) return {};
-      const pulso = click;
-      if (!pulso || pulso.golpes.length < 2) return { motivo: "Aún no sé el ritmo de la base: espera a que lo encuentre." };
-      const id = cancion.id;
-      let r: Awaited<ReturnType<typeof alRitmo>>;
-      try {
-        const datos = await fuenteDe(t);
-        const a = await analisisDe(t, (p) => progreso(p * 0.4));
-        r = await alRitmo(datos, a, t.desde, puntosRejilla(pulso.golpes, div), fuerza, (p) => progreso(0.4 + p * 0.6));
-      } catch (err) {
-        return { motivo: motivoDe(err, "No se ha podido llevar esa toma al ritmo.") };
-      }
-      if (idVivo.current !== id) return {};
-      if (!r) return { motivo: "No encuentro sílabas claras en esta toma: no hay nada que llevar al ritmo." };
-      if (!r.movidas) return { motivo: "Ya está al ritmo: ninguna sílaba se separa de su golpe." };
-      const largo = r.datos.length >> 1;
-      const cortes = (t.cortes ?? []).map((c) => Math.round(r.llevar(c))).filter((c) => c > 0 && c < largo);
-      const ficha: TomaCancion = {
-        id: idNuevo(),
-        nombre: nombreAlRitmo(t.nombre),
-        desde: r.desde,
-        frames: largo,
-        volumen: t.volumen,
-        silencio: false,
-        creada: Date.now(),
-        grupo: grupoDeToma(t),
-        aparte: true,
-        ...(t.movida ? { movida: t.movida } : {}),
-        ...(t.voz ? { voz: t.voz } : {}),
-        ...(cortes.length ? { cortes } : {}),
-      };
-      try {
-        await guardarTomaCancion(id, ficha, crearWav(r.datos, FRECUENCIA), MAX_TOMAS_CANCION);
-      } catch (err) {
-        return { motivo: motivoDe(err, "No se ha podido guardar la toma al ritmo.") };
-      }
-      if (idVivo.current !== id) return {};
-      fuentesTomas.current.set(`${id}:${ficha.id}:`, r.datos);
-      ponerTomas([...tomasAhora.current, ficha]);
-      apuntarFichas(tomasAhora.current);
-      const motivo = await sonarToma(ficha.id, true);
-      return motivo ? { motivo } : { movidas: r.movidas };
     });
   /** Quita «Al ritmo» de toda la canción: en cada carpeta vuelve a sonar la toma de la que salió y las copias «… al ritmo» se borran */
   const quitarAlRitmo = (): Promise<string | null> =>
@@ -1791,7 +1767,6 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onBuscarPulso={() => void sacarElPulso(false)}
         onDoble={puedeDoble ? () => setClick((c) => (c ? pulsoDoble(c) : c)) : undefined}
         onMitad={puedeMitad ? () => setClick((c) => (c ? pulsoMitad(c) : c)) : undefined}
-        onAlRitmo={alRitmoToma}
         onQuitarAlRitmo={quitarAlRitmo}
         onBorrar={borrarTomaEnVista}
         deshacer={cuantosDeshacer}
