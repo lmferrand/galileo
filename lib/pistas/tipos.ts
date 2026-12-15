@@ -37,6 +37,8 @@ export interface TomaCancion {
   proyecto?: { id: string; autor: string; autorNombre: string; creada: number };
   /** «Lo mejor» de su carpeta: hecha con estos trozos de las demás tomas (lib/pistas/comp) */
   trozos?: Trozo[];
+  /** «Lo mejor» con el volumen de sus trozos igualado (lib/pistas/comp, ganancias); sin el dato, hecho sin igualar */
+  igualado?: boolean;
   /** Dónde la has cortado (fotogramas desde su principio): sus trozos, para borrar el que sobra */
   cortes?: number[];
   /** Cambia cada vez que se edita su sonido (para no enseñar la onda de antes) */

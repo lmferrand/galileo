@@ -44,17 +44,105 @@ export function ponerTrozo(trozos: Trozo[], nuevo: Trozo): Trozo[] {
   return juntos;
 }
 
+// ---- Igualar el volumen de los trozos (que no se note que uno se cantó más bajito) ----
+/** Se mide en bloques de 50 ms, como un medidor de sonoridad */
+const BLOQUE = Math.round(FRECUENCIA * 0.05);
+/** Por debajo de −50 dBFS no se canta: silencio o ruido de fondo */
+const PUERTA = 32768 * 0.00316;
+/** Con menos voz que esto (0,3 s), el trozo se mide con su toma entera */
+const VOZ_MINIMA = Math.round(FRECUENCIA * 0.3);
+/** Lo más que se sube o se baja un trozo (±12 dB): más, el ruido de fondo de una toma floja se notaría */
+const GANANCIA_MAX = 4;
+/** El pico más alto que puede quedar al subirlo (sin saturar) */
+const PICO_MAX = 32000;
+
+type Medida = { nivel: number; voz: number; pico: number };
+
+/**
+ * Cuánto suena lo cantado entre esos fotogramas de una toma: la media (RMS) de los bloques con voz, sin
+ * los silencios ni las colas flojas (los que quedan 10 dB por debajo de la media). `voz`: fotogramas con voz.
+ */
+export function nivelDe(datos: Int16Array, de: number, a: number): Medida {
+  const largo = datos.length >> 1;
+  const ini = Math.max(0, Math.round(de));
+  const fin = Math.min(largo, Math.round(a));
+  const potencias: number[] = [];
+  let pico = 0;
+  for (let b = ini; b < fin; b += BLOQUE) {
+    const c = Math.min(fin, b + BLOQUE);
+    let p = 0;
+    for (let x = b; x < c; x++) {
+      const l = datos[x * 2];
+      const r = datos[x * 2 + 1];
+      const m = (l + r) / 2;
+      p += m * m;
+      const ab = l < 0 ? -l : l;
+      const ar = r < 0 ? -r : r;
+      if (ab > pico) pico = ab;
+      if (ar > pico) pico = ar;
+    }
+    potencias.push(p / (c - b));
+  }
+  const conVoz = potencias.filter((p) => p >= PUERTA * PUERTA);
+  if (!conVoz.length) return { nivel: 0, voz: 0, pico };
+  const media = conVoz.reduce((s, p) => s + p, 0) / conVoz.length;
+  const fuertes = conVoz.filter((p) => p >= media * 0.1);
+  return { nivel: Math.sqrt(fuertes.reduce((s, p) => s + p, 0) / fuertes.length), voz: fuertes.length * BLOQUE, pico };
+}
+
+/**
+ * Para que «Lo mejor» suene parejo: por cuánto multiplicar cada trozo para que lo cantado en él quede al
+ * nivel de los demás (la mediana de todos, pesando cuánto se canta en cada uno), sin pasar de ±12 dB ni
+ * saturar. Un trozo casi sin voz se mide con su toma entera; sin voz ninguna, se queda como está.
+ */
+export function ganancias(trozos: Trozo[], fuentes: Map<string, { datos: Int16Array; desde: number }>): number[] {
+  const enteras = new Map<string, Medida>();
+  const medidas = trozos.map((t): Medida | null => {
+    const f = fuentes.get(t.toma);
+    if (!f) return null;
+    const m = nivelDe(f.datos, t.desde - f.desde, t.hasta - f.desde);
+    if (m.voz >= VOZ_MINIMA) return m;
+    let toda = enteras.get(t.toma);
+    if (!toda) {
+      toda = nivelDe(f.datos, 0, f.datos.length >> 1);
+      enteras.set(t.toma, toda);
+    }
+    return toda.voz ? { nivel: toda.nivel, voz: Math.max(m.voz, BLOQUE), pico: m.pico } : null;
+  });
+  const validas = medidas.filter((m): m is Medida => !!m && m.nivel > 0).sort((a, b) => a.nivel - b.nivel);
+  if (validas.length < 2) return trozos.map(() => 1);
+  const total = validas.reduce((s, m) => s + m.voz, 0);
+  let acumulado = 0;
+  let objetivo = validas[validas.length - 1].nivel;
+  for (const m of validas) {
+    acumulado += m.voz;
+    if (acumulado >= total / 2) {
+      objetivo = m.nivel;
+      break;
+    }
+  }
+  return medidas.map((m) => {
+    if (!m || m.nivel <= 0) return 1;
+    let g = Math.max(1 / GANANCIA_MAX, Math.min(GANANCIA_MAX, objetivo / m.nivel));
+    if (m.pico * g > PICO_MAX) g = Math.max(Math.min(1, g), PICO_MAX / Math.max(1, m.pico));
+    return g;
+  });
+}
+
 /**
  * El sonido de «Lo mejor»: cada trozo, de su toma (`fuentes`: su sonido, estéreo intercalado, y dónde
  * empieza en la canción). Entre dos trozos seguidos, un fundido cruzado; en los bordes sueltos, uno muy
- * corto (sin chasquidos). Devuelve el sonido y el fotograma de la canción en que empieza.
+ * corto (sin chasquidos). Con `igualar`, cada trozo sube o baja para sonar al nivel de los demás
+ * (ganancias). Devuelve el sonido y el fotograma de la canción en que empieza.
  */
-export function componer(trozos: Trozo[], fuentes: Map<string, { datos: Int16Array; desde: number }>): { datos: Int16Array; desde: number } {
+export function componer(trozos: Trozo[], fuentes: Map<string, { datos: Int16Array; desde: number }>, igualar = false): { datos: Int16Array; desde: number } {
   if (!trozos.length) return { datos: new Int16Array(0), desde: 0 };
   const ini = Math.min(...trozos.map((t) => t.desde));
   const fin = Math.max(...trozos.map((t) => t.hasta));
   const suma = new Float32Array((fin - ini) * 2);
-  for (const t of trozos) {
+  const g = igualar ? ganancias(trozos, fuentes) : trozos.map(() => 1);
+  for (let i = 0; i < trozos.length; i++) {
+    const t = trozos[i];
     const f = fuentes.get(t.toma);
     if (!f) continue;
     const largo = f.datos.length >> 1;
@@ -63,10 +151,12 @@ export function componer(trozos: Trozo[], fuentes: Map<string, { datos: Int16Arr
     const a = Math.max(ini, izq ? t.desde - FUNDIDO : t.desde);
     const b = Math.min(fin, der ? t.hasta + FUNDIDO : t.hasta);
     for (let x = a; x < b; x++) {
+      // (el fundido va de 0 a 1; luego, lo que sube o baja este trozo)
       let w = 1;
       w = Math.min(w, izq ? (x - (t.desde - FUNDIDO)) / (2 * FUNDIDO) : (x - t.desde + 1) / BORDE);
       w = Math.min(w, der ? (t.hasta + FUNDIDO - x) / (2 * FUNDIDO) : (t.hasta - x) / BORDE);
       if (w <= 0) continue;
+      w *= g[i];
       const s = x - f.desde;
       if (s < 0 || s >= largo) continue;
       const k = (x - ini) * 2;

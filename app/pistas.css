@@ -273,6 +273,7 @@ a.marca {
 }
 .tiempos {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   margin-top: 4px;
   font-size: 13px;
@@ -676,6 +677,62 @@ a.marca {
 }
 .barra-envoltura .barra-tiempo {
   position: relative;
+}
+/* La marca de inicio (⚑): el espacio toca desde ella y, al parar, la línea vuelve a ella */
+.barra-marca {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  width: 3px;
+  height: 24px;
+  margin-left: -1.5px;
+  transform: translateY(-50%);
+  border-radius: 2px;
+  background: var(--afinado);
+  box-shadow: 0 0 0 1px rgba(18, 10, 6, 0.6);
+  pointer-events: none;
+}
+.barra-marca.apagada,
+.vp-marca.apagada {
+  opacity: 0.4;
+}
+.boton-marca {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 12px 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--linea);
+  background: var(--superficie-2);
+  color: var(--texto-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.boton-marca:disabled {
+  opacity: 0.4;
+}
+.boton-marca svg,
+.vp-marca-boton svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.boton-marca.on,
+.vp-marca-boton.on {
+  color: var(--afinado);
+  border-color: color-mix(in oklab, var(--afinado) 60%, transparent);
+  background: color-mix(in oklab, var(--afinado) 14%, var(--superficie-2));
+}
+.boton-marca.on svg,
+.vp-marca-boton.on svg {
+  fill: color-mix(in oklab, var(--afinado) 35%, transparent);
 }
 
 .practica {
@@ -3378,6 +3435,27 @@ button.sala-fila:focus-visible {
   font-weight: 800;
 }
 /* La línea que avanza con la canción */
+.vp-marca {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 0;
+  border-left: 2px dashed var(--afinado);
+  pointer-events: none;
+}
+.vp-marca span {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  padding: 1px 7px 1px 5px;
+  border-radius: 0 6px 6px 0;
+  background: var(--afinado);
+  color: #0f1a10;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
 .vp-linea {
   position: absolute;
   top: 0;

@@ -22,6 +22,7 @@ import { conArticuloDePista, formatoTiempo, FRECUENCIA, grupoDeToma, nombreDePis
 import { tomaA, type Toma } from "@/lib/mesa/toma";
 import { ondaDe, ondaFina } from "@/lib/pistas/onda";
 import VistaPistas from "./VistaPistas";
+import { IconoMarca } from "./TransporteMesa";
 import { leerPistasDeCancion, pulsoDeCancion } from "@/lib/pistas/cargar";
 import {
   ajustesPorDefecto,
@@ -178,6 +179,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const [velocidad, setVelocidad] = useState(inicial.velocidad);
   const [tono, setTono] = useState(inicial.tono);
   const [marcas, setMarcas] = useState<Marca[]>(inicial.marcas);
+  /** La marca de inicio (⚑): el espacio toca desde ella y, al parar, la línea vuelve a ella */
+  const [inicio, setInicio] = useState<number | null>(inicial.inicio);
   const [click, setClick] = useState<ClickCancion | null>(inicial.click);
   const [oirClick, setOirClick] = useState(false);
   const [buscandoPulso, setBuscandoPulso] = useState<"no" | "buscando" | "sin">("no");
@@ -262,6 +265,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setVelocidad(a.velocidad);
     setTono(a.tono);
     setMarcas(a.marcas);
+    setInicio(a.inicio);
     setClick(a.click);
     setBuscandoPulso("no");
     setDesde(null);
@@ -299,6 +303,13 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const efectivas = PISTAS.map((_, i) => (silencio[i] || ((algunSolo || soloFuera) && !solo[i]) ? 0 : volumen[i] * volumen[i]));
   const claveGanancias = efectivas.join(",");
   const trozoValido = desde !== null && hasta !== null && hasta - desde >= TROZO_MINIMO;
+  // La marca de inicio manda al tocar y al parar, salvo si se repite un trozo (entonces manda el trozo)
+  const marcaVale = inicio !== null && !(repetir && trozoValido);
+  /** Lo mismo, al día para cuando acaba de cargar la canción */
+  const marcaAhora = useRef<number | null>(null);
+  useEffect(() => {
+    marcaAhora.current = marcaVale ? inicio : null;
+  });
   // Luz de cada foco del escenario: apagado si la pista no suena, y más tenue con menos volumen.
   const luces = PISTAS.map((_, i) => (efectivas[i] === 0 ? 0 : 0.35 + 0.65 * Math.min(1, volumen[i])));
 
@@ -361,6 +372,13 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         tomasAhora.current = guardadas?.fichas ?? [];
         setTomasCancion(tomasAhora.current);
         setCargando(false);
+        // Con marca de inicio, la canción se abre en ella (de ahí tocará el espacio)
+        const m = marcaAhora.current;
+        if (m !== null && m < cancion.duracion) {
+          r.ir(m);
+          posicion.poner(m);
+          reloj.current = { ...reloj.current, s: m, t: performance.now() };
+        }
         if (tocarAlCargar.current) {
           tocarAlCargar.current = false;
           setEsperaTocar(false);
@@ -435,8 +453,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
 
   // Se guarda lo de esta canción (para la próxima vez y para el repertorio)
   useEffect(() => {
-    guardarAjustesCancion(cancion.id, { volumen, silencio, velocidad, tono, marcas, click });
-  }, [cancion.id, volumen, silencio, velocidad, tono, marcas, click]);
+    guardarAjustesCancion(cancion.id, { volumen, silencio, velocidad, tono, marcas, click, inicio });
+  }, [cancion.id, volumen, silencio, velocidad, tono, marcas, click, inicio]);
 
   // ---- El click: el pulso sale de la batería (los golpes y el compás) y del bajo (el 1) ----
   // La canción que hay ahora: si se cambia mientras se busca el pulso de otra, ese ya no vale
@@ -632,7 +650,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
    * Compone y guarda «Lo mejor» de una carpeta con esos trozos (en lugar de `antes`, si lo había).
    * Con `sonar`, pasa a ser la que suena de la carpeta; si no, se queda como estaba `antes`.
    */
-  const montarLoMejor = async (grupo: string, trozos: Trozo[], antes: TomaCancion | undefined, sonar: boolean): Promise<string | null> => {
+  const montarLoMejor = async (grupo: string, trozos: Trozo[], antes: TomaCancion | undefined, sonar: boolean, igualar = antes?.igualado !== false): Promise<string | null> => {
     const id = cancion.id;
     const g = tomasAhora.current.filter((t) => grupoDeToma(t) === grupo);
     const fuentes = new Map<string, { datos: Int16Array; desde: number }>();
@@ -646,11 +664,13 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       return motivoDe(e, "No se ha podido leer esa toma.");
     }
     if (idVivo.current !== id) return null;
-    const { datos, desde } = componer(trozos, fuentes);
+    // (cada trozo, al nivel de los demás: que no se note que uno se cantó más bajito)
+    const { datos, desde } = componer(trozos, fuentes, igualar);
     if (datos.length < 2) return null;
     soltarFichas();
     const ficha: TomaCancion = {
       ...fichaLoMejor(idNuevo(), grupo, Math.max(0, desde + (antes ? corridaDe(antes) : 0)), datos.length >> 1, trozos, antes),
+      igualado: igualar,
       ...(sonar ? {} : { aparte: antes?.aparte }),
     };
     const apartar = (t: TomaCancion) => sonar && grupoDeToma(t) === grupo && !t.aparte;
@@ -703,6 +723,13 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       const antes = comp?.trozos && comp !== suena ? { ...comp, desde: Math.min(...comp.trozos.map((z) => z.desde)) } : comp;
       if (!suena && queSuenan(tomasAhora.current).length >= MAX_TOMAS_CANCION) return `Ya suenan ${MAX_TOMAS_CANCION} tomas en esta canción: borra o calla alguna para que suene otra.`;
       return montarLoMejor(grupo, trozos, antes, true);
+    });
+  /** Igualar (o no) el volumen de los trozos de «Lo mejor»: se vuelve a componer, sin cambiar si suena */
+  const igualarLoMejor = (grupo: string, si: boolean): Promise<string | null> =>
+    enCola(async () => {
+      const comp = tomasAhora.current.find((t) => t.trozos && grupoDeToma(t) === grupo);
+      if (!comp?.trozos) return null;
+      return montarLoMejor(grupo, comp.trozos, comp, false, si);
     });
   /** Quita un trozo de «Lo mejor» (ahí queda en silencio); si era el último, «Lo mejor» se borra y suena la más nueva */
   const quitarDeLoMejor = (grupo: string, z: Trozo): Promise<string | null> =>
@@ -1229,14 +1256,14 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       return;
     }
     if (tocando) {
-      const s = segundoAhora();
+      // Con la marca de inicio, al parar la línea vuelve a ella (como en un estudio)
+      const s = marcaVale && inicio !== null ? inicio : segundoAhora();
       r.pausar();
-      if (conSala) {
-        // Todos se quedan en el mismo punto
-        irAqui(s);
-        enviarSala({ tipo: "pausa", segundo: s });
-      }
+      // (en la sesión del proyecto, todos se quedan en el mismo punto)
+      if (conSala || marcaVale) irAqui(s);
+      if (conSala) enviarSala({ tipo: "pausa", segundo: s });
     } else {
+      if (marcaVale && inicio !== null) irAqui(inicio);
       void r.tocar();
       enviarSala({ tipo: "tocar", segundo: segundoAhora(), hora: horaComun() });
     }
@@ -1257,6 +1284,18 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     document.addEventListener("keydown", tecla);
     return () => document.removeEventListener("keydown", tecla);
   }, []);
+
+  /** ⚑: la marca de inicio donde está la línea; si ya está ahí, se quita. Devuelve la que queda */
+  const pulsarMarca = (): number | null => {
+    const s = Math.round(Math.max(0, Math.min(cancion.duracion, posicion.leer())) * 100) / 100;
+    const nueva = inicio !== null && Math.abs(inicio - s) < 0.05 ? null : s;
+    setInicio(nueva);
+    return nueva;
+  };
+  /** Antes de grabar: la línea a la marca (si la hay y manda), para que la toma empiece en ella */
+  const alMarca = () => {
+    if (marcaVale && inicio !== null && !tocando) irAqui(inicio);
+  };
 
   /** Moverse en la canción (en la sesión de un proyecto, en todos los aparatos) */
   const ir = (s: number) => {
@@ -1407,6 +1446,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       velocidadMax: VEL_MAX,
       onVelocidad: (v) => setVelocidad(Math.round(Math.max(VEL_MIN, Math.min(VEL_MAX, v)) * 100) / 100),
       practica,
+      inicio,
+      onMarca: pulsarMarca,
+      alMarca,
     },
     retrasoSalida: () => rep.current?.retrasoSalida() ?? 0,
     escucharToma: async (toma: Toma) => {
@@ -1525,6 +1567,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onElegir={(idToma) => sonarToma(idToma, true)}
         onTrozo={componerTrozo}
         onQuitarTrozo={quitarDeLoMejor}
+        onIgualar={igualarLoMejor}
+        inicio={inicio}
+        marcaVale={marcaVale}
+        onMarca={pulsarMarca}
         onEditar={editarToma}
         onBorrar={borrarTomaEnVista}
         deshacer={cuantosDeshacer}
@@ -1628,12 +1674,28 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                 cosasProyecto?.propuestas.map((p) => (
                   <span key={p.id} className="barra-propuesta" style={{ left: pct(p.segundo) }} title={`${formatoTiempo(p.segundo)}: ${p.texto}`} aria-hidden="true" />
                 ))}
+              {inicio !== null && <span className={`barra-marca${marcaVale ? "" : " apagada"}`} style={{ left: pct(inicio) }} aria-hidden="true" />}
               <BarraTiempo posicion={posicion} duracion={cancion.duracion} cargando={cargando} onIr={ir} />
             </div>
             <div className="tiempos">
               <span>
                 <TiempoAhora posicion={posicion} />
               </span>
+              <button
+                type="button"
+                className={`boton-marca${inicio !== null ? " on" : ""}`}
+                onClick={pulsarMarca}
+                disabled={cargando}
+                aria-pressed={inicio !== null}
+                aria-label={
+                  inicio !== null
+                    ? `Marca de inicio en ${formatoTiempo(inicio)}: el espacio toca desde ella. Toca para ponerla donde está la línea; si ya está ahí, se quita`
+                    : "Poner la marca de inicio donde está la línea: el espacio tocará desde ella"
+                }
+              >
+                <IconoMarca />
+                <span>{inicio !== null ? formatoTiempo(inicio) : "Marca"}</span>
+              </button>
               <span>{formatoTiempo(cancion.duracion)}</span>
             </div>
             <div className="mandos">

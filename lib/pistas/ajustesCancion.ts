@@ -32,6 +32,8 @@ export interface AjustesCancion {
   tono: number;
   marcas: Marca[];
   click: ClickCancion | null;
+  /** La marca de inicio (⚑, en segundos): el espacio toca desde ella y, al parar, vuelve; null = sin marca */
+  inicio: number | null;
 }
 
 export const NOMBRES_PARTES = ["Intro", "Estrofa", "Estribillo", "Puente", "Solo", "Final"];
@@ -39,7 +41,7 @@ export const NOMBRES_PARTES = ["Intro", "Estrofa", "Estribillo", "Puente", "Solo
 const clave = (id: string) => `clavija:cancion:${id}`;
 
 export function ajustesPorDefecto(n: number): AjustesCancion {
-  return { volumen: Array.from({ length: n }, () => 1), silencio: Array.from({ length: n }, () => false), velocidad: 1, tono: 0, marcas: [], click: null };
+  return { volumen: Array.from({ length: n }, () => 1), silencio: Array.from({ length: n }, () => false), velocidad: 1, tono: 0, marcas: [], click: null, inicio: null };
 }
 
 export function leerAjustesCancion(id: string, n: number): AjustesCancion {
@@ -60,6 +62,7 @@ export function leerAjustesCancion(id: string, n: number): AjustesCancion {
             .sort((a, b) => a.segundo - b.segundo)
         : [],
       click: leerClick(p.click),
+      inicio: typeof p.inicio === "number" && Number.isFinite(p.inicio) && p.inicio >= 0 ? p.inicio : null,
     };
   } catch {
     return base;

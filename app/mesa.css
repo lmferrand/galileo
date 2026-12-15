@@ -667,6 +667,25 @@ html.con-mesa body::before {
   fill: currentColor;
   stroke: none;
 }
+/* La marca de inicio (⚑) en la pantalla: el espacio toca desde ella */
+.pc-marca {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 0;
+  border-left: 2px dashed #7fe39a;
+  pointer-events: none;
+}
+.pc-marca.apagada {
+  opacity: 0.4;
+}
+.en-cinta .pc-marca {
+  border-left-width: 3px;
+  border-left-color: #9dffb4;
+}
+.pc-marca-texto {
+  color: #2f9e57;
+}
 .pc-salto-texto {
   font-family: var(--f-ui);
   font-size: 7.5px;
@@ -1796,6 +1815,9 @@ html.con-mesa body::before {
 }
 .en-cinta .pc-aviso {
   color: #ffd2a8;
+}
+.en-cinta .pc-marca-texto {
+  color: #9dffb4;
 }
 .en-cinta .pc-trozo-texto {
   color: #ffc561;

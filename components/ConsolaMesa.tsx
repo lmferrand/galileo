@@ -781,6 +781,8 @@ export default function ConsolaMesa({
   const empezarGrabar = async () => {
     if (!(await mesa.empezarToma())) return avisarRec("No se ha podido empezar a grabar: vuelve a tocar REC");
     const t = ultimasPistas.current?.transporte;
+    // (con marca de inicio, la toma empieza en ella)
+    if (t && !t.tocando) t.alMarca?.();
     transcurrido.poner(0);
     setGrabando(alEmpezarAGrabar(t ? t.posicion.leer() : null));
     if (t && !t.tocando) t.onAlternar();
@@ -858,6 +860,7 @@ export default function ConsolaMesa({
     // Con el ritmo de la canción: la cuenta, en su rejilla, la da el reproductor
     if (t && metro?.pulso) {
       if (!(await mesa.empezarToma())) return avisarRec("No se ha podido empezar a grabar: vuelve a tocar REC");
+      if (!t.tocando) t.alMarca?.();
       transcurrido.poner(0);
       setGrabando({ ...alEmpezarAGrabar(t.posicion.leer()), cuenta: 0 });
       const segundos = await metro.tocarConCuenta(SEGUNDOS_CUENTA);

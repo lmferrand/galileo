@@ -17,6 +17,7 @@ import type { Marca } from "@/lib/pistas/ajustesCancion";
 import type { Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
 import { MINIMO, piezasDe, type Edicion } from "@/lib/pistas/editar";
+import { IconoMarca } from "./TransporteMesa";
 
 export interface FilaPista {
   id: string;
@@ -49,6 +50,8 @@ interface Props {
   onTrozo: (grupo: string, trozo: Trozo) => Promise<string | null>;
   /** Quitar un trozo de «Lo mejor» (ahí queda en silencio); el motivo si no se puede */
   onQuitarTrozo: (grupo: string, trozo: Trozo) => Promise<string | null>;
+  /** Igualar (o no) el volumen de los trozos de «Lo mejor» de esa carpeta; el motivo si no se puede */
+  onIgualar: (grupo: string, si: boolean) => Promise<string | null>;
   /** Editar una toma: recortarla, cortarla o borrar un trozo (fotogramas desde su principio); el motivo si no se puede */
   onEditar: (id: string, e: Edicion) => Promise<string | null>;
   /** Borrar una toma entera (se puede deshacer); el motivo si no se puede */
@@ -56,6 +59,12 @@ interface Props {
   /** Cuántos cambios se pueden deshacer */
   deshacer: number;
   onDeshacer: () => Promise<string | null>;
+  /** La marca de inicio (⚑, en segundos): el espacio toca desde ella y, al parar, vuelve; null = sin marca */
+  inicio: number | null;
+  /** Si manda (repitiendo un trozo, manda el trozo) */
+  marcaVale: boolean;
+  /** ⚑: la marca donde está la línea (si ya está ahí, se quita); devuelve la que queda */
+  onMarca: () => number | null;
   onCerrar: () => void;
 }
 
@@ -176,6 +185,10 @@ export default function VistaPistas({
   onElegir,
   onTrozo,
   onQuitarTrozo,
+  onIgualar,
+  inicio,
+  marcaVale,
+  onMarca,
   onEditar,
   onBorrar,
   deshacer,
@@ -613,6 +626,19 @@ export default function VistaPistas({
   const movidas = lasDelPie.filter((t) => t.movida);
   const desdeSel = tomaSel ? desdeDe(tomaSel) : 0;
   const carpetaAbierta = !!elegida?.carpeta && abiertos.has(elegida.carpeta);
+  // «Lo mejor» a la vista (el elegido o el de una carpeta abierta, sin nada elegido): su interruptor de igualar
+  const compVisto = tomaSel ? (tomaSel.trozos ? tomaSel : undefined) : tomas.find((t) => t.trozos && abiertos.has(grupoDeToma(t)));
+  const igualarCon = (comp: TomaCancion) => {
+    const si = comp.igualado !== true;
+    setElegida(null);
+    setAviso(null);
+    setComponiendo(true);
+    void onIgualar(grupoDeToma(comp), si).then((motivo) => {
+      setComponiendo(false);
+      if (motivo) setAviso(motivo);
+      else setNota(si ? "Volumen igualado: cada trozo de «Lo mejor» suena al nivel de los demás." : "Sin igualar: cada trozo suena como se grabó.");
+    });
+  };
 
   return (
     <div className="vp" role="dialog" aria-modal="true" aria-label={`Vista de pistas de ${nombre}`}>
@@ -630,6 +656,27 @@ export default function VistaPistas({
               </svg>
             </button>
           )}
+          <button
+            type="button"
+            className={`boton-redondo vp-marca-boton${inicio !== null ? " on" : ""}`}
+            onClick={() => {
+              const m = onMarca();
+              setAviso(null);
+              setNota(
+                m === null
+                  ? "Marca quitada: el espacio toca desde donde esté la línea."
+                  : `Marca en ${formatoTiempo(m)}: el espacio toca desde ella y, al parar, la línea vuelve a ella. Para moverla, lleva la línea a otro sitio y toca ⚑; con la línea en la marca, ⚑ la quita.${marcaVale || inicio === null ? "" : " Mientras repites un trozo, manda el trozo."}`,
+              );
+            }}
+            aria-pressed={inicio !== null}
+            aria-label={
+              inicio !== null
+                ? `Marca de inicio en ${formatoTiempo(inicio)}: toca para ponerla donde está la línea; si ya está ahí, se quita`
+                : "Poner la marca de inicio donde está la línea: el espacio tocará desde ella"
+            }
+          >
+            <IconoMarca />
+          </button>
           <button type="button" className="boton-redondo" onClick={() => setZoom((z) => Math.max(0, z - 1))} disabled={zoom === 0} aria-label="Alejar">
             −
           </button>
@@ -700,6 +747,11 @@ export default function VistaPistas({
                 )}
               </div>
             ))}
+            {inicio !== null && (
+              <div className={`vp-marca${marcaVale ? "" : " apagada"}`} style={{ left: inicio * pxs }} aria-hidden="true">
+                <span>⚑ {formatoTiempo(inicio)}</span>
+              </div>
+            )}
             <div className="vp-linea" ref={linea} aria-hidden="true" />
           </div>
         </div>
@@ -810,6 +862,23 @@ export default function VistaPistas({
             </p>
             {aviso && <p className="vp-aviso">{aviso}</p>}
           </>
+        )}
+        {compVisto && (
+          <div className="vp-pie-botones vp-igualar">
+            <button
+              type="button"
+              className={`interruptor-mini ${compVisto.igualado ? "on" : ""}`}
+              role="switch"
+              aria-checked={!!compVisto.igualado}
+              disabled={componiendo}
+              onClick={() => igualarCon(compVisto)}
+            >
+              <span className="interruptor-pista" aria-hidden="true">
+                <span className="interruptor-bola" />
+              </span>
+              <span>Igualar el volumen de los trozos</span>
+            </button>
+          </div>
         )}
       </footer>
     </div>

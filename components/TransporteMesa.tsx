@@ -5,14 +5,7 @@
 // pantalla va a ese punto; arrastrar elige un trozo, que se pone a repetir (sus bordes se pueden
 // mover). Todo manda sobre el reproductor de Pistas (es el mismo).
 
-import {
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent,
-  type ReactNode,
-} from "react";
+import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { formatoTiempo } from "@/lib/pistas/tipos";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import type { Practica } from "./PracticaBucle";
@@ -44,6 +37,12 @@ export interface Transporte {
   onVelocidad: (v: number) => void;
   /** El bucle por compases y el entrenador de velocidad (components/PracticaBucle) */
   practica?: Practica;
+  /** La marca de inicio (⚑, en segundos): el espacio toca desde ella y, al parar, vuelve; null = sin marca */
+  inicio?: number | null;
+  /** ⚑: la marca donde está la línea (si ya está ahí, se quita); devuelve la que queda */
+  onMarca?: () => number | null;
+  /** Antes de grabar: la línea va a la marca (si la hay y manda) */
+  alMarca?: () => void;
 }
 
 /** Lo más corto que puede ser un trozo, en segundos */
@@ -104,11 +103,7 @@ export default function TransporteMesa({
   const D = Math.max(1, t.duracion);
   // Para quien usa lector de pantalla: el segundo entero (esta pantalla se repinta una vez por segundo)
   const segundoEntero = usePosicion(t.posicion, Math.round);
-  const trozo =
-    provisional ??
-    (t.desde !== null && t.hasta !== null && t.hasta - t.desde >= TROZO_MINIMO
-      ? { desde: t.desde, hasta: t.hasta }
-      : null);
+  const trozo = provisional ?? (t.desde !== null && t.hasta !== null && t.hasta - t.desde >= TROZO_MINIMO ? { desde: t.desde, hasta: t.hasta } : null);
   const pct = (s: number) => `${(Math.min(Math.max(s, 0), D) / D) * 100}%`;
 
   const aSegundo = (x: number) => {
@@ -136,8 +131,7 @@ export default function TransporteMesa({
     if (!a.movido && Math.abs(e.clientX - a.x0) < ARRASTRE_PX) return;
     a.movido = true;
     const s = aSegundo(e.clientX);
-    if (a.modo === "nuevo")
-      setProvisional({ desde: Math.min(a.s0, s), hasta: Math.max(a.s0, s) });
+    if (a.modo === "nuevo") setProvisional({ desde: Math.min(a.s0, s), hasta: Math.max(a.s0, s) });
     else if (trozo) {
       if (a.modo === "desde")
         setProvisional({
@@ -158,10 +152,7 @@ export default function TransporteMesa({
     if (!a.movido) {
       // Un toque: ir a ese punto
       if (a.modo === "nuevo") t.onIr(a.s0);
-    } else if (
-      provisional &&
-      provisional.hasta - provisional.desde >= TROZO_MINIMO
-    ) {
+    } else if (provisional && provisional.hasta - provisional.desde >= TROZO_MINIMO) {
       t.onTrozo(redondo(provisional.desde), redondo(provisional.hasta));
       t.onRepetir(true);
     }
@@ -182,40 +173,19 @@ export default function TransporteMesa({
       PageUp: 30,
       PageDown: -30,
     };
-    if (e.key in pasos)
-      t.onIr(Math.min(D, Math.max(0, t.posicion.leer() + pasos[e.key])));
+    if (e.key in pasos) t.onIr(Math.min(D, Math.max(0, t.posicion.leer() + pasos[e.key])));
     else if (e.key === "Home") t.onIr(0);
     else return;
     e.preventDefault();
   };
-  const teclaBorde = (
-    cual: "desde" | "hasta",
-    e: KeyboardEvent<HTMLSpanElement>,
-  ) => {
+  const teclaBorde = (cual: "desde" | "hasta", e: KeyboardEvent<HTMLSpanElement>) => {
     if (!trozo) return;
-    const d =
-      e.key === "ArrowRight" || e.key === "ArrowUp"
-        ? 0.5
-        : e.key === "ArrowLeft" || e.key === "ArrowDown"
-          ? -0.5
-          : 0;
+    const d = e.key === "ArrowRight" || e.key === "ArrowUp" ? 0.5 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -0.5 : 0;
     if (!d) return;
     e.preventDefault();
     e.stopPropagation();
-    if (cual === "desde")
-      t.onTrozo(
-        redondo(
-          Math.max(0, Math.min(trozo.hasta - TROZO_MINIMO, trozo.desde + d)),
-        ),
-        trozo.hasta,
-      );
-    else
-      t.onTrozo(
-        trozo.desde,
-        redondo(
-          Math.min(D, Math.max(trozo.desde + TROZO_MINIMO, trozo.hasta + d)),
-        ),
-      );
+    if (cual === "desde") t.onTrozo(redondo(Math.max(0, Math.min(trozo.hasta - TROZO_MINIMO, trozo.desde + d))), trozo.hasta);
+    else t.onTrozo(trozo.desde, redondo(Math.min(D, Math.max(trozo.desde + TROZO_MINIMO, trozo.hasta + d))));
   };
 
   const onda = t.onda;
@@ -234,10 +204,7 @@ export default function TransporteMesa({
   }, [onda]);
 
   return (
-    <section
-      className={`pantalla-cancion${conCinta ? " en-cinta" : ""}`}
-      aria-label="Reproductor de la canción"
-    >
+    <section className={`pantalla-cancion${conCinta ? " en-cinta" : ""}`} aria-label="Reproductor de la canción">
       <div
         ref={barra}
         className={`pc-pantalla${t.cargando ? " cargando" : ""}`}
@@ -264,6 +231,8 @@ export default function TransporteMesa({
             <span className={`pc-trozo-texto${t.repetir ? " on" : ""}`}>
               {formatoTiempo(trozo.desde)} – {formatoTiempo(trozo.hasta)}
             </span>
+          ) : t.inicio != null ? (
+            <span className="pc-ayuda pc-marca-texto">⚑ {formatoTiempo(t.inicio)}: el espacio toca desde aquí</span>
           ) : (
             <span className="pc-ayuda">Arrastra para elegir un trozo</span>
           )}
@@ -271,22 +240,14 @@ export default function TransporteMesa({
         </div>
         <div className="pc-onda">
           {N > 0 ? (
-            <svg
-              viewBox={`0 -1 ${N} 2`}
-              preserveAspectRatio="none"
-              aria-hidden="true"
-            >
+            <svg viewBox={`0 -1 ${N} 2`} preserveAspectRatio="none" aria-hidden="true">
               <defs>
                 <clipPath id="pc-hecho">
                   <Hecho posicion={t.posicion} duracion={D} ancho={N} />
                 </clipPath>
               </defs>
               <path d={silueta} className="pc-onda-fondo" />
-              <path
-                d={silueta}
-                className="pc-onda-hecha"
-                clipPath="url(#pc-hecho)"
-              />
+              <path d={silueta} className="pc-onda-hecha" clipPath="url(#pc-hecho)" />
             </svg>
           ) : (
             <span className="pc-sin-onda" aria-hidden="true" />
@@ -331,6 +292,7 @@ export default function TransporteMesa({
               />
             </span>
           )}
+          {t.inicio != null && <span className={`pc-marca${t.repetir && trozo ? " apagada" : ""}`} style={{ left: pct(t.inicio) }} aria-hidden="true" />}
           <Cabezal posicion={t.posicion} duracion={D} />
         </div>
       </div>
@@ -340,13 +302,7 @@ export default function TransporteMesa({
         {!conCinta && (
           <>
             <div className="tecla-con-nombre">
-              <button
-                type="button"
-                className="tecla pc-tecla"
-                onClick={() => t.onIr(Math.max(0, t.posicion.leer() - 10))}
-                disabled={t.cargando}
-                aria-label="Atrás 10 segundos"
-              >
+              <button type="button" className="tecla pc-tecla" onClick={() => t.onIr(Math.max(0, t.posicion.leer() - 10))} disabled={t.cargando} aria-label="Atrás 10 segundos">
                 <IconoSalto atras />
               </button>
               <span className="mando-nombre" aria-hidden="true">
@@ -354,27 +310,14 @@ export default function TransporteMesa({
               </span>
             </div>
             <div className="tecla-con-nombre">
-              <button
-                type="button"
-                className={`tecla pc-tecla pc-tocar${t.tocando ? " on" : ""}${t.esperaTocar ? " espera" : ""}`}
-                onClick={t.onAlternar}
-                aria-label={t.tocando ? "Pausa" : "Tocar"}
-              >
+              <button type="button" className={`tecla pc-tecla pc-tocar${t.tocando ? " on" : ""}${t.esperaTocar ? " espera" : ""}`} onClick={t.onAlternar} aria-label={t.tocando ? "Pausa" : "Tocar"}>
                 {t.tocando ? (
-                  <svg
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                    className="relleno"
-                  >
+                  <svg viewBox="0 0 24 24" aria-hidden="true" className="relleno">
                     <rect x="6.5" y="5.5" width="4" height="13" rx="1" />
                     <rect x="13.5" y="5.5" width="4" height="13" rx="1" />
                   </svg>
                 ) : (
-                  <svg
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                    className="relleno"
-                  >
+                  <svg viewBox="0 0 24 24" aria-hidden="true" className="relleno">
                     <path d="M8 5.5v13l10.5-6.5z" />
                   </svg>
                 )}
@@ -384,13 +327,7 @@ export default function TransporteMesa({
               </span>
             </div>
             <div className="tecla-con-nombre">
-              <button
-                type="button"
-                className="tecla pc-tecla"
-                onClick={() => t.onIr(Math.min(D, t.posicion.leer() + 10))}
-                disabled={t.cargando}
-                aria-label="Adelante 10 segundos"
-              >
+              <button type="button" className="tecla pc-tecla" onClick={() => t.onIr(Math.min(D, t.posicion.leer() + 10))} disabled={t.cargando} aria-label="Adelante 10 segundos">
                 <IconoSalto />
               </button>
               <span className="mando-nombre" aria-hidden="true">
@@ -416,14 +353,30 @@ export default function TransporteMesa({
             Bucle
           </span>
         </div>
-        {trozo && (
+        {t.onMarca && (
           <div className="tecla-con-nombre">
             <button
               type="button"
-              className="tecla pc-tecla"
-              onClick={() => t.onTrozo(null, null)}
-              aria-label="Quitar el trozo"
+              className={`tecla pc-tecla pc-tecla-marca${t.inicio != null ? " on" : ""}`}
+              onClick={t.onMarca}
+              disabled={t.cargando}
+              aria-pressed={t.inicio != null}
+              aria-label={
+                t.inicio != null
+                  ? `Marca de inicio en ${formatoTiempo(t.inicio)}: el espacio toca desde ella. Toca para ponerla donde está la línea; si ya está ahí, se quita`
+                  : "Poner la marca de inicio donde está la línea: el espacio tocará desde ella"
+              }
             >
+              <IconoMarca />
+            </button>
+            <span className="mando-nombre" aria-hidden="true">
+              Marca
+            </span>
+          </div>
+        )}
+        {trozo && (
+          <div className="tecla-con-nombre">
+            <button type="button" className="tecla pc-tecla" onClick={() => t.onTrozo(null, null)} aria-label="Quitar el trozo">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M6 6l12 12M18 6 6 18" />
               </svg>
@@ -439,26 +392,22 @@ export default function TransporteMesa({
   );
 }
 
+/** La marca de inicio: un banderín en su palo */
+export function IconoMarca() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6.5 21V3.5" />
+      <path d="M6.5 4.5h11l-2.6 4 2.6 4h-11" />
+    </svg>
+  );
+}
+
 function IconoSalto({ atras }: { atras?: boolean }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      style={atras ? { transform: "scaleX(-1)" } : undefined}
-    >
+    <svg viewBox="0 0 24 24" aria-hidden="true" style={atras ? { transform: "scaleX(-1)" } : undefined}>
       <path d="M19 12a7 7 0 1 1-2.05-4.95" />
       <path d="M19 4.5v3.5h-3.5" />
-      <text
-        x="12"
-        y="15.2"
-        textAnchor="middle"
-        className="pc-salto-texto"
-        style={
-          atras
-            ? { transform: "scaleX(-1)", transformOrigin: "12px 12px" }
-            : undefined
-        }
-      >
+      <text x="12" y="15.2" textAnchor="middle" className="pc-salto-texto" style={atras ? { transform: "scaleX(-1)", transformOrigin: "12px 12px" } : undefined}>
         10
       </text>
     </svg>
