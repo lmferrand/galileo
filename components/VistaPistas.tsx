@@ -4,7 +4,8 @@
 // como bloques en su sitio y la línea que avanza con la canción. Las tomas de una misma parte van en
 // una carpeta (como las carpetas de tomas de Logic): cerrada, se ve la que suena (★); al tocarla se
 // abre y sale cada toma en su fila, y la que tocas pasa a ser la que suena. Pasando el dedo por un
-// trozo de una toma, ese trozo pasa a sonar de ella: «Lo mejor» de cada toma (lib/pistas/comp).
+// trozo de una toma, ese trozo sube a «Lo mejor» y se junta con los demás que elijas (empieza vacío;
+// tocando uno iluminado, se quita): lo mejor de cada toma (lib/pistas/comp).
 // Arrastrar una carpeta (o una toma suelta) la hace entrar antes o después. Tocar la regla o una pista
 // lleva la canción ahí. Una toma elegida se edita (lib/pistas/editar): sus bordes se arrastran para
 // recortarla, «✂ Cortar aquí» la parte en la línea, tocando dentro se elige un trozo y se borra; y
@@ -44,8 +45,10 @@ interface Props {
   onSilencioToma: (id: string) => void;
   /** Una apartada pasa a ser la que suena en su carpeta; el motivo si no se puede */
   onElegir: (id: string) => Promise<string | null>;
-  /** Ese trozo de esa toma pasa a sonar en «Lo mejor» de su carpeta; el motivo si no se puede */
+  /** Ese trozo de esa toma sube a «Lo mejor» de su carpeta (se suma a lo elegido); el motivo si no se puede */
   onTrozo: (grupo: string, trozo: Trozo) => Promise<string | null>;
+  /** Quitar un trozo de «Lo mejor» (ahí queda en silencio); el motivo si no se puede */
+  onQuitarTrozo: (grupo: string, trozo: Trozo) => Promise<string | null>;
   /** Editar una toma: recortarla, cortarla o borrar un trozo (fotogramas desde su principio); el motivo si no se puede */
   onEditar: (id: string, e: Edicion) => Promise<string | null>;
   /** Borrar una toma entera (se puede deshacer); el motivo si no se puede */
@@ -172,6 +175,7 @@ export default function VistaPistas({
   onSilencioToma,
   onElegir,
   onTrozo,
+  onQuitarTrozo,
   onEditar,
   onBorrar,
   deshacer,
@@ -346,6 +350,22 @@ export default function VistaPistas({
       setPieza(p && trozos.length > 1 ? { id: ya.id, ...p } : null);
       return;
     }
+    // Tocar un trozo iluminado (lo que ha subido a «Lo mejor»): se quita de ahí
+    if (!a.movido && a.toque === "dentro") {
+      const en = fotogramaEn(a, e.clientX);
+      const z = tomas.find((t) => t.trozos && grupoDeToma(t) === a.grupo)?.trozos?.find((x) => x.toma === a.id && en >= x.desde && en < x.hasta);
+      if (z) {
+        setElegida(null);
+        setAviso(null);
+        setComponiendo(true);
+        void onQuitarTrozo(a.grupo, z).then((motivo) => {
+          setComponiendo(false);
+          if (motivo) setAviso(motivo);
+          else setNota("Quitado de «Lo mejor»: ahí ya no suena ese trozo.");
+        });
+        return;
+      }
+    }
     if (!a.movido) return tocar(a.toque, a.id, a.carpeta);
     if (a.modo === "barrer") {
       const de = fotogramaEn(a, a.x0);
@@ -355,7 +375,7 @@ export default function VistaPistas({
       void onTrozo(a.grupo, { toma: a.id, desde: Math.min(de, hasta), hasta: Math.max(de, hasta) }).then((motivo) => {
         setComponiendo(false);
         if (motivo) setAviso(motivo);
-        else setNota("Suena «Lo mejor»: lo iluminado de cada toma. Pasa el dedo por otro trozo para cambiarlo.");
+        else setNota("Ha subido a «Lo mejor»: suena solo lo iluminado. Pasa el dedo por más trozos, de esta toma o de otra, para sumarlos; toca uno iluminado para quitarlo.");
       });
       return;
     }
@@ -770,7 +790,7 @@ export default function VistaPistas({
                     : "Arrastra los bordes de la toma para recortarla. Para quitar un trozo de en medio, tócala donde empieza, ✂, donde acaba, ✂, y toca el trozo."}
               </p>
             ) : tomaSel.trozos ? (
-              <p className="vp-ayuda">«Lo mejor» se cambia pasando el dedo por las tomas de su carpeta.</p>
+              <p className="vp-ayuda">Para cambiar «Lo mejor», pasa el dedo por las tomas de su carpeta; toca un trozo iluminado para quitarlo.</p>
             ) : null}
           </>
         ) : (
@@ -781,7 +801,7 @@ export default function VistaPistas({
                 : nota
                   ? nota
                   : grupos.some((g) => g.length > 1 && abiertos.has(grupoDeToma(g[0])))
-                    ? "Pasa el dedo por un trozo de una toma para quedarte con ese trozo. Tócala para que suene entera."
+                    ? "Pasa el dedo por los trozos buenos de cada toma: suben a «Lo mejor» y se juntan. Toca uno iluminado para quitarlo; toca una toma para que suene entera."
                     : grupos.some((g) => g.length > 1)
                       ? "Toca una carpeta de tomas para abrirla y toca la toma que quieras que suene. Arrastra para que entre antes o después."
                       : tomas.length

@@ -669,9 +669,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     return null;
   };
   /**
-   * «Lo mejor» de una carpeta: ese trozo de esa toma pasa a sonar (encima de lo que había elegido; la
-   * primera vez, encima de la toma que sonaba). Se compone su sonido, se guarda como una toma más de la
-   * carpeta y suena en lugar de las demás. Devuelve el motivo si no se puede.
+   * «Lo mejor» de una carpeta: ese trozo de esa toma sube y se suma a lo elegido (si pisa algo, lo
+   * sustituye ahí). Empieza vacío: solo suenan los trozos que eliges, lo demás en silencio. Se compone su
+   * sonido, se guarda como una toma más de la carpeta y suena en lugar de las demás. Devuelve el motivo si no se puede.
    */
   const componerTrozo = (grupo: string, nuevo: Trozo): Promise<string | null> =>
     enCola(async () => {
@@ -681,8 +681,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       const trozo = { toma: fuente.id, desde: Math.max(Math.round(nuevo.desde), fuente.desde), hasta: Math.min(Math.round(nuevo.hasta), fuente.desde + fuente.frames) };
       if (trozo.hasta - trozo.desde < TROZO_MINIMO_TOMA) return null;
       const antes = g.find((t) => t.trozos);
-      const buena = g.find((t) => !t.aparte && !t.trozos);
-      const trozos = ponerTrozo(antes?.trozos ?? (buena ? [{ toma: buena.id, desde: buena.desde, hasta: buena.desde + buena.frames }] : []), trozo);
+      const trozos = ponerTrozo(antes?.trozos ?? [], trozo);
       // (sin «Lo mejor» todavía y con la toma entera: que suene esa, sin más)
       if (!antes && trozos.length === 1 && trozos[0].desde <= fuente.desde && trozos[0].hasta >= fuente.desde + fuente.frames) return fuente.aparte ? sonarToma(fuente.id, true) : null;
       if (!g.some((t) => !t.aparte) && queSuenan(tomasAhora.current).length >= MAX_TOMAS_CANCION)
@@ -704,6 +703,16 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       const antes = comp?.trozos && comp !== suena ? { ...comp, desde: Math.min(...comp.trozos.map((z) => z.desde)) } : comp;
       if (!suena && queSuenan(tomasAhora.current).length >= MAX_TOMAS_CANCION) return `Ya suenan ${MAX_TOMAS_CANCION} tomas en esta canción: borra o calla alguna para que suene otra.`;
       return montarLoMejor(grupo, trozos, antes, true);
+    });
+  /** Quita un trozo de «Lo mejor» (ahí queda en silencio); si era el último, «Lo mejor» se borra y suena la más nueva */
+  const quitarDeLoMejor = (grupo: string, z: Trozo): Promise<string | null> =>
+    enCola(async () => {
+      const comp = tomasAhora.current.find((t) => t.trozos && grupoDeToma(t) === grupo);
+      if (!comp?.trozos) return null;
+      const trozos = comp.trozos.filter((x) => !(x.toma === z.toma && x.desde === z.desde && x.hasta === z.hasta));
+      if (trozos.length === comp.trozos.length) return null;
+      if (!trozos.length) return borrarTomaAnadida(comp.id);
+      return montarLoMejor(grupo, trozos, comp, !comp.aparte);
     });
   /** Si «Lo mejor» de su carpeta usa esta toma, se rehace con su sonido nuevo */
   const rehacerLoMejorDe = async (t: TomaCancion) => {
@@ -790,6 +799,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         // Vuelve como estaba; si era la que sonaba en su carpeta, vuelve a sonar ella (la que la sustituyó, aparte).
         // (sin `proyecto`: ya se quitó del proyecto; vuelve solo a este aparato)
         if (tomasAhora.current.some((x) => x.id === ultimo.ficha.id)) return null;
+        // (un «Lo mejor» borrado no vuelve si ya hay otro en su carpeta: solo puede haber uno)
+        if (ultimo.ficha.trozos && tomasAhora.current.some((x) => x.trozos && grupoDeToma(x) === grupoDeToma(ultimo.ficha)))
+          return "Ya hay otro «Lo mejor» en esa carpeta: bórralo antes para recuperar este.";
         const { proyecto: _fuera, ...resto } = ultimo.ficha;
         void _fuera;
         const sonaba = !ultimo.ficha.aparte;
@@ -1512,6 +1524,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onSilencioToma={silencioToma}
         onElegir={(idToma) => sonarToma(idToma, true)}
         onTrozo={componerTrozo}
+        onQuitarTrozo={quitarDeLoMejor}
         onEditar={editarToma}
         onBorrar={borrarTomaEnVista}
         deshacer={cuantosDeshacer}
