@@ -15,6 +15,27 @@ export interface Toma {
 
 export const duracionToma = (t: Toma) => Math.max(0, t.muestras.length / 2 - t.recorte) / t.frecuencia;
 
+/** Por debajo de esto (−60 dB) no ha entrado sonido */
+const SIN_SONIDO = 0.001;
+/**
+ * Una toma que ha entrado baja se sube sola (como el nivel automático de los estudios de bolsillo):
+ * su pico a −3 dB, +20 dB como mucho. Si ya entra bien (pico de −6 dB o más) no se toca. Mira desde
+ * `desde` (lo de antes es lo que se recorta). Devuelve los dB que se ha subido, o null si no tiene
+ * sonido.
+ */
+export function nivelarToma(m: Float32Array, desde = 0): number | null {
+  let pico = 0;
+  for (let i = desde; i < m.length; i++) {
+    const v = Math.abs(m[i]);
+    if (v > pico) pico = v;
+  }
+  if (pico < SIN_SONIDO) return null;
+  if (pico >= 0.5) return 0;
+  const veces = Math.min(10, 0.708 / pico);
+  for (let i = 0; i < m.length; i++) m[i] *= veces;
+  return 20 * Math.log10(veces);
+}
+
 /** La toma ya recortada y pasada a otra frecuencia (interpolando), intercalada. */
 export function tomaA(t: Toma, frecuencia: number): Float32Array {
   const frames = t.muestras.length / 2 - t.recorte;

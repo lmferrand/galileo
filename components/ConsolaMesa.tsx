@@ -32,7 +32,7 @@ import {
   type AjustesMesa,
 } from "@/lib/mesa/ajustes";
 import { mesa } from "@/lib/mesa/mesa";
-import { duracionToma, type Toma } from "@/lib/mesa/toma";
+import { duracionToma, nivelarToma, type Toma } from "@/lib/mesa/toma";
 import { archivoDeToma, guardarArchivo } from "@/lib/pistas/exportar";
 import { leerFormato, type Formato } from "@/lib/pistas/formato";
 import SelectorFormato from "./SelectorFormato";
@@ -474,7 +474,8 @@ export default function ConsolaMesa({
     ...a,
     canales: a.canales.map((c, i) => ({
       ...c,
-      silencio: c.silencio || (algunSolo && !soloEntradas[i]),
+      // (el «Solo» de una pista de la canción no te calla: sigues oyéndote y REC te graba)
+      silencio: c.silencio || (soloEnEntradas && !soloEntradas[i]),
     })) as AjustesMesa["canales"],
   });
   const cambiar = (nuevo: AjustesMesa) => {
@@ -641,6 +642,17 @@ export default function ConsolaMesa({
   /** Las tomas calladas mientras grabas otra de su parte */
   const calladas = useRef<string[]>([]);
   const [estadoToma, setEstadoToma] = useState<string | null>(null);
+  /** Lo que REC tiene que decirte (no ha entrado sonido, la entrada estaba callada…): en la pantalla un rato */
+  const [avisoRec, setAvisoRec] = useState<string | null>(null);
+  const tAvisoRec = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const avisarRec = (texto: string) => {
+    setAvisoRec(texto);
+    if (tAvisoRec.current) clearTimeout(tAvisoRec.current);
+    tAvisoRec.current = setTimeout(() => setAvisoRec(null), 9000);
+  };
+  useEffect(() => () => void (tAvisoRec.current && clearTimeout(tAvisoRec.current)), []);
+  /** Lo que se ha arreglado al grabar esta toma (para decirlo al guardarla) */
+  const notasRec = useRef<string[]>([]);
   const sonoGrabando = useRef(false);
   const sonandoSola = useRef<AudioContext | null>(null);
   const relojCuenta = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -688,13 +700,24 @@ export default function ConsolaMesa({
     }
     const t = ultimasPistas.current?.transporte;
     if (t?.tocando) t.onAlternar();
-    if (!g || !datos || datos.muestras.length < datos.frecuencia * 2 * 0.3) return;
+    if (!g) return;
+    if (!datos) return avisarRec("No se ha grabado nada: vuelve a tocar REC");
+    if (datos.muestras.length < datos.frecuencia * 2 * 0.3) return avisarRec("Muy corta: no se ha guardado");
     // Lo que tardó la canción en salir y lo que tardó tu sonido en volver: eso sobra al principio
     // y, con la cuenta del reproductor, lo que duró la cuenta (la canción entró al acabar)
     // (más el ajuste de la calibración, si este aparato dice de menos o de más: lib/mesa/calibrar)
     const retrasoTotal = g.desde === null ? 0 : Math.max(0, (ultimasPistas.current?.retrasoSalida() ?? 0) + mesa.retrasoEntrada() + ajusteRetraso());
     const recorte = Math.round((retrasoTotal + (g.cuenta ?? 0)) * datos.frecuencia);
-    if (datos.muestras.length / 2 < recorte + datos.frecuencia * 0.3) return; // se paró en la cuenta
+    if (datos.muestras.length / 2 < recorte + datos.frecuencia * 0.3) return avisarRec("Has parado antes de empezar: no se ha guardado nada");
+    // Sin sonido no se guarda; si ha entrado bajo, se sube solo
+    const subida = nivelarToma(datos.muestras, recorte * 2);
+    if (subida === null) {
+      setEstadoToma(null);
+      return avisarRec("No ha entrado sonido: canta cerca del micro y mira que se mueva la aguja del VU 1");
+    }
+    const notas = [...notasRec.current, ...(subida >= 1 ? [`Entraba baja: la he subido ${Math.round(subida)} dB para que se oiga con la canción.`] : [])];
+    notasRec.current = [];
+    const conNotas = (texto: string | null) => [texto, ...notas].filter(Boolean).join(" ") || null;
     const toma: Toma = { ...datos, desde: g.desde, recorte };
     let aviso = tomas.length >= MAX_TOMAS ? `Se guardan las ${MAX_TOMAS} últimas: la más antigua se ha quitado.` : null;
     // Con la canción, se guarda con ella (en su grupo, si es otra toma de una parte tuya). Repitiendo
@@ -721,11 +744,13 @@ export default function ConsolaMesa({
       }
       if (!sinGuardar.length) {
         setEstadoToma(
-          vueltas.length > 1
-            ? `${vueltas.length} vueltas, ${vueltas.length} tomas de esa parte: suena la última (★). Escucha las demás y elige la que más te guste.`
-            : enGrupo
-              ? "Guardada como la buena (★) de esa parte: la de antes queda aparte, sin borrarse."
-              : "Guardada con la canción: ya suena con ella.",
+          conNotas(
+            vueltas.length > 1
+              ? `${vueltas.length} vueltas, ${vueltas.length} tomas de esa parte: suena la última (★). Escucha las demás y elige la que más te guste.`
+              : enGrupo
+                ? "Guardada como la buena (★) de esa parte: la de antes queda aparte, sin borrarse."
+                : "Guardada con la canción: ya suena con ella.",
+          ),
         );
         return;
       }
@@ -735,7 +760,7 @@ export default function ConsolaMesa({
       numeroToma.current += 1;
       return { id: numeroToma.current, nombre: `Toma ${numeroToma.current}`, toma: v };
     });
-    setEstadoToma(aviso);
+    setEstadoToma(conNotas(aviso));
     setTomas((ts) => [...nuevas.reverse(), ...ts].slice(0, MAX_TOMAS));
     setPreparada(null);
     setVerTomas(true);
@@ -746,7 +771,7 @@ export default function ConsolaMesa({
     setCuenta(null);
   };
   const empezarGrabar = async () => {
-    if (!(await mesa.empezarToma())) return;
+    if (!(await mesa.empezarToma())) return avisarRec("No se ha podido empezar a grabar: vuelve a tocar REC");
     const t = ultimasPistas.current?.transporte;
     transcurrido.poner(0);
     setGrabando(alEmpezarAGrabar(t ? t.posicion.leer() : null));
@@ -793,6 +818,22 @@ export default function ConsolaMesa({
     };
     paso();
   };
+  /**
+   * REC graba lo que entra por tus entradas tras su canal: si todas las que usas están calladas (el
+   * botón rojo, el fader abajo o el «Solo» de la otra entrada), grabaría silencio. Se enciende la 1.
+   */
+  const asegurarEntradas = () => {
+    const usadas = mesa.entradas >= 2 ? [0, 1] : [0];
+    const callada = (i: number) => ajustes.canales[i].silencio || ajustes.canales[i].volumen < 0.05 || (soloEnEntradas && !soloEntradas[i]);
+    notasRec.current = [];
+    if (!usadas.every(callada)) return;
+    const canales = [...ajustes.canales] as AjustesMesa["canales"];
+    canales[0] = { ...canales[0], silencio: false, volumen: canales[0].volumen < 0.05 ? 1 : canales[0].volumen };
+    if (soloEnEntradas) setSoloEntradas([false, false]);
+    cambiar({ ...ajustes, canales });
+    notasRec.current = ["La entrada 1 estaba callada (el botón rojo silencia): la he encendido para grabarte."];
+    avisarRec("Entrada 1 encendida: estaba callada");
+  };
   const pulsarRec = async (elegido = false) => {
     if (grabando) return parar();
     if (cuenta !== null) return cancelarCuenta();
@@ -802,12 +843,13 @@ export default function ConsolaMesa({
       if (r !== "encendida") return;
       setRetraso(mesa.retrasoMs());
     }
+    asegurarEntradas();
     if (!conCuenta) return void empezarGrabar();
     const t = ultimasPistas.current?.transporte;
     const metro = ultimasPistas.current?.metronomo;
     // Con el ritmo de la canción: la cuenta, en su rejilla, la da el reproductor
     if (t && metro?.pulso) {
-      if (!(await mesa.empezarToma())) return;
+      if (!(await mesa.empezarToma())) return avisarRec("No se ha podido empezar a grabar: vuelve a tocar REC");
       transcurrido.poner(0);
       setGrabando({ ...alEmpezarAGrabar(t.posicion.leer()), cuenta: 0 });
       const segundos = await metro.tocarConCuenta(SEGUNDOS_CUENTA);
@@ -1661,22 +1703,24 @@ export default function ConsolaMesa({
     : consejo
       ? `Consejo · ${consejo}`
       : cuenta !== null
-        ? `● Prepárate: ${cuenta}…`
+        ? `● Prepárate: ${cuenta}…${avisoRec ? ` · ${avisoRec}` : ""}`
         : grabando
-          ? "● Grabando lo que tocas (REC para parar)"
-          : pistas?.transporte.error
-            ? `No se ha podido abrir la canción · ${pistas.transporte.error}`
-            : pistas?.transporte.cargando
-              ? pistas.transporte.esperaTocar
-                ? "Cargando la canción… sonará en cuanto esté lista"
-                : "Cargando la canción…"
-              : encendida
-                ? `${estadoTexto}${!oirse ? (modo === "sin" ? " · sin interfaz: no te oyes al grabar" : " · sin oírte en los cascos") : retraso !== null ? ` · retraso ≈ ${retraso} ms` : ""}`
-                : estado !== "apagada"
-                  ? estadoTexto
-                  : conPistas
-                    ? null
-                    : "Toca INPUT 1 para encender las entradas · REC graba lo que tocas";
+          ? `● Grabando lo que tocas (REC para parar)${avisoRec ? ` · ${avisoRec}` : ""}`
+          : avisoRec
+            ? `REC · ${avisoRec}`
+            : pistas?.transporte.error
+              ? `No se ha podido abrir la canción · ${pistas.transporte.error}`
+              : pistas?.transporte.cargando
+                ? pistas.transporte.esperaTocar
+                  ? "Cargando la canción… sonará en cuanto esté lista"
+                  : "Cargando la canción…"
+                : encendida
+                  ? `${estadoTexto}${!oirse ? (modo === "sin" ? " · sin interfaz: no te oyes al grabar" : " · sin oírte en los cascos") : retraso !== null ? ` · retraso ≈ ${retraso} ms` : ""}`
+                  : estado !== "apagada"
+                    ? estadoTexto
+                    : conPistas
+                      ? null
+                      : "Toca INPUT 1 para encender las entradas · REC graba lo que tocas";
 
   const tituloHoja = abierta ? (abierta.tipo === "entrada" ? `la entrada ${abierta.i + 1}` : (pistas?.conArticulo[abierta.i] ?? "")) : "";
 
