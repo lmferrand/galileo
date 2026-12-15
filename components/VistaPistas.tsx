@@ -1479,7 +1479,7 @@ export default function VistaPistas({
             ) : afinar?.id === tomaSel.id ? null : editable ? (
               <p className="vp-ayuda">
                 {piezaSel
-                  ? "Arrastra el trozo iluminado: su principio se pega a la línea más cercana de la cuadrícula (con «Imán: No», va libre). Se mueve entero, sin estirarse, y ↶ lo deshace. «Borrar este trozo» lo quita."
+                  ? "Arrastra el trozo iluminado: su principio se pega a la línea más cercana de la cuadrícula (con «Imán: No», va libre). El trozo va tal cual y lo de al lado se ajusta solo, sin huecos. ↶ lo deshace; «Borrar este trozo» lo quita."
                   : (tomaSel.cortes?.length ?? 0) > 0
                     ? "Con ✋, arrastra un trozo: su principio se pega a la línea más cercana del imán. Tócalo para elegirlo y borrarlo. Arrastra los bordes de la toma para recortarla."
                     : "Para llevar una sílaba a su golpe: con ✂ arriba, toca donde empieza y donde acaba; luego, con ✋, arrastra ese trozo. Arrastra los bordes de la toma para recortarla."}

@@ -14,7 +14,8 @@ import { crearWav, leerWav } from "@/lib/pistas/wav";
 import { afinarVoz, analizarVoz, nombreAfinada, tonalidadDe, type Analisis, type Tonalidad } from "@/lib/pistas/afinarVoz";
 import { esCopiaAlRitmo } from "@/lib/pistas/alRitmo";
 import { leerPreferencias } from "@/lib/preferencias";
-import { callarSonido, comoBorrar, conCorte, fichaMovida, fichaRecortada, MINIMO, moverTrozo, recortarSonido, type Edicion } from "@/lib/pistas/editar";
+import { callarSonido, comoBorrar, conCorte, fichaMovida, fichaRecortada, MINIMO, recortarSonido, type Edicion } from "@/lib/pistas/editar";
+import { moverTrozoFlex } from "@/lib/pistas/flex";
 import { esEspacioParaTocar } from "@/lib/espacio";
 import { componer, corridaDe, fichaLoMejor, ponerTrozo, TROZO_MINIMO as TROZO_MINIMO_TOMA } from "@/lib/pistas/comp";
 import { gananciaDeToma, guardarTomaGrabada, idNuevo, leerTomasDeCancion, MAX_TOMAS_CANCION, queSuenan, sonidoDeToma, tomaDeSonido } from "@/lib/pistas/tomas";
@@ -859,7 +860,13 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         } catch (err) {
           return motivoDe(err, "No se ha podido leer esa toma.");
         }
-        const r = moverTrozo(datos, e.ini, e.fin, paso);
+        // (el trozo va tal cual; lo de al lado se estira o encoge un poco para que no queden huecos)
+        let r: Awaited<ReturnType<typeof moverTrozoFlex>>;
+        try {
+          r = await moverTrozoFlex(datos, t.cortes ?? [], e.ini, e.fin, paso);
+        } catch (err) {
+          return motivoDe(err, "No se ha podido mover ese trozo.");
+        }
         const ficha = fichaMovida(t, e.ini, e.fin, paso, r.empieza, r.datos.length >> 1, idNuevo());
         try {
           await reponerToma(ficha, crearWav(r.datos, FRECUENCIA), r.datos);

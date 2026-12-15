@@ -4,15 +4,15 @@
 // - Recortar: se queda con [ini, fin); la toma empieza más tarde o acaba antes.
 // - Cortar: solo apunta dónde (`cortes` de la ficha); el sonido no cambia.
 // - Borrar un trozo: si toca un borde, es recortar; si está en medio, ese trozo se calla.
-// - Mover un trozo: va entero (sin estirarlo) a otro sitio; donde estaba queda silencio y, si pisa lo
-//   de al lado, va encima. Si se sale por un lado, la toma crece por ese lado.
-// Cada borde nuevo lleva un fundido de 5 ms para que no chasquee.
+// - Mover un trozo: va entero (sin estirarlo) a otro sitio y lo de al lado se ajusta para que no queden
+//   huecos (lib/pistas/flex). Si se sale por un lado, la toma crece por ese lado.
+// Cada borde nuevo lleva un fundido de 10 ms para que no chasquee.
 
 import { FRECUENCIA, type TomaCancion } from "./tipos";
 
 /** Lo más corto que puede quedar una toma o un trozo (50 ms) */
 export const MINIMO = Math.round(FRECUENCIA * 0.05);
-const FUNDIDO = Math.round(FRECUENCIA * 0.005);
+const FUNDIDO = Math.round(FRECUENCIA * 0.01);
 
 export type Edicion =
   | { tipo: "recortar"; ini: number; fin: number }
@@ -91,34 +91,6 @@ export function comoBorrar(t: Pick<TomaCancion, "frames">, ini: number, fin: num
   return { tipo: "callar", ini: a, fin: b };
 }
 
-/**
- * El sonido con el trozo [ini, fin) movido `paso` fotogramas, entero: donde estaba queda silencio y,
- * donde va, suena él (encima de lo que hubiera, con un fundido de 5 ms en sus bordes). Si se sale por
- * delante, la toma empieza antes: `empieza` (0 o negativo, en fotogramas de la toma de antes).
- */
-export function moverTrozo(d: Int16Array, ini: number, fin: number, paso: number): { datos: Int16Array; empieza: number } {
-  const frames = d.length >> 1;
-  const a0 = entre(ini, 0, frames);
-  const b0 = entre(fin, a0, frames);
-  const n = b0 - a0;
-  const trozo = d.slice(a0 * 2, b0 * 2);
-  const hueco = callarSonido(d, a0, b0);
-  const a = a0 + Math.round(paso);
-  const empieza = Math.min(0, a);
-  const total = Math.max(frames, a + n) - empieza;
-  const out = new Int16Array(total * 2);
-  out.set(hueco, -empieza * 2);
-  const A = a - empieza;
-  const f = Math.min(FUNDIDO, n >> 1);
-  for (let i = 0; i < n; i++) {
-    const g = i < f ? (i + 1) / (f + 1) : i >= n - f ? (n - i) / (f + 1) : 1;
-    const k = (A + i) * 2;
-    out[k] = Math.round(out[k] * (1 - g) + trozo[i * 2] * g);
-    out[k + 1] = Math.round(out[k + 1] * (1 - g) + trozo[i * 2 + 1] * g);
-  }
-  return { datos: out, empieza };
-}
-
 /** Dónde queda el trozo [ini, fin) movido `paso` fotogramas (fotogramas de la toma nueva, que dura `total`) */
 export function trozoMovido(ini: number, fin: number, paso: number, total: number): { ini: number; fin: number } {
   const a = Math.max(0, ini + Math.round(paso));
@@ -126,12 +98,16 @@ export function trozoMovido(ini: number, fin: number, paso: number, total: numbe
   return { ini: a < MINIMO ? 0 : a, fin: b > total - MINIMO ? total : b };
 }
 
-/** La ficha tras mover un trozo: empieza antes si se salió por delante, dura lo nuevo y sus cortes son los bordes del trozo movido y los de antes que no lo pisan */
+/** La ficha tras mover un trozo: empieza antes si se salió por delante, dura lo nuevo y sus cortes son los bordes del trozo movido y los demás de antes que no lo pisan */
 export function fichaMovida(t: TomaCancion, ini: number, fin: number, paso: number, empieza: number, total: number, ver: string): TomaCancion {
   const a = ini + Math.round(paso) - empieza;
   const b = a + (fin - ini);
   const lejos = (c: number) => Math.abs(c - a) >= MINIMO && Math.abs(c - b) >= MINIMO && !(c > a && c < b);
-  const antes = [ini, fin, ...(t.cortes ?? [])].map((c) => c - empieza).filter(lejos);
+  // (los bordes viejos del trozo ya no son cortes: lo de al lado se ha ajustado hasta el trozo)
+  const antes = (t.cortes ?? [])
+    .filter((c) => Math.abs(c - ini) > 1 && Math.abs(c - fin) > 1)
+    .map((c) => c - empieza)
+    .filter(lejos);
   const todos = [...antes, a, b].filter((c) => c >= MINIMO && c <= total - MINIMO).sort((x, y) => x - y);
   const cortes: number[] = [];
   for (const c of todos) if (!cortes.length || c - cortes[cortes.length - 1] >= MINIMO) cortes.push(c);
