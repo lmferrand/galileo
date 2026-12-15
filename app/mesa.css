@@ -436,6 +436,54 @@ html.con-mesa body::before {
   border-color: color-mix(in oklab, var(--laton) 45%, transparent);
   background: color-mix(in oklab, var(--laton) 7%, transparent);
 }
+/* Tipo de reverb: cuatro botones en fila, el elegido encendido */
+.mesa-tipos {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.mesa-tipos button {
+  min-width: 0;
+  padding: 7px 4px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--texto) 16%, transparent);
+  background: transparent;
+  color: var(--texto-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 420px) {
+  .mesa-tipos {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.mesa-tipos button.on {
+  border-color: var(--laton);
+  background: color-mix(in oklab, var(--laton) 22%, transparent);
+  color: var(--texto);
+}
+/* Lo que aprieta el compresor: la barra crece desde la derecha, como la aguja de «gain reduction» */
+.mesa-aprieta-pista {
+  position: relative;
+  height: 8px;
+  border-radius: 99px;
+  background: color-mix(in oklab, var(--texto) 10%, transparent);
+  overflow: hidden;
+}
+.mesa-aprieta-barra {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 0;
+  border-radius: 99px;
+  background: var(--laton);
+}
 
 @media (max-width: 380px) {
   .mesa-mando {

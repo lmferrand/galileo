@@ -12,13 +12,43 @@ export interface AjustesCanal {
   panorama: number;
   silencio: boolean;
   puerta: { activo: boolean; umbral: number };
-  compresor: { activo: boolean; cantidad: number };
+  /**
+   * `cantidad` es la rueda COMP (el mando rápido: al moverla pone umbral, razón y ganancia, ver
+   * compresorDeCantidad); lo demás, a mano en SELECT: umbral (dB), razón (1 a 20, «4:1»), ataque y
+   * relajación (ms) y ganancia (dB que se suben a la salida, además de los que sube solo).
+   */
+  compresor: { activo: boolean; cantidad: number; umbral: number; razon: number; ataque: number; suelta: number; ganancia: number };
   distorsion: { activo: boolean; drive: number; tono: number; nivel: number };
   ecualizador: { activo: boolean; graves: number; medios: number; agudos: number };
   chorus: { activo: boolean; velocidad: number; profundidad: number; mezcla: number };
   delay: { activo: boolean; tiempo: number; repeticiones: number; mezcla: number };
-  reverb: { activo: boolean; tamano: number; mezcla: number };
+  /** tipo de sala; tiempo (s, hasta que se apaga); predelay (ms antes de que empiece); brillo (0 oscura, 1 brillante); mezcla (0 a 2: 200 %) */
+  reverb: { activo: boolean; mezcla: number; tipo: TipoSala; tiempo: number; predelay: number; brillo: number };
 }
+
+export type TipoSala = "habitacion" | "sala" | "placa" | "catedral";
+export const TIPOS_SALA: { id: TipoSala; nombre: string }[] = [
+  { id: "habitacion", nombre: "Habitación" },
+  { id: "sala", nombre: "Sala" },
+  { id: "placa", nombre: "Placa" },
+  { id: "catedral", nombre: "Catedral" },
+];
+/** Los límites de los mandos de la reverb y del compresor */
+export const REVERB_MAX_MEZCLA = 2;
+export const REVERB_MAX_TIEMPO = 6;
+
+/**
+ * La rueda COMP (0 a 1) en umbral, razón y ganancia: hasta la mitad, como antes (de −10 dB y 2:1 a unos
+ * −32 dB y 5:1); de ahí en adelante aprieta mucho más, hasta −55 dB y 20:1 (casi un limitador).
+ */
+export function compresorDeCantidad(c: number): { umbral: number; razon: number; ganancia: number } {
+  const x = Math.max(0, Math.min(1, c));
+  return { umbral: Math.round(-10 - x * 45), razon: Math.round((2 + 6 * x + 12 * x ** 4) * 2) / 2, ganancia: Math.round(x * 12 * 2) / 2 };
+}
+/** Un compresor a partir de su rueda (ataque y relajación de una voz) */
+export const comp = (activo: boolean, cantidad: number): AjustesCanal["compresor"] => ({ activo, cantidad, ...compresorDeCantidad(cantidad), ataque: 4, suelta: 180 });
+/** Una reverb: tiempo en segundos */
+export const sala = (activo: boolean, tiempo: number, mezcla: number, tipo: TipoSala = "sala", brillo = 0.7): AjustesCanal["reverb"] => ({ activo, mezcla, tipo, tiempo, predelay: 0, brillo });
 
 export interface AjustesMesa {
   canales: [AjustesCanal, AjustesCanal];
@@ -55,7 +85,7 @@ export function conMaestros(c: AjustesCanal, m: Maestros): AjustesCanal {
   if (!m.reverb && !m.delay) return c;
   return {
     ...c,
-    reverb: { ...c.reverb, mezcla: Math.min(1, c.reverb.mezcla * veces(m.reverb)) },
+    reverb: { ...c.reverb, mezcla: Math.min(REVERB_MAX_MEZCLA, c.reverb.mezcla * veces(m.reverb)) },
     delay: { ...c.delay, mezcla: Math.min(1, c.delay.mezcla * veces(m.delay)) },
   };
 }
@@ -79,16 +109,16 @@ const BASE: AjustesCanal = {
   panorama: 0,
   silencio: false,
   puerta: { activo: false, umbral: -60 },
-  compresor: { activo: true, cantidad: 0.35 },
+  compresor: comp(true, 0.35),
   distorsion: { activo: false, drive: 0.4, tono: 0.55, nivel: 0.7 },
   ecualizador: { activo: true, graves: 0, medios: 0, agudos: 0 },
   chorus: { activo: false, velocidad: 0.25, profundidad: 0.4, mezcla: 0.45 },
   delay: { activo: false, tiempo: 380, repeticiones: 0.3, mezcla: 0.25 },
-  reverb: { activo: true, tamano: 0.4, mezcla: 0.2 },
+  reverb: sala(true, 1.9, 0.2),
 };
 
 export const AJUSTES_INICIALES: AjustesMesa = {
-  canales: [structuredClone(BASE), { ...structuredClone(BASE), compresor: { activo: true, cantidad: 0.45 }, reverb: { activo: true, tamano: 0.45, mezcla: 0.18 } }],
+  canales: [structuredClone(BASE), { ...structuredClone(BASE), compresor: comp(true, 0.45), reverb: sala(true, 2.1, 0.18) }],
   general: 1,
   maestros: { ...MAESTROS_INICIALES },
   equipos: [null, null],
@@ -100,17 +130,17 @@ type Sonido = Pick<AjustesCanal, Efecto>;
 export const SONIDOS: { nombre: string; efectos: Sonido }[] = [
   {
     nombre: "Limpio",
-    efectos: { ...pick(BASE), chorus: { ...BASE.chorus, activo: false }, reverb: { activo: true, tamano: 0.35, mezcla: 0.18 } },
+    efectos: { ...pick(BASE), chorus: { ...BASE.chorus, activo: false }, reverb: sala(true, 1.7, 0.18) },
   },
   {
     nombre: "Blues",
     efectos: {
       ...pick(BASE),
-      compresor: { activo: true, cantidad: 0.3 },
+      compresor: comp(true, 0.3),
       distorsion: { activo: true, drive: 0.3, tono: 0.45, nivel: 0.75 },
       ecualizador: { activo: true, graves: 1, medios: 3, agudos: -1 },
       delay: { activo: true, tiempo: 320, repeticiones: 0.2, mezcla: 0.15 },
-      reverb: { activo: true, tamano: 0.45, mezcla: 0.22 },
+      reverb: sala(true, 2.1, 0.22, "habitacion"),
     },
   },
   {
@@ -118,10 +148,10 @@ export const SONIDOS: { nombre: string; efectos: Sonido }[] = [
     efectos: {
       ...pick(BASE),
       puerta: { activo: true, umbral: -55 },
-      compresor: { activo: true, cantidad: 0.4 },
+      compresor: comp(true, 0.4),
       distorsion: { activo: true, drive: 0.75, tono: 0.6, nivel: 0.6 },
       ecualizador: { activo: true, graves: 2, medios: -2, agudos: 2 },
-      reverb: { activo: true, tamano: 0.3, mezcla: 0.12 },
+      reverb: sala(true, 1.5, 0.12, "habitacion"),
     },
   },
   {
@@ -130,7 +160,7 @@ export const SONIDOS: { nombre: string; efectos: Sonido }[] = [
       ...pick(BASE),
       chorus: { activo: true, velocidad: 0.2, profundidad: 0.5, mezcla: 0.5 },
       delay: { activo: true, tiempo: 480, repeticiones: 0.45, mezcla: 0.32 },
-      reverb: { activo: true, tamano: 0.85, mezcla: 0.4 },
+      reverb: sala(true, 4, 0.45, "catedral"),
     },
   },
   {
@@ -138,9 +168,9 @@ export const SONIDOS: { nombre: string; efectos: Sonido }[] = [
     efectos: {
       ...pick(BASE),
       puerta: { activo: true, umbral: -58 },
-      compresor: { activo: true, cantidad: 0.5 },
+      compresor: comp(true, 0.5),
       ecualizador: { activo: true, graves: -3, medios: 1, agudos: 2 },
-      reverb: { activo: true, tamano: 0.5, mezcla: 0.2 },
+      reverb: sala(true, 2.2, 0.22, "placa", 0.8),
     },
   },
 ];
@@ -176,12 +206,47 @@ function completar(g: Partial<AjustesCanal> | undefined, base: AjustesCanal): Aj
     panorama: typeof p.panorama === "number" ? p.panorama : base.panorama,
     silencio: p.silencio === true,
     puerta: efecto("puerta"),
-    compresor: efecto("compresor"),
+    compresor: compresorGuardado(p.compresor, base.compresor),
     distorsion: efecto("distorsion"),
     ecualizador: efecto("ecualizador"),
     chorus: efecto("chorus"),
     delay: efecto("delay"),
-    reverb: efecto("reverb"),
+    reverb: reverbGuardada(p.reverb, base.reverb),
+  };
+}
+
+const numero = (v: unknown, si: number, min = -Infinity, max = Infinity) => (typeof v === "number" && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : si);
+
+/** El compresor guardado (los de antes solo tenían la rueda: lo demás sale de ella) */
+function compresorGuardado(g: unknown, base: AjustesCanal["compresor"]): AjustesCanal["compresor"] {
+  if (!g || typeof g !== "object") return { ...base };
+  const o = g as Partial<Record<keyof AjustesCanal["compresor"], unknown>>;
+  const cantidad = numero(o.cantidad, base.cantidad, 0, 1);
+  const rueda = compresorDeCantidad(cantidad);
+  return {
+    activo: typeof o.activo === "boolean" ? o.activo : base.activo,
+    cantidad,
+    umbral: numero(o.umbral, rueda.umbral, -60, 0),
+    razon: numero(o.razon, rueda.razon, 1, 20),
+    ataque: numero(o.ataque, base.ataque, 0.5, 100),
+    suelta: numero(o.suelta, base.suelta, 20, 1000),
+    ganancia: numero(o.ganancia, rueda.ganancia, -12, 24),
+  };
+}
+
+/** La reverb guardada (las de antes tenían «tamano» de 0 a 1: una placa brillante de 0,5 a 4 s) */
+function reverbGuardada(g: unknown, base: AjustesCanal["reverb"]): AjustesCanal["reverb"] {
+  if (!g || typeof g !== "object") return { ...base };
+  const o = g as Partial<Record<keyof AjustesCanal["reverb"] | "tamano", unknown>>;
+  const vieja = typeof o.tamano === "number" && typeof o.tiempo !== "number";
+  const tipo = TIPOS_SALA.some((t) => t.id === o.tipo) ? (o.tipo as TipoSala) : vieja ? "placa" : base.tipo;
+  return {
+    activo: typeof o.activo === "boolean" ? o.activo : base.activo,
+    mezcla: numero(o.mezcla, base.mezcla, 0, REVERB_MAX_MEZCLA),
+    tipo,
+    tiempo: numero(o.tiempo, vieja ? 0.5 + (o.tamano as number) * 3.5 : base.tiempo, 0.3, REVERB_MAX_TIEMPO),
+    predelay: numero(o.predelay, 0, 0, 200),
+    brillo: numero(o.brillo, vieja ? 1 : base.brillo, 0, 1),
   };
 }
 
@@ -219,9 +284,9 @@ export const AJUSTES_PISTA: AjustesCanal = {
   ...structuredClone(BASE),
   ganancia: 0,
   volumen: 1,
-  compresor: { activo: false, cantidad: 0.35 },
+  compresor: comp(false, 0.35),
   ecualizador: { activo: false, graves: 0, medios: 0, agudos: 0 },
-  reverb: { activo: false, tamano: 0.4, mezcla: 0.2 },
+  reverb: sala(false, 1.9, 0.2),
 };
 
 /** Lo que hace el canal de una pista: su volumen y su silencio van antes (en el reproductor) y no lleva puerta */

@@ -13,7 +13,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { pct, dB } from "./EfectosMesa";
 import { accesible, useArrastre, type PropsMando } from "./MandosMesa";
 import { amplitudDePos, MARCAS, POS_CERO, posDeAmplitud, posDeDb, verDb } from "@/lib/mesa/curva";
-import { MAESTRO_DB, type AjustesCanal, type Maestros } from "@/lib/mesa/ajustes";
+import { compresorDeCantidad, MAESTRO_DB, REVERB_MAX_MEZCLA, type AjustesCanal, type Maestros } from "@/lib/mesa/ajustes";
 
 export const ANCHO_MESA = 1752;
 export const ALTO_MESA = 897;
@@ -322,13 +322,16 @@ export function ruedasDe(k: CanalFoto, leer: (texto: string) => void): { color: 
       color: "rojo",
       p: mando("Compresor", efecto(c.compresor.activo, c.compresor.cantidad), 0, 1, 0.05, conCero("apagado"), (x, v) => ({
         ...x,
-        compresor: { activo: v > 0, cantidad: v > 0 ? v : x.compresor.cantidad },
+        compresor: v > 0 ? { ...x.compresor, activo: true, cantidad: v, ...compresorDeCantidad(v) } : { ...x.compresor, activo: false },
       })),
     },
     { color: "plata", p: mando("Panorama", c.panorama, -1, 1, 0.05, panorama, (x, v) => ({ ...x, panorama: v })) },
     {
       color: "plata",
-      p: mando("Reverb", efecto(c.reverb.activo, c.reverb.mezcla), 0, 1, 0.02, conCero("apagada"), (x, v) => ({ ...x, reverb: { ...x.reverb, activo: v > 0, mezcla: v > 0 ? v : x.reverb.mezcla } })),
+      p: mando("Reverb", efecto(c.reverb.activo, c.reverb.mezcla), 0, REVERB_MAX_MEZCLA, 0.02, conCero("apagada"), (x, v) => ({
+        ...x,
+        reverb: { ...x.reverb, activo: v > 0, mezcla: v > 0 ? v : x.reverb.mezcla },
+      })),
     },
     {
       color: "azul",

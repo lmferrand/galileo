@@ -1564,6 +1564,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     aplicar: (i, a) => rep.current?.aplicarPista(i, a),
     volumenGeneral: (v) => rep.current?.volumenGeneral(v),
     niveles: () => rep.current?.niveles() ?? { pistas: [], general: 0 },
+    reducciones: () => rep.current?.reducciones() ?? [],
     espectros: () => rep.current?.espectros() ?? null,
     metronomo: {
       pulso: click,

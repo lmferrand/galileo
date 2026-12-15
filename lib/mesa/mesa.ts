@@ -14,7 +14,7 @@
 import { pedirAudio } from "../entrada";
 import { apuntarMicro } from "@/lib/sesionAudio";
 import { leerEscucha } from "./escucha";
-import { conMaestros, generalEntradas, type AjustesCanal, type AjustesMesa } from "./ajustes";
+import { conMaestros, generalEntradas, REVERB_MAX_TIEMPO, type AjustesCanal, type AjustesMesa, type TipoSala } from "./ajustes";
 import { CadenaEquipo } from "../ampli/cadena";
 import { leerEquipo, type AjustesEquipo, type EquipoId } from "../ampli/ajustes";
 
@@ -114,15 +114,81 @@ function curvaDistorsion(drive: number): Float32Array<ArrayBuffer> {
   return c;
 }
 
-/** Una sala hecha a mano: ruido que se apaga poco a poco, distinto en cada oído. */
-function respuestaSala(ctx: BaseAudioContext, tamano: number): AudioBuffer {
-  const segundos = 0.5 + tamano * 3.5;
-  const largo = Math.floor(ctx.sampleRate * segundos);
-  const ir = ctx.createBuffer(2, largo, ctx.sampleRate);
-  const curva = 2.2 + (1 - tamano) * 1.5;
+/**
+ * Cómo es cada sala: lo que tarda en llenarse (s) y sus primeros rebotes (ms y fuerza, alternando de
+ * oído). La habitación rebota pronto y mucho; la sala, algo después; la placa no tiene rebotes (es una
+ * chapa: suena densa desde el principio); la catedral rebota lejos y tarda en llenarse.
+ */
+const SALAS: Record<TipoSala, { llenado: number; rebotes: [number, number][] }> = {
+  habitacion: {
+    llenado: 0.004,
+    rebotes: [
+      [3, 0.55],
+      [6, 0.45],
+      [10, 0.4],
+      [15, 0.32],
+      [21, 0.25],
+      [28, 0.18],
+    ],
+  },
+  sala: {
+    llenado: 0.015,
+    rebotes: [
+      [9, 0.45],
+      [16, 0.38],
+      [26, 0.32],
+      [38, 0.26],
+      [53, 0.2],
+    ],
+  },
+  placa: { llenado: 0.001, rebotes: [] },
+  catedral: {
+    llenado: 0.07,
+    rebotes: [
+      [24, 0.32],
+      [47, 0.28],
+      [76, 0.24],
+      [108, 0.2],
+      [143, 0.16],
+    ],
+  },
+};
+
+/**
+ * Una sala hecha a mano: ruido que se apaga poco a poco (−60 dB a los `tiempo` segundos), distinto en
+ * cada oído, que se oscurece al apagarse (más o menos según el brillo), con los rebotes de su tipo.
+ */
+function respuestaSala(ctx: BaseAudioContext, tipo: TipoSala, tiempo: number, brillo: number): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const forma = SALAS[tipo];
+  const largo = Math.max(1, Math.floor(sr * Math.min(REVERB_MAX_TIEMPO * 1.1, tiempo * 1.1 + forma.llenado)));
+  const ir = ctx.createBuffer(2, largo, sr);
+  // Brillo: lo agudo que es al principio y al apagarse (filtro que se va cerrando)
+  const agudoIni = 3000 + brillo * 12000;
+  const agudoFin = 700 + brillo * 5300;
+  const cae = Math.exp(-6.91 / (tiempo * sr));
+  const llena = forma.llenado > 0 ? Math.exp(-1 / (forma.llenado * sr)) : 0;
   for (let c = 0; c < 2; c++) {
     const d = ir.getChannelData(c);
-    for (let i = 0; i < largo; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / largo, curva);
+    let env = 1;
+    let subida = 0;
+    let filtro = 0;
+    let a = 1;
+    for (let i = 0; i < largo; i++) {
+      if ((i & 63) === 0) {
+        const fc = agudoFin + (agudoIni - agudoFin) * Math.exp((-3 * i) / (tiempo * sr));
+        a = 1 - Math.exp((-2 * Math.PI * Math.min(fc, sr * 0.45)) / sr);
+      }
+      filtro += a * (Math.random() * 2 - 1 - filtro);
+      subida = 1 - (1 - subida) * llena;
+      d[i] = filtro * env * subida;
+      env *= cae;
+    }
+    // Los primeros rebotes, uno a cada lado por turnos
+    forma.rebotes.forEach(([ms, g], k) => {
+      const j = Math.round((ms / 1000) * sr) + (c === k % 2 ? 0 : Math.round(sr * 0.0011));
+      if (j < largo) d[j] += (k % 2 === c ? 1 : 0.6) * g * (c ? -1 : 1);
+    });
   }
   return ir;
 }
@@ -156,11 +222,17 @@ export class Canal {
   private realim: GainNode;
   private bDelay: Bloque;
   private sala: ConvolverNode;
+  private preRev: DelayNode;
   private bReverb: Bloque;
-  private tamanoSala = -1;
+  /** Con qué tipo, tiempo y brillo está hecha la sala (se rehace al cambiar: cuesta un poco) */
+  private salaHecha = "";
+  private salaReloj: ReturnType<typeof setTimeout> | null = null;
   private driveHecho = -1;
   private panorama: StereoPannerNode;
   private volumen: GainNode;
+  private compActivo = false;
+  /** Lo último que ha dicho el compresor sin espera que está bajando (dB) */
+  private reduccionWorklet = 0;
 
   /** `compresorSinEspera`: el compresor que no retrasa (hace falta haber cargado compresor.worklet.js) */
   constructor(
@@ -185,9 +257,11 @@ export class Canal {
         outputChannelCount: [1],
         channelCount: 1,
         channelCountMode: "explicit",
-        processorOptions: { ataque: 0.002, suelta: 0.18 },
       });
       this.compresor.parameters.get("rodilla")!.value = 10;
+      this.compresor.port.onmessage = (e: MessageEvent<number>) => {
+        if (typeof e.data === "number") this.reduccionWorklet = e.data;
+      };
     } else {
       const comp = c.createDynamicsCompressor();
       comp.knee.value = 10;
@@ -238,7 +312,9 @@ export class Canal {
     this.bDelay = new Bloque(c, this.retDelay, this.retDelay);
 
     this.sala = c.createConvolver();
-    this.bReverb = new Bloque(c, this.sala, this.sala);
+    this.preRev = c.createDelay(0.25);
+    this.preRev.connect(this.sala);
+    this.bReverb = new Bloque(c, this.preRev, this.sala);
 
     this.panorama = c.createStereoPanner();
     this.volumen = c.createGain();
@@ -267,12 +343,23 @@ export class Canal {
       poner(this.puerta.parameters.get("umbral")!, a.puerta.umbral, c);
     }
 
-    const umbral = this.compresor instanceof AudioWorkletNode ? this.compresor.parameters.get("umbral")! : this.compresor.threshold;
-    const razon = this.compresor instanceof AudioWorkletNode ? this.compresor.parameters.get("razon")! : this.compresor.ratio;
-    poner(umbral, -10 - a.compresor.cantidad * 40, c);
-    poner(razon, 2 + a.compresor.cantidad * 6, c);
-    poner(this.maquillaje.gain, db(a.compresor.cantidad * 12), c);
-    this.bComp.insercion(a.compresor.activo);
+    const k = a.compresor;
+    if (this.compresor instanceof AudioWorkletNode) {
+      const p = this.compresor.parameters;
+      poner(p.get("umbral")!, k.umbral, c);
+      poner(p.get("razon")!, k.razon, c);
+      // (el suyo cuenta hasta bajar del todo; el del navegador, hasta bajar 10 dB: la mitad da lo mismo)
+      p.get("ataque")!.value = k.ataque / 2000;
+      p.get("suelta")!.value = k.suelta / 1000;
+    } else {
+      poner(this.compresor.threshold, k.umbral, c);
+      poner(this.compresor.ratio, k.razon, c);
+      this.compresor.attack.value = Math.min(1, k.ataque / 1000);
+      this.compresor.release.value = Math.min(1, k.suelta / 1000);
+    }
+    poner(this.maquillaje.gain, db(k.ganancia), c);
+    this.bComp.insercion(k.activo);
+    this.compActivo = k.activo;
 
     if (Math.abs(a.distorsion.drive - this.driveHecho) > 0.005) {
       this.moldeador.curve = curvaDistorsion(a.distorsion.drive);
@@ -296,18 +383,37 @@ export class Canal {
     poner(this.realim.gain, Math.min(0.85, a.delay.repeticiones), c);
     this.bDelay.mezcla(a.delay.activo, a.delay.mezcla);
 
-    // La sala solo se rehace si cambia de verdad su tamaño (cuesta un poco)
-    if (Math.abs(a.reverb.tamano - this.tamanoSala) > 0.02) {
-      this.sala.buffer = respuestaSala(c, a.reverb.tamano);
-      this.tamanoSala = a.reverb.tamano;
+    // La sala solo se rehace si cambia de verdad (cuesta un poco): la primera vez al momento y, si se
+    // está moviendo un mando, al soltarlo un poco
+    const rv = a.reverb;
+    const clave = `${rv.tipo}|${rv.tiempo.toFixed(1)}|${rv.brillo.toFixed(2)}`;
+    if (clave !== this.salaHecha) {
+      const hacer = () => {
+        this.salaReloj = null;
+        this.sala.buffer = respuestaSala(c, rv.tipo, rv.tiempo, rv.brillo);
+      };
+      if (this.salaReloj) clearTimeout(this.salaReloj);
+      if (!this.salaHecha) hacer();
+      else this.salaReloj = setTimeout(hacer, 120);
+      this.salaHecha = clave;
     }
-    this.bReverb.mezcla(a.reverb.activo, a.reverb.mezcla);
+    poner(this.preRev.delayTime, Math.max(0, Math.min(0.2, rv.predelay / 1000)), c);
+    this.bReverb.mezcla(rv.activo, rv.mezcla);
 
     poner(this.panorama.pan, a.panorama, c);
     poner(this.volumen.gain, a.silencio ? 0 : a.volumen, c);
   }
 
+  /** Lo que está bajando el compresor ahora (dB, 0 o negativo; 0 si está apagado) */
+  reduccion(): number {
+    if (!this.compActivo) return 0;
+    if (this.compresor instanceof AudioWorkletNode) return this.reduccionWorklet;
+    const r = this.compresor.reduction as number | AudioParam;
+    return typeof r === "number" ? r : (r?.value ?? 0);
+  }
+
   parar() {
+    if (this.salaReloj) clearTimeout(this.salaReloj);
     try {
       this.lfo.stop();
     } catch {
@@ -729,6 +835,11 @@ export class Mesa {
   /** Al volver a la app: el iPhone suspende el audio. */
   async reanudar() {
     if (this.ctx && this.ctx.state !== "running") await this.ctx.resume().catch(() => undefined);
+  }
+
+  /** Lo que baja ahora el compresor de cada entrada (dB, 0 o negativo) */
+  reducciones(): number[] {
+    return this.canales.map((c) => c.reduccion());
   }
 
   /** Picos (0–1) de cada entrada (ya con su ganancia) y de la salida. */

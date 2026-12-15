@@ -224,6 +224,11 @@ export class Reproductor {
   }
 
   /** Picos (0–1) de cada pista (ya con su volumen) y de la salida. */
+  /** Lo que baja ahora el compresor de cada pista (dB, 0 o negativo) */
+  reducciones(): number[] {
+    return this.canales.map((c) => c.reduccion());
+  }
+
   niveles(): { pistas: number[]; general: number; izq: number; der: number } {
     const [l, r] = this.medidoresLado ?? [null, null];
     return {

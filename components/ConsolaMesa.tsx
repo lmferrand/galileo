@@ -142,6 +142,8 @@ export interface PistasMesa {
   volumenGeneral: (v: number) => void;
   /** Picos (0–1) de cada pista y de la salida (también por lado: izq y der) */
   niveles: () => { pistas: number[]; general: number; izq?: number; der?: number };
+  /** Lo que baja ahora el compresor de cada pista (dB, 0 o negativo) */
+  reducciones?: () => number[];
   /** Espectro de cada pista tras su fader (dB por banda; hz = lo que mide cada banda) */
   espectros: () => { datos: Float32Array<ArrayBuffer>[]; hz: number } | null;
   /** El metrónomo con el ritmo de la canción (y la cuenta antes de grabar en ese ritmo) */
@@ -922,6 +924,10 @@ export default function ConsolaMesa({
     },
     [],
   );
+
+  /** Lo que aprieta ahora el compresor de una entrada o de una pista (para la barra «Aprieta») */
+  const reduccionEntrada = (i: number) => () => (mesa.estado === "encendida" ? (mesa.reducciones()[i] ?? 0) : 0);
+  const reduccionPista = (i: number) => () => pistas?.reducciones?.()[i] ?? 0;
 
   const pararEscucha = () => {
     ultimasPistas.current?.pararToma();
@@ -2524,9 +2530,9 @@ export default function ConsolaMesa({
                 </button>
               )}
               {abierta.tipo === "entrada" ? (
-                <EfectosMesa canal={ajustes.canales[abierta.i]} onCambio={(f) => cambiarEntrada(abierta.i, f)} />
+                <EfectosMesa canal={ajustes.canales[abierta.i]} onCambio={(f) => cambiarEntrada(abierta.i, f)} reduccion={reduccionEntrada(abierta.i)} />
               ) : (
-                <EfectosMesa canal={ajustesPistas[abierta.i]} onCambio={(f) => cambiarPista(abierta.i, f)} sinPuerta />
+                <EfectosMesa canal={ajustesPistas[abierta.i]} onCambio={(f) => cambiarPista(abierta.i, f)} sinPuerta reduccion={reduccionPista(abierta.i)} />
               )}
             </div>
           </div>
