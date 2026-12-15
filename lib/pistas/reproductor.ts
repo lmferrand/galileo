@@ -9,7 +9,7 @@
 import { FRECUENCIA, PISTAS } from "./tipos";
 import { Canal, medidoresPorLado, mesa, picoDe } from "../mesa/mesa";
 import type { ClickCancion } from "./ajustesCancion";
-import { AJUSTES_PISTA, conMaestros, generalCancion, leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "../mesa/ajustes";
+import { conMaestros, generalCancion, leerAjustesMesa, leerAjustesPistas, paraPista, type AjustesCanal } from "../mesa/ajustes";
 
 type CtxAudio = typeof AudioContext;
 
@@ -253,6 +253,11 @@ export class Reproductor {
     this.nodo?.port.postMessage({ tipo: "voces", lista: voces });
   }
 
+  /** El canal (el de una pista libre, con sus efectos) por el que va cada voz; −1: con las demás tomas. */
+  ponerCanalesVoces(canales: number[]) {
+    this.nodo?.port.postMessage({ tipo: "canales-voces", lista: canales });
+  }
+
   /** Su volumen (0 = callada). */
   gananciaToma(id: string, ganancia: number) {
     this.nodo?.port.postMessage({ tipo: "toma-g", id, g: ganancia });
@@ -401,6 +406,3 @@ export class Reproductor {
 }
 
 /** En el canal de una pista, el volumen y el silencio no mandan: ya vienen del reproductor. */
-function paraPista(a: AjustesCanal | undefined): AjustesCanal {
-  return { ...(a ?? AJUSTES_PISTA), volumen: 1, silencio: false, puerta: { ...(a ?? AJUSTES_PISTA).puerta, activo: false } };
-}

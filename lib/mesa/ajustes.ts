@@ -224,6 +224,11 @@ export const AJUSTES_PISTA: AjustesCanal = {
   reverb: { activo: false, tamano: 0.4, mezcla: 0.2 },
 };
 
+/** Lo que hace el canal de una pista: su volumen y su silencio van antes (en el reproductor) y no lleva puerta */
+export function paraPista(a: AjustesCanal | undefined): AjustesCanal {
+  return { ...(a ?? AJUSTES_PISTA), volumen: 1, silencio: false, puerta: { ...(a ?? AJUSTES_PISTA).puerta, activo: false } };
+}
+
 /** Los ajustes de cada pista, en el orden de PISTAS (lib/pistas/tipos). */
 export function leerAjustesPistas(cuantas: number): AjustesCanal[] {
   let guardadas: Partial<AjustesCanal>[] = [];

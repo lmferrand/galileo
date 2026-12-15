@@ -1,15 +1,18 @@
-// Guardar tu backing track: mezcla las 6 pistas con el volumen que tengas
-// puesto en cada una (y tus tomas añadidas) y lo convierte en un archivo para llevártelo: MP3 (pesa
-// unas 9 veces menos, para mandarlo) o WAV (sin comprimir); lo eliges tú (lib/pistas/formato).
+// Guardar tu backing track: mezcla las 6 pistas con el volumen que tengas puesto en cada una (y tus
+// tomas añadidas), como suenan en la Mesa (sus efectos, el MASTER y el limitador), y lo convierte en
+// un archivo para llevártelo: MP3 (pesa unas 9 veces menos, para mandarlo) o WAV (sin comprimir); lo
+// eliges tú (lib/pistas/formato).
 // El MP3 lo hace un worker (public/codificador.worker.js, el mismo que comprime para la nube) que
 // carga el codificador de internet: sin conexión no se puede y el archivo sale en WAV.
 
 import { leerPistasDeCancion } from "./cargar";
 import { gananciaDeToma, leerTomasDeCancion } from "./tomas";
-import { FRECUENCIA, PISTAS, vozDe, type Cancion } from "./tipos";
+import { FRECUENCIA, PISTAS, pistaVacia, vozDe, type Cancion } from "./tipos";
 import { crearWav } from "./wav";
 import { tomaInt16, wavDeToma, type Toma } from "../mesa/toma";
 import type { Formato } from "./formato";
+import { Canal } from "../mesa/mesa";
+import { conMaestros, generalCancion, leerAjustesMesa, leerAjustesPistas, paraPista, type AjustesCanal } from "../mesa/ajustes";
 
 const IDS = PISTAS.map((p) => p.id);
 /** Calidad del MP3 (kilobits por segundo): 1,2 MB por minuto; el WAV, 10,6 */
@@ -77,10 +80,28 @@ export async function archivoDeToma(t: Toma, formato: Formato, alProgreso?: AlPr
   return empaquetar(tomaInt16(t, FRECUENCIA), "mp3", alProgreso);
 }
 
+/** ¿Cambia algo el canal? Si no, su pista se suma tal cual (gasta mucha menos memoria). */
+const conEfectos = (a: AjustesCanal) =>
+  a.compresor.activo || a.distorsion.activo || a.ecualizador.activo || a.chorus.activo || a.delay.activo || a.reverb.activo || Math.abs(a.ganancia) > 0.01 || Math.abs(a.panorama) > 0.01;
+
+/** Suma `datos` (intercalado, 16 bits) a `L` y `R` desde `desde`, por `gl` y `gr`. */
+function sumar(L: Float32Array, R: Float32Array, desde: number, datos: Int16Array, gl: number, gr: number) {
+  const n = Math.min(datos.length >> 1, L.length - desde);
+  const kl = gl / 32768;
+  const kr = gr / 32768;
+  for (let i = 0; i < n; i++) {
+    L[desde + i] += datos[2 * i] * kl;
+    R[desde + i] += datos[2 * i + 1] * kr;
+  }
+}
+
+type CtxOffline = typeof OfflineAudioContext;
+
 /**
- * La canción como suena: sus pistas con su volumen y tus tomas añadidas (lib/pistas/tomas) con el suyo.
- * `encima`: lo que grabaste en la Mesa (intercalado, −1 a 1, ya a FRECUENCIA), que se suma a la
- * canción desde el fotograma `desde`.
+ * La canción como suena: sus pistas con su volumen y tus tomas añadidas (lib/pistas/tomas) con el suyo
+ * y el de su voz. Como en la Mesa: cada pista por su canal (con sus efectos), cada voz con canal propio
+ * por el suyo, el MASTER y el limitador del final. `encima`: lo que grabaste en la Mesa (intercalado,
+ * −1 a 1, ya a FRECUENCIA), que se suma a la canción desde el fotograma `desde`.
  */
 export async function mezclarCancion(
   cancion: Cancion,
@@ -90,43 +111,169 @@ export async function mezclarCancion(
   alProgreso?: AlProgreso,
   /** Cuánto suena cada voz y a qué lado (como al escucharla: mezclaVoces) */
   voces?: { g: number; p: number }[],
+  /** El canal (el de una pista libre) por el que va cada voz; −1: con las demás tomas */
+  canalesVoces?: number[],
 ): Promise<Archivo> {
-  // Igual que al escucharla: los graves colados en otras pistas, al bajo
   const pistas = await leerPistasDeCancion(cancion);
   if (!pistas) throw new Error("No se han podido leer las pistas de la canción.");
-  const suma = new Float32Array(cancion.frames * 2);
-  for (let s = 0; s < IDS.length; s++) {
-    const g = ganancias[s];
-    if (g < 0.0001) continue;
-    const datos = pistas[s];
-    const n = Math.min(datos.length, suma.length);
-    for (let i = 0; i < n; i++) suma[i] += datos[i] * g;
+  const frames = Math.max(1, cancion.frames);
+  const mesaGuardada = leerAjustesMesa();
+  const ajustes = leerAjustesPistas(PISTAS.length).map((a) => paraPista(conMaestros(a, mesaGuardada.maestros)));
+  const canalDe = (v: number) => {
+    const c = canalesVoces?.[v] ?? -1;
+    return c >= 0 && c < PISTAS.length ? c : -1;
+  };
+  // Tus tomas: cada una con su volumen y el de su voz (y, si su voz tiene canal, con el fader de ese canal)
+  const tomas = ((await leerTomasDeCancion(cancion.id).catch(() => null))?.suenan ?? [])
+    .map(({ ficha, datos }) => {
+      const v = vozDe(ficha);
+      const vz = voces?.[v] ?? { g: 1, p: 0 };
+      const canal = canalDe(v);
+      const g = gananciaDeToma(ficha) * vz.g * (canal >= 0 ? (ganancias[canal] ?? 0) : 1);
+      return { datos, desde: Math.max(0, Math.round(ficha.desde)), canal, gl: g * (vz.p > 0 ? 1 - vz.p : 1), gr: g * (vz.p < 0 ? 1 + vz.p : 1) };
+    })
+    .filter((t) => t.gl >= 0.0001 || t.gr >= 0.0001);
+
+  // Sin altavoces: la mezcla pasa por los mismos efectos que se oyen, más rápido que tocándola
+  const Ctor: CtxOffline | undefined = window.OfflineAudioContext ?? (window as unknown as { webkitOfflineAudioContext?: CtxOffline }).webkitOfflineAudioContext;
+  let ctx: OfflineAudioContext | null = null;
+  try {
+    ctx = Ctor ? new Ctor(2, frames, FRECUENCIA) : null;
+  } catch {
+    ctx = null;
   }
-  // Tus tomas añadidas, cada una desde su sitio
-  for (const { ficha, datos } of (await leerTomasDeCancion(cancion.id).catch(() => null))?.suenan ?? []) {
-    const vz = voces?.[vozDe(ficha)] ?? { g: 1, p: 0 };
-    const g = gananciaDeToma(ficha) * vz.g;
-    if (g < 0.0001) continue;
-    const gl = g * (vz.p > 0 ? 1 - vz.p : 1);
-    const gr = g * (vz.p < 0 ? 1 + vz.p : 1);
-    const ini = Math.max(0, ficha.desde) * 2;
-    const n = Math.min(datos.length, suma.length - ini);
-    for (let i = 0; i < n; i += 2) {
-      suma[ini + i] += datos[i] * gl;
-      suma[ini + i + 1] += datos[i + 1] * gr;
+  // Por su canal solo va lo que tiene efectos; lo demás se suma tal cual
+  const porCanal = PISTAS.map((p, s) => !!ctx && (ganancias[s] ?? 0) >= 0.0001 && conEfectos(ajustes[s]) && (!pistaVacia(cancion, p.id) || tomas.some((t) => t.canal === s)));
+
+  // Lo que va derecho al general (separado por oídos: L y R)
+  const directo = ctx ? ctx.createBuffer(2, frames, FRECUENCIA) : null;
+  const L = directo ? directo.getChannelData(0) : new Float32Array(frames);
+  const R = directo ? directo.getChannelData(1) : new Float32Array(frames);
+  for (let s = 0; s < IDS.length; s++) {
+    const g = ganancias[s] ?? 0;
+    if (g < 0.0001 || porCanal[s] || pistaVacia(cancion, IDS[s])) continue;
+    sumar(L, R, 0, pistas[s], g, g);
+  }
+  for (const t of tomas) if (!(t.canal >= 0 && porCanal[t.canal])) sumar(L, R, t.desde, t.datos, t.gl, t.gr);
+  if (encima) {
+    const ini = Math.max(0, Math.round(encima.desde));
+    const m = encima.muestras;
+    const n = Math.min(m.length >> 1, frames - ini);
+    for (let i = 0; i < n; i++) {
+      L[ini + i] += m[2 * i];
+      R[ini + i] += m[2 * i + 1];
     }
   }
-  if (encima) {
-    const ini = Math.max(0, Math.round(encima.desde)) * 2;
-    const n = Math.min(encima.muestras.length, suma.length - ini);
-    for (let i = 0; i < n; i++) suma[ini + i] += encima.muestras[i] * 32767;
+
+  // Los canales con efectos: su pista y las tomas de su voz, cada cosa desde su sitio
+  const fuentes: { canal: number; buffer: AudioBuffer; desde: number }[] = [];
+  if (ctx) {
+    for (let s = 0; s < PISTAS.length; s++) {
+      if (!porCanal[s]) continue;
+      if (!pistaVacia(cancion, IDS[s])) {
+        const b = ctx.createBuffer(2, frames, FRECUENCIA);
+        sumar(b.getChannelData(0), b.getChannelData(1), 0, pistas[s], ganancias[s], ganancias[s]);
+        fuentes.push({ canal: s, buffer: b, desde: 0 });
+      }
+      for (const t of tomas) {
+        if (t.canal !== s) continue;
+        const largo = Math.min(t.datos.length >> 1, frames - t.desde);
+        if (largo <= 0) continue;
+        const b = ctx.createBuffer(2, largo, FRECUENCIA);
+        sumar(b.getChannelData(0), b.getChannelData(1), 0, t.datos, t.gl, t.gr);
+        fuentes.push({ canal: s, buffer: b, desde: t.desde });
+      }
+    }
   }
-  const salida = new Int16Array(suma.length);
-  for (let i = 0; i < suma.length; i++) {
-    const v = Math.round(suma[i]);
-    salida[i] = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+
+  // Lo que ocupa cada parte de la barra: hacer la mezcla y, si es MP3, comprimirla
+  const parte = formato === "mp3" ? 0.5 : 0.95;
+  let salida: Int16Array | null = null;
+  let aviso: string | undefined;
+  if (ctx && directo) {
+    try {
+      const general = ctx.createGain();
+      general.gain.value = generalCancion(mesaGuardada);
+      // El mismo limitador que al escucharla: nunca satura
+      const limitador = ctx.createDynamicsCompressor();
+      limitador.threshold.value = -1;
+      limitador.ratio.value = 20;
+      limitador.knee.value = 0;
+      limitador.attack.value = 0.002;
+      limitador.release.value = 0.12;
+      general.connect(limitador).connect(ctx.destination);
+      const fuente = (b: AudioBuffer, hacia: AudioNode, desde: number) => {
+        const f = ctx!.createBufferSource();
+        f.buffer = b;
+        f.connect(hacia);
+        f.start(desde / FRECUENCIA);
+      };
+      fuente(directo, general, 0);
+      const canales: Canal[] = [];
+      for (let s = 0; s < PISTAS.length; s++) {
+        if (!porCanal[s]) continue;
+        const c = new Canal(ctx, false);
+        c.aplicar(ajustes[s]);
+        c.salida.connect(general);
+        canales.push(c);
+        for (const f of fuentes) if (f.canal === s) fuente(f.buffer, c.entrada, f.desde);
+      }
+      // Cómo va (donde se pueda parar un momento a mirarlo)
+      const dura = frames / FRECUENCIA;
+      if (alProgreso) {
+        for (let k = 1; k < 10; k++) {
+          try {
+            const c = ctx;
+            c.suspend((dura * k) / 10)
+              .then(() => {
+                alProgreso((k / 10) * parte);
+                return c.resume();
+              })
+              .catch(() => undefined);
+          } catch {
+            /* sin poder pararse: sin barra */
+          }
+        }
+      }
+      const hecho = await ctx.startRendering();
+      canales.forEach((c) => c.parar());
+      const a = hecho.getChannelData(0);
+      const b = hecho.numberOfChannels > 1 ? hecho.getChannelData(1) : a;
+      salida = new Int16Array(frames * 2);
+      for (let i = 0; i < frames; i++) {
+        const l = Math.round(a[i] * 32767);
+        const r = Math.round(b[i] * 32767);
+        salida[2 * i] = l > 32767 ? 32767 : l < -32768 ? -32768 : l;
+        salida[2 * i + 1] = r > 32767 ? 32767 : r < -32768 ? -32768 : r;
+      }
+    } catch {
+      salida = null;
+    }
   }
-  return empaquetar(salida, formato, alProgreso);
+  if (!salida) {
+    // Sin poder pasar por los efectos: todo sumado tal cual, con el MASTER
+    for (const f of fuentes) {
+      const fl = f.buffer.getChannelData(0);
+      const fr = f.buffer.getChannelData(1);
+      const n = Math.min(fl.length, frames - f.desde);
+      for (let i = 0; i < n; i++) {
+        L[f.desde + i] += fl[i];
+        R[f.desde + i] += fr[i];
+      }
+    }
+    if (fuentes.length) aviso = "La mezcla va sin los efectos de la Mesa: este aparato no ha podido hacerlos.";
+    const gen = generalCancion(mesaGuardada) * 32767;
+    salida = new Int16Array(frames * 2);
+    for (let i = 0; i < frames; i++) {
+      const l = Math.round(L[i] * gen);
+      const r = Math.round(R[i] * gen);
+      salida[2 * i] = l > 32767 ? 32767 : l < -32768 ? -32768 : l;
+      salida[2 * i + 1] = r > 32767 ? 32767 : r < -32768 ? -32768 : r;
+    }
+  }
+  alProgreso?.(parte);
+  const archivo = await empaquetar(salida, formato, alProgreso && ((p) => alProgreso(parte + p * (1 - parte))));
+  return aviso && !archivo.aviso ? { ...archivo, aviso } : archivo;
 }
 
 /** «sin guitarra», «sin guitarra ni voz», «solo bajo»… para el nombre del archivo. */

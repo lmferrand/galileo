@@ -11,6 +11,11 @@ export const PISTAS: { id: Pista; nombre: string; /** «la voz», «el bajo»…
   { id: "resto", nombre: "Resto", conArticulo: "el resto" },
 ];
 
+/** Canales 3 a 8 de la Mesa (VOCALS, DRUMS, BASS, GUITAR, PIANO, OTHER) → su pista (orden de PISTAS) */
+export const PISTA_DE_CANAL = [0, 3, 2, 1, 4, 5];
+/** El número del canal de la Mesa (3 a 8) de la pista `i` (orden de PISTAS) */
+export const canalDePista = (i: number) => 3 + PISTA_DE_CANAL.indexOf(i);
+
 export const FRECUENCIA = 44100;
 
 /** El «motor» de una canción hecha con tus propias pistas, sin separar (lib/pistas/importar: juntarPistas) */

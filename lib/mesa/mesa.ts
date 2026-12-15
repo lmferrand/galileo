@@ -40,7 +40,7 @@ class Bloque {
   private enchufado = false;
   private desenchufar: ReturnType<typeof setTimeout> | null = null;
   constructor(
-    private ctx: AudioContext,
+    private ctx: BaseAudioContext,
     private desde: AudioNode,
     hasta: AudioNode,
   ) {
@@ -164,7 +164,7 @@ export class Canal {
 
   /** `compresorSinEspera`: el compresor que no retrasa (hace falta haber cargado compresor.worklet.js) */
   constructor(
-    private ctx: AudioContext,
+    private ctx: BaseAudioContext,
     conPuerta: boolean,
     compresorSinEspera = false,
   ) {

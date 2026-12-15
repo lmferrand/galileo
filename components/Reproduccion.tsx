@@ -25,6 +25,7 @@ import {
   grupoDeToma,
   MAX_VOCES,
   nombreDePista,
+  PISTA_DE_CANAL,
   PISTAS,
   pistaVacia,
   vozDe,
@@ -486,6 +487,18 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   useEffect(() => {
     if (!cargando) rep.current?.ponerVoces(JSON.parse(sonidoVoces));
   }, [sonidoVoces, cargando]);
+  // Cada voz va por el canal de una pista libre de la Mesa (con su fader y sus efectos), por orden; si
+  // no quedan libres (una canción separada no tiene), va junto a las demás tomas
+  // (en el orden de la Mesa: la Voz 1 justo al lado de la canción)
+  const libres = PISTA_DE_CANAL.filter((i) => pistaVacia(cancion, PISTAS[i].id));
+  const canalesVoces = Array.from({ length: MAX_VOCES }, (_, v) => (v < vocesTodas.length ? (libres[v] ?? -1) : -1));
+  const claveCanales = canalesVoces.join(",");
+  useEffect(() => {
+    if (!cargando) rep.current?.ponerCanalesVoces(claveCanales.split(",").map(Number));
+  }, [claveCanales, cargando]);
+  /** La voz que va por el canal de la pista `i` (o −1) */
+  const vozDeCanal = (i: number) => canalesVoces.indexOf(i);
+  const nombreVoz = (v: number) => vocesTodas[v]?.nombre.trim() || `Voz ${v + 1}`;
   /** REC graba en esa voz (si es la siguiente a la última, se añade) */
   const elegirVozRec = (i: number) => {
     const v = Math.max(0, Math.min(MAX_VOCES - 1, Math.floor(i)));
@@ -1427,7 +1440,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         blob,
         formato: salio,
         aviso,
-      } = await mezclarCancion(cancion, efectivas, undefined, leerFormato(), (hecho) => setGuardado({ estado: "preparando", pct: Math.round(hecho * 100) }), mezclaVoces(vocesTodas));
+      } = await mezclarCancion(cancion, efectivas, undefined, leerFormato(), (hecho) => setGuardado({ estado: "preparando", pct: Math.round(hecho * 100) }), mezclaVoces(vocesTodas), canalesVoces);
       const archivo = nombreArchivo({ ...cancion, nombre }, efectivas, salio);
       if (esMovil()) {
         // En el móvil el menú de compartir necesita un toque nuevo.
@@ -1462,9 +1475,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const pct = (s: number) => `${(Math.min(s, cancion.duracion) / Math.max(1, cancion.duracion)) * 100}%`;
   const pistasMesa: PistasMesa = {
     id: cancion.id,
-    // (tus pistas: cada una con su nombre; un canal sin nada, «Libre»)
-    nombres: PISTAS.map((p) => (pistaVacia(cancion, p.id) ? "Libre" : nombreDePista(cancion, p.id))),
-    conArticulo: PISTAS.map((p) => conArticuloDePista(cancion, p.id)),
+    // (tus pistas: cada una con su nombre; un canal sin nada, el de una voz o «Libre»)
+    nombres: PISTAS.map((p, i) => (vozDeCanal(i) >= 0 ? nombreVoz(vozDeCanal(i)) : pistaVacia(cancion, p.id) ? "Libre" : nombreDePista(cancion, p.id))),
+    conArticulo: PISTAS.map((p, i) => (vozDeCanal(i) >= 0 ? `«${nombreVoz(vozDeCanal(i))}»` : conArticuloDePista(cancion, p.id))),
     propias: !!cancion.nombres,
     volumen,
     silencio,
@@ -1519,6 +1532,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       tope: MAX_TOMAS_CANCION,
       voces: vocesTodas,
       vozRec,
+      canales: canalesVoces,
       onVozRec: elegirVozRec,
       grabar: grabarToma,
       elegir: (idToma: string) => sonarToma(idToma, true),
@@ -1544,7 +1558,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       proyecto: conSala && cosasProyecto ? { yo: cosasProyecto.yo, dueno: cosasProyecto.dueno, compartir: compartirTomaAnadida, sinSitio } : undefined,
     },
     mezclaConToma: async (toma: Toma, formato: Formato, alProgreso?: (hecho: number) => void) => {
-      const a = await mezclarCancion(cancion, efectivas, { muestras: tomaA(toma, FRECUENCIA), desde: (toma.desde ?? 0) * FRECUENCIA }, formato, alProgreso, mezclaVoces(vocesTodas));
+      const a = await mezclarCancion(cancion, efectivas, { muestras: tomaA(toma, FRECUENCIA), desde: (toma.desde ?? 0) * FRECUENCIA }, formato, alProgreso, mezclaVoces(vocesTodas), canalesVoces);
       return { ...a, nombre: nombreArchivo({ ...cancion, nombre }, efectivas, a.formato).replace(/\.(\w+)$/, " + mi toma.$1") };
     },
     aplicar: (i, a) => rep.current?.aplicarPista(i, a),
@@ -1630,6 +1644,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onVozRec={elegirVozRec}
         onVoz={cambiarVoz}
         onQuitarVoz={quitarVoz}
+        canalesVoces={canalesVoces}
         onEditar={editarToma}
         onBorrar={borrarTomaEnVista}
         deshacer={cuantosDeshacer}

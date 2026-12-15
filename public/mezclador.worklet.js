@@ -45,6 +45,8 @@ class MezcladorPistas extends AudioWorkletProcessor {
     this.tomas = []; // { id, datos, frames, desde, g, gObjetivo, v }
     // Las voces (Voz 1 a 4): cada toma suena con el volumen y el lado de la suya
     this.voces = [0, 1, 2, 3].map(() => ({ l: 1, r: 1, lObjetivo: 1, rObjetivo: 1 }));
+    // El canal (la salida de una pista libre) por el que va cada voz, con sus efectos; −1: con las demás tomas
+    this.canalVoz = [-1, -1, -1, -1];
     this.segFifo = new Float32Array(FIFO); // el segundo de la canción de cada muestra que sale
     this.click = { activo: false, golpes: new Float64Array(0), uno: 0, compas: 4 };
     this.golpe = null; // cuántos golpes de la lista han pasado ya
@@ -120,6 +122,13 @@ class MezcladorPistas extends AudioWorkletProcessor {
           this.voces[i].lObjetivo = g * (p > 0 ? 1 - p : 1);
           this.voces[i].rObjetivo = g * (p < 0 ? 1 + p : 1);
         });
+        break;
+      case "canales-voces":
+        // Cada voz por el canal de una pista libre (−1: junto a las demás tomas)
+        for (let v = 0; v < 4; v++) {
+          const c = (m.lista || [])[v];
+          this.canalVoz[v] = typeof c === "number" && c >= 0 && c < this.ns && c !== this.salidaTomas ? c | 0 : -1;
+        }
         break;
       case "toma": {
         // Una más (o la misma, cambiada)
@@ -230,39 +239,20 @@ class MezcladorPistas extends AudioWorkletProcessor {
       const TL = this.trozoL[s];
       const TR = this.trozoR[s];
       if (s === this.salidaTomas) {
-        // Tus tomas: cada una desde su fotograma, sumadas
+        // Tus tomas (las de las voces sin canal propio): cada una desde su fotograma, sumadas
         TL.fill(0, 0, cuantos);
         TR.fill(0, 0, cuantos);
-        const ts = this.tomas;
-        for (let j = 0; j < ts.length; j++) {
-          const t = ts[j];
-          const vz = this.voces[t.v];
-          if (t.g < 0.0001 || (vz.l < 0.0001 && vz.r < 0.0001)) continue;
-          const dt = t.datos;
-          const Ft = t.frames;
-          const d0 = t.desde;
-          // ¿Cae algo de ella en este trozo?
-          if ((n0 + (cuantos - 1) * r) * paso - d0 < 0 || n0 * paso - d0 >= Ft - 1) continue;
-          const kl = (t.g * vz.l) / 32768;
-          const kr = (t.g * vz.r) / 32768;
-          for (let i = 0; i < cuantos; i++) {
-            const p = (n0 + i * r) * paso - d0;
-            if (p >= 0 && p < Ft - 1) {
-              const q = p | 0;
-              const f = p - q;
-              const a = q * 2;
-              TL[i] += kl * (dt[a] + (dt[a + 2] - dt[a]) * f);
-              TR[i] += kr * (dt[a + 1] + (dt[a + 3] - dt[a + 1]) * f);
-            }
-          }
-        }
+        this.sumarTomas(TL, TR, n0, cuantos, -1, 1);
         continue;
       }
       const d = ps[s];
       const g = this.g[s];
+      // Las voces que van por este canal: con su fader (y su silencio y su «Solo»)
+      const conVoces = g >= 0.0001 && this.canalVoz.indexOf(s) >= 0;
       if (!d || g < 0.0001) {
         TL.fill(0, 0, cuantos);
         TR.fill(0, 0, cuantos);
+        if (conVoces) this.sumarTomas(TL, TR, n0, cuantos, s, g);
         continue;
       }
       const k = g / 32768;
@@ -282,6 +272,37 @@ class MezcladorPistas extends AudioWorkletProcessor {
         } else {
           TL[i] = 0;
           TR[i] = 0;
+        }
+      }
+      if (conVoces) this.sumarTomas(TL, TR, n0, cuantos, s, g);
+    }
+  }
+
+  /** Suma al trozo las tomas de las voces que van por `canal` (−1: las que no tienen canal), por `k`. */
+  sumarTomas(TL, TR, n0, cuantos, canal, k) {
+    const paso = this.paso;
+    const r = this.r;
+    const ts = this.tomas;
+    for (let j = 0; j < ts.length; j++) {
+      const t = ts[j];
+      if (this.canalVoz[t.v] !== canal) continue;
+      const vz = this.voces[t.v];
+      if (t.g < 0.0001 || (vz.l < 0.0001 && vz.r < 0.0001)) continue;
+      const dt = t.datos;
+      const Ft = t.frames;
+      const d0 = t.desde;
+      // ¿Cae algo de ella en este trozo?
+      if ((n0 + (cuantos - 1) * r) * paso - d0 < 0 || n0 * paso - d0 >= Ft - 1) continue;
+      const kl = (k * t.g * vz.l) / 32768;
+      const kr = (k * t.g * vz.r) / 32768;
+      for (let i = 0; i < cuantos; i++) {
+        const p = (n0 + i * r) * paso - d0;
+        if (p >= 0 && p < Ft - 1) {
+          const q = p | 0;
+          const f = p - q;
+          const a = q * 2;
+          TL[i] += kl * (dt[a] + (dt[a + 2] - dt[a]) * f);
+          TR[i] += kr * (dt[a + 1] + (dt[a + 3] - dt[a + 1]) * f);
         }
       }
     }

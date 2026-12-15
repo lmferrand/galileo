@@ -13,7 +13,7 @@
 // su cabecera (tocándola: grabar en ella, su volumen, su lado, callarla) y, debajo, sus carpetas.
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
-import { formatoTiempo, FRECUENCIA, grupoDeToma, MAX_VOCES, vozDe, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
+import { canalDePista, formatoTiempo, FRECUENCIA, grupoDeToma, MAX_VOCES, vozDe, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
 import type { Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import type { Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
@@ -75,6 +75,8 @@ interface Props {
   onVoz: (i: number, cambio: Partial<VozCancion>) => void;
   /** Quitar la última voz, si no tiene tomas */
   onQuitarVoz: (i: number) => void;
+  /** El canal de la Mesa (pista libre: 0 a 5) por el que va cada voz; −1: con las demás tomas */
+  canalesVoces: number[];
   onCerrar: () => void;
 }
 
@@ -211,6 +213,7 @@ export default function VistaPistas({
   onVozRec,
   onVoz,
   onQuitarVoz,
+  canalesVoces,
   onCerrar,
 }: Props) {
   // (por encima de todo lo de la Mesa: se puede abrir encima de ella)
@@ -982,7 +985,12 @@ export default function VistaPistas({
               />
               <output>{ladoDe(voces[vozSel].pan)}</output>
             </label>
-            <p className="vp-ayuda">Cada voz tiene sus tomas y su «Lo mejor». Grabar en una voz no calla a las demás: suenan juntas, como un coro.</p>
+            <p className="vp-ayuda">
+              {(canalesVoces[vozSel] ?? -1) >= 0
+                ? `En la Mesa va por el canal ${canalDePista(canalesVoces[vozSel])}, con su nombre escrito encima: ahí tiene su fader, su PAN y sus efectos (COMP, REV, DELAY…). `
+                : "En la Mesa va junto a las demás tomas (no quedan canales libres). "}
+              Grabar en una voz no calla a las demás: suenan juntas, como un coro.
+            </p>
           </>
         ) : (
           <>

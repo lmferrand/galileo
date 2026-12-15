@@ -38,7 +38,7 @@ import { archivoDeToma, guardarArchivo } from "@/lib/pistas/exportar";
 import { leerFormato, type Formato } from "@/lib/pistas/formato";
 import SelectorFormato from "./SelectorFormato";
 import { esMovil } from "@/lib/pistas/aparato";
-import { formatoTiempo, FRECUENCIA, grupoDeToma, MAX_TOMAS_GUARDADAS, MAX_VOCES, PISTAS, vozDe } from "@/lib/pistas/tipos";
+import { canalDePista, formatoTiempo, FRECUENCIA, grupoDeToma, MAX_TOMAS_GUARDADAS, MAX_VOCES, PISTA_DE_CANAL, PISTAS, vozDe } from "@/lib/pistas/tipos";
 import { guardarGrabarEncima, leerGrabarEncima, pisan, vueltasDeToma, type GrabarEncima } from "@/lib/pistas/tomas";
 import type { Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import { guardarAjustesMetronomo, leerAjustesMetronomo, Metronomo, type AjustesMetronomo } from "@/lib/metronomo";
@@ -68,6 +68,8 @@ export interface TomasDeCancion {
   /** Las voces de la canción (Voz 1 a 4): cada una con sus tomas; REC graba en `vozRec` */
   voces: VozCancion[];
   vozRec: number;
+  /** El canal de la Mesa (pista libre: 0 a 5) por el que va cada voz; −1: con las demás tomas */
+  canales: number[];
   /** Grabar en esa voz (si es la siguiente a la última, se añade) */
   onVozRec: (i: number) => void;
   /** Las partes marcadas de la canción (para nombrar los grupos de tomas) */
@@ -429,8 +431,6 @@ function clic(ctx: AudioContext, t: number, fuerte: boolean) {
   o.start(t);
   o.stop(t + 0.09);
 }
-/** Canales 3 a 8 de la foto (VOCALS, DRUMS, BASS, GUITAR, PIANO, OTHER) → su pista (orden de PISTAS) */
-const PISTA_DE_CANAL = [0, 3, 2, 1, 4, 5];
 const sinHacer = () => undefined;
 
 // El selector de pistas en el escritorio: su foto mide 277×145
@@ -2276,6 +2276,7 @@ export default function ConsolaMesa({
                     </strong>
                     <span>
                       {n === 0 ? "Sin tomas" : n === 1 ? "1 toma" : `${n} tomas`}
+                      {(pistas.tomas.canales[i] ?? -1) >= 0 ? ` · canal ${canalDePista(pistas.tomas.canales[i])}` : ""}
                       {i === pistas.tomas.vozRec ? " · REC graba aquí" : ""}
                     </span>
                   </button>
@@ -2296,8 +2297,10 @@ export default function ConsolaMesa({
                 </button>
               )}
               <p className="toma-ayuda">
-                Cada voz tiene sus tomas, sus carpetas y su «Lo mejor». Grabar en una voz no calla a las demás: suenan juntas, como un coro. Su volumen y su lado se ponen en la vista de pistas,
-                tocando su nombre.
+                Cada voz tiene sus tomas, sus carpetas y su «Lo mejor». Grabar en una voz no calla a las demás: suenan juntas, como un coro.
+                {pistas.tomas.canales.some((c) => c >= 0)
+                  ? " Cada voz va por su canal de la Mesa (con su nombre escrito encima): ahí le pones su volumen, su lado y sus efectos (SELECT)."
+                  : " Su volumen y su lado se ponen en la vista de pistas, tocando su nombre."}
               </p>
             </div>
           </div>
