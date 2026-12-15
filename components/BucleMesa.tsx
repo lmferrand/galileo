@@ -23,13 +23,21 @@ export default function BucleMesa({ t, onCerrar }: { t: Transporte; onCerrar: ()
           </button>
         </header>
         <div className="hoja-cuerpo bucle-hoja">
-          <button type="button" className={`interruptor-mini mm-interruptor ${repitiendo ? "on" : ""}`} role="switch" aria-checked={repitiendo} disabled={!trozo} onClick={() => t.onRepetir(!t.repetir)}>
+          <button
+            type="button"
+            className={`interruptor-mini mm-interruptor ${repitiendo ? "on" : ""}`}
+            role="switch"
+            aria-checked={repitiendo}
+            disabled={!trozo}
+            onClick={() => t.onRepetir(!t.repetir)}
+          >
             <span className="interruptor-pista" aria-hidden="true">
               <span className="interruptor-bola" />
             </span>
             <span>{trozo ? `Repetir de ${formatoTiempo(trozo.desde)} a ${formatoTiempo(trozo.hasta)}` : "Repetir un trozo"}</span>
           </button>
           {!trozo && <p className="toma-ayuda">Elige el trozo arrastrando sobre la onda de la pantalla, o por compases aquí abajo.</p>}
+          {trozo && <p className="toma-ayuda">Con el trozo repitiéndose, REC graba una toma en cada vuelta, sin parar: luego eliges la buena en «Tus tomas».</p>}
 
           {t.practica && <PracticaBucle p={t.practica} hayTrozo={!!trozo} repitiendo={repitiendo} velocidad={t.velocidad} />}
 

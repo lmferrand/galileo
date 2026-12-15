@@ -502,17 +502,17 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
    * Guarda con la canción una toma grabada con ella. Si es otra toma de una parte tuya que ya suena (y no
    * otra capa), va a su grupo como «la buena» y la de antes se aparta, sin borrarse.
    */
-  const grabarToma = async (toma: Toma, capa: boolean): Promise<{ error: string } | { enGrupo: boolean }> => {
+  const grabarToma = async (toma: Toma, capa: boolean, grupo?: string): Promise<{ error: string } | { enGrupo: boolean; grupo: string }> => {
     const id = cancion.id;
     soltarFichas();
     try {
       const yo = cosasProyecto?.yo;
-      const { ficha, datos, apartadas } = await guardarTomaGrabada(id, toma, tomasAhora.current, { capa, mia: (t) => !t.proyecto || t.proyecto.autor === yo });
-      if (idVivo.current !== id) return { enGrupo: false };
+      const { ficha, datos, apartadas } = await guardarTomaGrabada(id, toma, tomasAhora.current, { capa, grupo, mia: (t) => !t.proyecto || t.proyecto.autor === yo });
+      if (idVivo.current !== id) return { enGrupo: false, grupo: grupoDeToma(ficha) };
       for (const a of apartadas) rep.current?.quitarToma(a);
       rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
       ponerTomas([...tomasAhora.current.map((t) => (apartadas.includes(t.id) ? { ...t, aparte: true } : t)), ficha]);
-      return { enGrupo: !!ficha.grupo };
+      return { enGrupo: !!ficha.grupo, grupo: grupoDeToma(ficha) };
     } catch (e) {
       const m = (e as Error).message || "";
       return { error: /quota|QuotaExceeded/i.test(m) ? "No cabe en el aparato: borra tomas o canciones que no uses." : m || "No se ha podido guardar la toma." };

@@ -87,13 +87,14 @@ function siguienteNombre(lista: TomaCancion[]) {
 /**
  * Guarda con la canción una toma grabada con ella. Si no es otra capa (`capa`) y se pisa con una tuya
  * que suena en la misma parte (`mia` dice cuáles son tuyas), va a su grupo y pasa a ser «la buena»: las
- * que sonaban en ese grupo se apartan (`apartadas`), sin borrarse. Devuelve su ficha y su sonido.
+ * que sonaban en ese grupo se apartan (`apartadas`), sin borrarse. Con `grupo`, va a ese sin mirar (las
+ * vueltas de un bucle, a la de la primera). Devuelve su ficha y su sonido.
  */
 export async function guardarTomaGrabada(
   id: string,
   toma: Toma,
   lista: TomaCancion[],
-  { capa, mia }: { capa: boolean; mia: (t: TomaCancion) => boolean },
+  { capa, mia, grupo: aEse }: { capa: boolean; mia: (t: TomaCancion) => boolean; grupo?: string },
 ): Promise<TomaLista & { apartadas: string[] }> {
   if (toma.desde === null) throw new Error("Esta toma se grabó sin canción: no se puede guardar con una.");
   const datos = tomaInt16(toma, FRECUENCIA);
@@ -101,8 +102,8 @@ export async function guardarTomaGrabada(
   const sitio = { desde: Math.max(0, Math.round(toma.desde * FRECUENCIA)), frames: datos.length >> 1 };
   // La de la misma parte que más se pisa con esta
   let pareja: TomaCancion | null = null;
-  if (!capa) for (const t of lista) if (!t.aparte && mia(t) && mismaParte(t, sitio) && (!pareja || pisan(t, sitio) > pisan(pareja, sitio))) pareja = t;
-  const grupo = pareja ? grupoDeToma(pareja) : null;
+  if (!capa && !aEse) for (const t of lista) if (!t.aparte && mia(t) && mismaParte(t, sitio) && (!pareja || pisan(t, sitio) > pisan(pareja, sitio))) pareja = t;
+  const grupo = aEse ?? (pareja ? grupoDeToma(pareja) : null);
   const ficha: TomaCancion = {
     id: idNuevo(),
     nombre: siguienteNombre(lista),
@@ -116,6 +117,36 @@ export async function guardarTomaGrabada(
   const apartadas = lista.filter(apartar).map((t) => t.id);
   await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), MAX_TOMAS_CANCION, (antes) => antes.map((t) => (apartar(t) ? { ...t, aparte: true } : t)));
   return { ficha, datos, apartadas };
+}
+
+/**
+ * Una toma grabada con la canción repitiendo un trozo (de `a` a `b` segundos, a velocidad `v`), partida
+ * en sus vueltas: una toma por vuelta, como en un estudio. Todas empiezan en `a` (la primera, si empezaste
+ * antes del trozo, donde empezaste). Se quedan las enteras: la que empezaste a medias o cortaste al parar,
+ * no. Si no hay ninguna entera, la toma tal cual.
+ */
+export function vueltasDeToma(toma: Toma, { a, b, v }: { a: number; b: number; v: number }): Toma[] {
+  if (toma.desde === null || b - a < 0.5 || v <= 0) return [toma];
+  const f = toma.frecuencia;
+  const total = toma.muestras.length / 2 - toma.recorte;
+  /** Lo que dura una vuelta (fotogramas de la toma) */
+  const vuelta = ((b - a) / v) * f;
+  const trozo = (ini: number, fin: number, desde: number): Toma => ({
+    muestras: toma.muestras.subarray((toma.recorte + ini) * 2, (toma.recorte + fin) * 2),
+    frecuencia: f,
+    desde,
+    recorte: 0,
+  });
+  const enteras: Toma[] = [];
+  // Hasta la primera vuelta al principio del trozo: lo que suena desde donde empezaste
+  const primera = Math.max(0, Math.round(((b - toma.desde) / v) * f));
+  if (toma.desde < a + 0.25 && primera >= 0.9 * vuelta && primera <= total) enteras.push(trozo(0, primera, toma.desde));
+  for (let ini = primera; ini < total; ini += vuelta) {
+    const desde = Math.round(ini);
+    const hasta = Math.min(total, Math.round(ini + vuelta));
+    if (hasta - desde >= 0.9 * vuelta) enteras.push(trozo(desde, hasta, a));
+  }
+  return enteras.length ? enteras : [toma];
 }
 
 /** Lo que suena de una toma: su volumen, o nada si está silenciada o apartada */

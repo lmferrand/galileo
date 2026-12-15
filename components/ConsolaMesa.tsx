@@ -38,7 +38,7 @@ import { leerFormato, type Formato } from "@/lib/pistas/formato";
 import SelectorFormato from "./SelectorFormato";
 import { esMovil } from "@/lib/pistas/aparato";
 import { formatoTiempo, FRECUENCIA, grupoDeToma, MAX_TOMAS_GUARDADAS, PISTAS } from "@/lib/pistas/tipos";
-import { guardarGrabarEncima, leerGrabarEncima, type GrabarEncima } from "@/lib/pistas/tomas";
+import { guardarGrabarEncima, leerGrabarEncima, mismaParte, vueltasDeToma, type GrabarEncima } from "@/lib/pistas/tomas";
 import type { Marca } from "@/lib/pistas/ajustesCancion";
 import { guardarAjustesMetronomo, leerAjustesMetronomo, Metronomo, type AjustesMetronomo } from "@/lib/metronomo";
 import { sonarAunqueEnSilencio } from "@/lib/sesionAudio";
@@ -66,8 +66,8 @@ export interface TomasDeCancion {
   tope: number;
   /** Las partes marcadas de la canción (para nombrar los grupos de tomas) */
   partes: Marca[];
-  /** Guarda con la canción una toma grabada con ella (`capa`: suena con las demás aunque sea de la misma parte) */
-  grabar: (t: Toma, capa: boolean) => Promise<{ error: string } | { enGrupo: boolean }>;
+  /** Guarda con la canción una toma grabada con ella (`capa`: suena con las demás aunque sea de la misma parte; `grupo`: a ese, sin mirar) */
+  grabar: (t: Toma, capa: boolean, grupo?: string) => Promise<{ error: string } | { enGrupo: boolean; grupo: string }>;
   /** Una apartada pasa a ser «la buena» de su grupo; devuelve el motivo si no se puede */
   elegir: (id: string) => Promise<string | null>;
   /** Una apartada suena también (sale de su grupo, como otra capa) */
@@ -620,7 +620,8 @@ export default function ConsolaMesa({
   // rejilla y la canción entra a tiempo; la toma empieza al pulsar y luego se le quita lo que dura la
   // cuenta. Se para con REC, con la pausa o cuando la canción acaba. Sin canción, graba hasta volver a
   // pulsar REC. Cada toma va a la lista (las últimas MAX_TOMAS) para elegir la mejor.
-  const [grabando, setGrabando] = useState<{ desde: number | null; cuenta?: number } | null>(null);
+  /** Desde dónde de la canción, la cuenta que sobra al principio y, si se repetía un trozo, cuál (para partirla en vueltas) */
+  const [grabando, setGrabando] = useState<{ desde: number | null; cuenta?: number; bucle?: { a: number; b: number; v: number } | null } | null>(null);
   const [cuenta, setCuenta] = useState<number | null>(null);
   // Lo que llevas grabado sin canción (para el contador): fuera de React, como la posición de la
   // canción, para no repintar la consola entera 10 veces por segundo (lib/pistas/posicion)
@@ -694,28 +695,46 @@ export default function ConsolaMesa({
     if (datos.muestras.length / 2 < recorte + datos.frecuencia * 0.3) return; // se paró en la cuenta
     const toma: Toma = { ...datos, desde: g.desde, recorte };
     let aviso = tomas.length >= MAX_TOMAS ? `Se guardan las ${MAX_TOMAS} últimas: la más antigua se ha quitado.` : null;
-    // Con la canción, se guarda con ella (en su grupo, si es otra toma de una parte tuya)
+    // Con la canción, se guarda con ella (en su grupo, si es otra toma de una parte tuya). Repitiendo
+    // un trozo, una toma por vuelta, todas en el mismo grupo: suena la última («la buena»).
     const p = ultimasPistas.current;
+    let sinGuardar = [toma];
     if (p && g.desde !== null) {
       setPreparada(null);
-      setEstadoToma("Guardando la toma con la canción…");
       setVerTomas(true);
-      const r = await p.tomas.grabar(toma, encima === "capa");
-      if (!("error" in r)) {
-        setEstadoToma(r.enGrupo ? "Guardada como la buena (★) de esa parte: la de antes queda aparte, sin borrarse." : "Guardada con la canción: ya suena con ella.");
+      const vueltas = g.bucle ? vueltasDeToma(toma, g.bucle) : [toma];
+      sinGuardar = [];
+      let grupo: string | undefined;
+      let enGrupo = false;
+      for (const [i, v] of vueltas.entries()) {
+        setEstadoToma(vueltas.length > 1 ? `Guardando la vuelta ${i + 1} de ${vueltas.length}…` : "Guardando la toma con la canción…");
+        const r = await p.tomas.grabar(v, encima === "capa", grupo);
+        if ("error" in r) {
+          aviso = r.error;
+          sinGuardar.push(v);
+          continue;
+        }
+        grupo = r.grupo;
+        enGrupo ||= r.enGrupo;
+      }
+      if (!sinGuardar.length) {
+        setEstadoToma(
+          vueltas.length > 1
+            ? `${vueltas.length} vueltas, ${vueltas.length} tomas de esa parte: suena la última (★). Escucha las demás y elige la que más te guste.`
+            : enGrupo
+              ? "Guardada como la buena (★) de esa parte: la de antes queda aparte, sin borrarse."
+              : "Guardada con la canción: ya suena con ella.",
+        );
         return;
       }
-      // No se ha podido: se queda aquí, para volver a probar o exportarla
-      aviso = r.error;
+      // Las que no se han podido guardar se quedan aquí, para volver a probar o exportarlas
     }
-    numeroToma.current += 1;
-    const nueva: TomaGuardada = {
-      id: numeroToma.current,
-      nombre: `Toma ${numeroToma.current}`,
-      toma,
-    };
+    const nuevas: TomaGuardada[] = sinGuardar.map((v) => {
+      numeroToma.current += 1;
+      return { id: numeroToma.current, nombre: `Toma ${numeroToma.current}`, toma: v };
+    });
     setEstadoToma(aviso);
-    setTomas((ts) => [nueva, ...ts].slice(0, MAX_TOMAS));
+    setTomas((ts) => [...nuevas.reverse(), ...ts].slice(0, MAX_TOMAS));
     setPreparada(null);
     setVerTomas(true);
   };
@@ -728,19 +747,31 @@ export default function ConsolaMesa({
     if (!(await mesa.empezarToma())) return;
     const t = ultimasPistas.current?.transporte;
     transcurrido.poner(0);
-    setGrabando({ desde: t ? t.posicion.leer() : null });
-    // Otra toma de una parte: las tuyas que empiezan por ahí callan mientras grabas (como en un estudio)
+    setGrabando(alEmpezarAGrabar(t ? t.posicion.leer() : null));
+    if (t && !t.tocando) t.onAlternar();
+  };
+  /**
+   * Lo que se apunta al empezar a grabar en `desde` de la canción: si se repite un trozo (sin el
+   * entrenador, que cambia la velocidad en cada vuelta), cuál, para partir la toma en vueltas. Y, si es
+   * otra toma de una parte, las tuyas de esa parte callan mientras grabas (como en un estudio): las del
+   * trozo que se repite o, sin él, las que empiezan cerca de donde grabas.
+   */
+  const alEmpezarAGrabar = (desde: number | null) => {
     const p = ultimasPistas.current;
-    if (t && p && encima === "toma") {
-      const aqui = t.posicion.leer() * FRECUENCIA;
+    const t = p?.transporte;
+    const bucle = t && desde !== null && t.repetir && t.desde !== null && t.hasta !== null && !t.practica?.entrenar ? { a: t.desde, b: t.hasta, v: t.velocidad } : null;
+    if (p && desde !== null && encima === "toma") {
       const yo = p.tomas.proyecto?.yo;
-      const ids = p.tomas.lista.filter((x) => !x.aparte && !x.silencio && (!x.proyecto || x.proyecto.autor === yo) && Math.abs(x.desde - aqui) <= 8 * FRECUENCIA).map((x) => x.id);
+      const trozo = bucle ? { desde: bucle.a * FRECUENCIA, frames: (bucle.b - bucle.a) * FRECUENCIA } : null;
+      const ids = p.tomas.lista
+        .filter((x) => !x.aparte && !x.silencio && (!x.proyecto || x.proyecto.autor === yo) && (trozo ? mismaParte(x, trozo) : Math.abs(x.desde - desde * FRECUENCIA) <= 8 * FRECUENCIA))
+        .map((x) => x.id);
       if (ids.length) {
         calladas.current = ids;
         p.tomas.callar(ids);
       }
     }
-    if (t && !t.tocando) t.onAlternar();
+    return { desde, bucle };
   };
   /** La cuenta atrás en la pantalla (3, 2, 1) y, al acabar, `alAcabar` */
   const verCuentaAtras = (segundos: number, alAcabar?: () => void) => {
@@ -775,9 +806,8 @@ export default function ConsolaMesa({
     // Con el ritmo de la canción: la cuenta, en su rejilla, la da el reproductor
     if (t && metro?.pulso) {
       if (!(await mesa.empezarToma())) return;
-      const desde = t.posicion.leer();
       transcurrido.poner(0);
-      setGrabando({ desde, cuenta: 0 });
+      setGrabando({ ...alEmpezarAGrabar(t.posicion.leer()), cuenta: 0 });
       const segundos = await metro.tocarConCuenta(SEGUNDOS_CUENTA);
       setGrabando((g) => (g ? { ...g, cuenta: segundos } : g));
       if (segundos > 0) verCuentaAtras(segundos);
@@ -2212,8 +2242,8 @@ export default function ConsolaMesa({
                   <p className="toma-ayuda">
                     Se guardan con la canción y suenan desde su sitio (también en Pistas y al exportar la mezcla). Si grabas otra vez la misma parte, la nueva queda como la buena (★) y la de antes
                     aparte, sin borrarse: «Escuchar» la pone a sonar y «★ Que sea la buena» la deja. Con «Otra capa encima» suenan todas (una voz, luego una guitarra…); «Que suene también» hace lo
-                    mismo con una apartada. Suenan {pistas.tomas.tope} a la vez como mucho y se guardan {MAX_TOMAS_GUARDADAS}. Llevan los efectos con que las grabaste. Si una se oye tarde, «◀ Antes»;
-                    si se adelanta, «Después ▶» (de 10 en 10 ms, con la canción sonando). Toca su nombre para cambiarlo.
+                    mismo con una apartada. Con un trozo repitiéndose (Bucle), REC graba una toma en cada vuelta. Suenan {pistas.tomas.tope} a la vez como mucho y se guardan {MAX_TOMAS_GUARDADAS}.
+                    Llevan los efectos con que las grabaste. Si una se oye tarde, «◀ Antes»; si se adelanta, «Después ▶» (de 10 en 10 ms, con la canción sonando). Toca su nombre para cambiarlo.
                     {pistas.tomas.proyecto && " «Compartir con el proyecto» se la manda a los demás músicos; las que compartan ellos llegan solas."}
                   </p>
                 </section>

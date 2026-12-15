@@ -38,7 +38,7 @@ export interface TomaCancion {
 }
 
 /** Cuántas tomas caben guardadas en una canción (las que suenan y las apartadas) */
-export const MAX_TOMAS_GUARDADAS = 24;
+export const MAX_TOMAS_GUARDADAS = 40;
 /** Las tomas de la misma parte van juntas: el grupo de una (las de antes no tenían, cada una el suyo) */
 export const grupoDeToma = (t: TomaCancion) => t.grupo ?? t.id;
 
