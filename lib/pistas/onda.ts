@@ -36,17 +36,26 @@ export function ondaDe(pistas: Int16Array[], frames: number, puntos = 480): Floa
 
 /** Puntos por segundo de las ondas de la vista de pistas (uno cada 40 ms) */
 export const ONDA_POR_SEGUNDO = 25;
+/** Y de su onda al detalle, para cuando se acerca mucho (uno cada 5 ms: se ve dónde empieza cada golpe) */
+export const ONDA_DETALLE_POR_SEGUNDO = 200;
+
+/** Las dos ondas de una pista o toma: la de lejos y la de cerca */
+export interface Ondas {
+  gruesa: Float32Array;
+  fina: Float32Array;
+}
 
 /**
  * La onda de una sola pista o toma para la vista de pistas: su fuerza cada 40 ms, de 0 a 1 en
  * decibelios (de −54 dB a 0), igual para todas: una pista suave se ve suave. `frames`: hasta dónde
  * (las pistas pueden traer silencio de más al final).
  */
-export function ondaFina(datos: Int16Array, frames = datos.length >> 1, frecuencia = 44100): Float32Array {
-  const porPunto = frecuencia / ONDA_POR_SEGUNDO;
+export function ondaFina(datos: Int16Array, frames = datos.length >> 1, frecuencia = 44100, porSegundo = ONDA_POR_SEGUNDO): Float32Array {
+  const porPunto = frecuencia / porSegundo;
   const puntos = Math.max(1, Math.ceil(frames / porPunto));
   const onda = new Float32Array(puntos);
-  const paso = Math.max(1, Math.floor(porPunto / MUESTRAS_POR_PUNTO));
+  // (al detalle, menos muestras por punto: hay muchos más puntos y basta para ver la fuerza)
+  const paso = Math.max(1, Math.floor(porPunto / (porSegundo > ONDA_POR_SEGUNDO ? 32 : MUESTRAS_POR_PUNTO)));
   for (let k = 0; k < puntos; k++) {
     const ini = Math.floor(k * porPunto);
     const fin = Math.min(frames, Math.floor((k + 1) * porPunto), datos.length >> 1);
@@ -62,4 +71,9 @@ export function ondaFina(datos: Int16Array, frames = datos.length >> 1, frecuenc
     onda[k] = rms > 0 ? Math.max(0, Math.min(1, (20 * Math.log10(rms) + 54) / 54)) : 0;
   }
   return onda;
+}
+
+/** Las dos ondas (de lejos y al detalle) de una pista o toma */
+export function ondasDe(datos: Int16Array, frames = datos.length >> 1): Ondas {
+  return { gruesa: ondaFina(datos, frames), fina: ondaFina(datos, frames, 44100, ONDA_DETALLE_POR_SEGUNDO) };
 }

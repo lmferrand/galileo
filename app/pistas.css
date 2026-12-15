@@ -3265,6 +3265,8 @@ button.sala-fila:focus-visible {
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
+  /* (el pellizco lo hace la vista: acerca las pistas, no la página) */
+  touch-action: pan-x pan-y;
 }
 .vp-lienzo {
   position: relative;
@@ -3561,6 +3563,16 @@ button.sala-fila:focus-visible {
 }
 .vp-pie-botones button {
   min-height: 38px;
+}
+/* Empujar tomas poco a poco: el nombre de lo que se mueve y ◀ ▶ */
+.vp-empujar > span {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--texto-2);
+}
+.vp-empujar button {
+  min-width: 76px;
+  font-variant-numeric: tabular-nums;
 }
 .vp-ayuda {
   color: var(--texto-2);

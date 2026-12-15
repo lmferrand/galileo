@@ -35,7 +35,7 @@ import {
   type Trozo,
 } from "@/lib/pistas/tipos";
 import { tomaA, type Toma } from "@/lib/mesa/toma";
-import { ondaDe, ondaFina } from "@/lib/pistas/onda";
+import { ondaDe, ondasDe, type Ondas } from "@/lib/pistas/onda";
 import VistaPistas from "./VistaPistas";
 import { IconoMarca } from "./TransporteMesa";
 import { leerPistasDeCancion, pulsoDeCancion } from "@/lib/pistas/cargar";
@@ -236,8 +236,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const [onda, setOnda] = useState<Float32Array | null>(null);
   // La vista de pistas (cada una en su fila, como en un estudio): la onda de cada pista y la de cada toma
   const [verFilas, setVerFilas] = useState(false);
-  const [ondasPistas, setOndasPistas] = useState<Float32Array[] | null>(null);
-  const ondasTomas = useRef(new Map<string, Float32Array>());
+  const [ondasPistas, setOndasPistas] = useState<Ondas[] | null>(null);
+  const ondasTomas = useRef(new Map<string, Ondas>());
   /** El sonido de las tomas de las que sale «Lo mejor» (para componerlo deprisa mientras pasas el dedo) */
   const fuentesTomas = useRef(new Map<string, Int16Array>());
   /** «Lo mejor» se compone de uno en uno (si pasas el dedo dos veces seguidas, la segunda espera) */
@@ -384,7 +384,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         if (!datos || !vivo) return;
         // Antes de cargar: al reproductor las pistas pasan al hilo de audio y dejan de valer aquí
         setOnda(ondaDe(datos, cancion.frames));
-        setOndasPistas(datos.map((d) => ondaFina(d, cancion.frames)));
+        setOndasPistas(datos.map((d) => ondasDe(d, cancion.frames)));
         await r.cargar(datos, cancion.frames, efectivas);
         if (!vivo) return;
         // Tus tomas añadidas: al reproductor, después de las pistas (si alguna falla, sin ella)
@@ -1624,7 +1624,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
           const ya = ondasTomas.current.get(clave);
           if (ya) return ya;
           try {
-            const o = ondaFina(await sonidoDeToma(cancion.id, t));
+            const o = ondasDe(await sonidoDeToma(cancion.id, t));
             ondasTomas.current.set(clave, o);
             return o;
           } catch {

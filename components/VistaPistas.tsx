@@ -11,6 +11,8 @@
 // recortarla, «✂ Cortar aquí» la parte en la línea, tocando dentro se elige un trozo y se borra; y
 // todo se puede deshacer. Las tomas van por voces (Voz 1 a 4, como varias pistas de voz): cada voz con
 // su cabecera (tocándola: grabar en ella, su volumen, su lado, callarla) y, debajo, sus carpetas.
+// Se acerca con dos dedos, con Ctrl + rueda o con − y + (hasta 1 píxel por milisegundo, con la onda al
+// detalle) y las tomas se empujan de milisegundo en milisegundo con ◀ ▶ para que caigan a tiempo.
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
 import { canalDePista, formatoTiempo, FRECUENCIA, grupoDeToma, MAX_VOCES, vozDe, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
@@ -18,12 +20,13 @@ import type { Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import type { Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
 import { MINIMO, piezasDe, type Edicion } from "@/lib/pistas/editar";
+import { ONDA_DETALLE_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
 import { IconoMarca } from "./TransporteMesa";
 
 export interface FilaPista {
   id: string;
   nombre: string;
-  onda: Float32Array | null;
+  onda: Ondas | null;
   apagada: boolean;
   onSilencio: () => void;
 }
@@ -41,7 +44,7 @@ interface Props {
   tomas: TomaCancion[];
   partes: Marca[];
   /** La onda de una toma (se lee al abrir la vista) */
-  ondaToma: (t: TomaCancion) => Promise<Float32Array | null>;
+  ondaToma: (t: TomaCancion) => Promise<Ondas | null>;
   /** Llevar tomas a otro sitio (fotograma de la canción): una, o una carpeta entera */
   onSitio: (cambios: { id: string; desde: number }[]) => void;
   onSilencioToma: (id: string) => void;
@@ -86,8 +89,12 @@ const ladoDe = (p: number) => (Math.abs(p) < 0.03 ? "Centro" : `${p < 0 ? "Izqui
 /** Para guardar la onda de cada versión de una toma (al editarla cambia) */
 const claveOnda = (t: TomaCancion) => `${t.id}:${t.ver ?? ""}`;
 
-/** Cuánto se acerca: veces la canción entera en la pantalla */
-const ZOOMS = [1, 2, 4, 8, 16, 32];
+/** Lo más cerca que se puede ver: píxeles por segundo (1 píxel, 1 milisegundo) */
+const PX_MAX = 1000;
+/** Desde cuántos píxeles por segundo se dibuja la onda al detalle (y solo los trozos que se ven) */
+const PX_DETALLE = 50;
+/** Puntos de la onda al detalle en cada trozo que se dibuja (5 segundos) */
+const TROZO = ONDA_DETALLE_POR_SEGUNDO * 5;
 /** Lo que hay que mover el dedo para que sea arrastrar y no tocar */
 const UMBRAL = 6;
 
@@ -105,18 +112,70 @@ function caminoDe(onda: Float32Array): string {
   return `M0 1${arriba.join("")}${abajo.reverse().join("")}Z`;
 }
 
-function Onda({ onda }: { onda: Float32Array }) {
+/** Los dibujos ya hechos, por onda y por trozo (−1: la onda entera) */
+const caminos = new WeakMap<Float32Array, Map<number, string>>();
+function caminoGuardado(onda: Float32Array, k: number): string {
+  let m = caminos.get(onda);
+  if (!m) {
+    m = new Map();
+    caminos.set(onda, m);
+  }
+  let c = m.get(k);
+  if (c === undefined) {
+    c = caminoDe(k < 0 ? onda : onda.subarray(k * TROZO, (k + 1) * TROZO));
+    m.set(k, c);
+  }
+  return c;
+}
+
+/**
+ * La onda de una pista o toma: de lejos, entera; de cerca, al detalle y solo los trozos que se ven.
+ * `desde`: dónde empieza en la canción; `ini`–`fin`: lo que se ve (segundos de la canción).
+ */
+function Onda({ ondas, pxs, desde, ini, fin }: { ondas: Ondas; pxs: number; desde: number; ini: number; fin: number }) {
+  if (pxs < PX_DETALLE) {
+    const o = ondas.gruesa;
+    return (
+      <svg className="vp-onda" viewBox={`0 0 ${Math.max(1, o.length)} 2`} preserveAspectRatio="none" aria-hidden="true">
+        <path d={caminoGuardado(o, -1)} />
+      </svg>
+    );
+  }
+  const o = ondas.fina;
+  const seg = TROZO / ONDA_DETALLE_POR_SEGUNDO;
+  const k0 = Math.max(0, Math.floor((ini - desde) / seg));
+  const k1 = Math.min(Math.ceil(o.length / TROZO) - 1, Math.floor((fin - desde) / seg));
+  const trozos: number[] = [];
+  for (let k = k0; k <= k1; k++) trozos.push(k);
   return (
-    <svg className="vp-onda" viewBox={`0 0 ${Math.max(1, onda.length)} 2`} preserveAspectRatio="none" aria-hidden="true">
-      <path d={caminoDe(onda)} />
-    </svg>
+    <>
+      {trozos.map((k) => {
+        const puntos = Math.min(TROZO, o.length - k * TROZO);
+        return (
+          <svg key={k} className="vp-onda" style={{ left: k * seg * pxs, width: (puntos / ONDA_DETALLE_POR_SEGUNDO) * pxs }} viewBox={`0 0 ${puntos} 2`} preserveAspectRatio="none" aria-hidden="true">
+            <path d={caminoGuardado(o, k)} />
+          </svg>
+        );
+      })}
+    </>
   );
 }
 
 /** Cada cuántos segundos una marca en la regla, para que no se pisen */
 function pasoDeRegla(pxs: number) {
-  for (const p of [1, 2, 5, 10, 15, 30, 60]) if (p * pxs >= 56) return p;
+  for (const p of [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60]) if (p * pxs >= 56) return p;
   return 120;
+}
+
+/** Lo que pone una marca de la regla: con décimas o centésimas si las marcas van tan juntas */
+function textoRegla(s: number, paso: number) {
+  if (paso >= 1) return formatoTiempo(s);
+  const cifras = paso < 0.1 ? 2 : 1;
+  const m = Math.floor(s / 60 + 1e-9);
+  return `${m}:${Math.max(0, s - m * 60)
+    .toFixed(cifras)
+    .padStart(3 + cifras, "0")
+    .replace(".", ",")}`;
 }
 
 /** «1:05,3»: con décimas, para ver lo que se mueve una toma */
@@ -221,9 +280,18 @@ export default function VistaPistas({
   const carriles = useRef<HTMLDivElement>(null);
   const linea = useRef<HTMLDivElement>(null);
   const [ancho, setAncho] = useState(0);
-  const [zoom, setZoom] = useState(0);
-  const pxs = ancho > 0 ? (ancho / Math.max(1, duracion)) * ZOOMS[zoom] : 0;
+  /** Cuánto se acerca: veces la canción entera en la pantalla (de 1 hasta 1 píxel por milisegundo) */
+  const [escala, setEscala] = useState(1);
+  const base = ancho > 0 ? ancho / Math.max(1, duracion) : 0;
+  const maxEscala = base > 0 ? Math.max(1, PX_MAX / base) : 1;
+  const ahora = Math.min(escala, maxEscala);
+  const pxs = base * ahora;
   const lienzo = Math.ceil(duracion * pxs);
+  // Lo que se ve de las pistas, a cuartos de pantalla (para no volver a pintar a cada píxel que se
+  // desplaza): la regla y las ondas al detalle se pintan solo ahí y una pantalla a cada lado
+  const [desplazado, setDesplazado] = useState(0);
+  const verIni = pxs > 0 ? (desplazado - ancho) / pxs : 0;
+  const verFin = pxs > 0 ? (desplazado + 2 * ancho) / pxs : duracion;
 
   // Lo que se ve de las pistas (para que la canción entera quepa con el zoom más lejano)
   useEffect(() => {
@@ -248,33 +316,47 @@ export default function VistaPistas({
     return posicion.suscribir(pintar);
   }, [posicion, pxs, tocando]);
 
-  // Al acercar o alejar, la línea se queda a la vista (o, al abrir una carpeta, la carpeta)
-  const zoomVisto = useRef(zoom);
+  // Al acercar o alejar se queda quieto lo que hay bajo los dedos o el ratón (`ancla`: ese segundo, a
+  // esos píxeles del borde); al abrir una carpeta, la carpeta (`irA`); si no, lo que había a la izquierda
+  const pxsVisto = useRef(pxs);
+  const ancla = useRef<{ s: number; x: number } | null>(null);
   const irA = useRef<number | null>(null);
   useLayoutEffect(() => {
-    if (zoomVisto.current === zoom) return;
-    zoomVisto.current = zoom;
-    const el = carriles.current;
-    const a = irA.current;
+    const antes = pxsVisto.current;
+    pxsVisto.current = pxs;
+    const a = ancla.current;
+    const ir = irA.current;
+    ancla.current = null;
     irA.current = null;
-    if (el) el.scrollLeft = Math.max(0, a !== null ? a * pxs - el.clientWidth * 0.1 : posicion.leer() * pxs - el.clientWidth / 2);
-  }, [zoom, pxs, posicion]);
+    const el = carriles.current;
+    if (!el || antes === pxs || antes <= 0 || pxs <= 0) return;
+    el.scrollLeft = Math.max(0, a ? a.s * pxs - a.x : ir !== null ? ir * pxs - el.clientWidth * 0.1 : (el.scrollLeft / antes) * pxs);
+  }, [pxs]);
+  /** Acercar o alejar con los botones: queda quieta la línea si se ve; si no, el centro */
+  const zoomBoton = (veces: number) => {
+    const el = carriles.current;
+    if (!el || pxs <= 0) return;
+    const e = Math.max(1, Math.min(maxEscala, ahora * veces));
+    if (e === ahora) return;
+    const lx = posicion.leer() * pxs - el.scrollLeft;
+    const x = lx >= 0 && lx <= el.clientWidth ? lx : el.clientWidth / 2;
+    ancla.current = { s: (el.scrollLeft + x) / pxs, x };
+    setEscala(e);
+  };
   /** Que se vea bien un trozo (de `ini` a `fin` segundos): se acerca si hace falta (nunca se aleja) */
   const verTrozo = (ini: number, fin: number) => {
     const el = carriles.current;
-    if (!el || ancho <= 0) return;
-    const base = ancho / Math.max(1, duracion);
-    let z = zoom;
-    while (z < ZOOMS.length - 1 && (fin - ini) * base * ZOOMS[z] < ancho * 0.45) z++;
-    if (z === zoom) el.scrollLeft = Math.max(0, ini * pxs - el.clientWidth * 0.1);
+    if (!el || base <= 0) return;
+    const falta = Math.min(maxEscala, 32, (ancho * 0.6) / Math.max(0.05, (fin - ini) * base));
+    if (falta <= ahora * 1.05) el.scrollLeft = Math.max(0, ini * pxs - el.clientWidth * 0.1);
     else {
       irA.current = ini;
-      setZoom(z);
+      setEscala(falta);
     }
   };
 
   // Las ondas de las tomas: se leen una vez cada una
-  const [ondas, setOndas] = useState<Record<string, Float32Array>>({});
+  const [ondas, setOndas] = useState<Record<string, Ondas>>({});
   const pedidas = useRef(new Set<string>());
   useEffect(() => {
     for (const t of tomas) {
@@ -325,6 +407,95 @@ export default function VistaPistas({
   const [recorte, setRecorte] = useState<{ id: string; ini: number; fin: number } | null>(null);
   const [editando, setEditando] = useState(false);
   const [nota, setNota] = useState<string | null>(null);
+  // Con dos dedos, con Ctrl (o ⌘) + rueda y con el pellizco del trackpad: fuera de React (el navegador
+  // no debe acercar la página entera)
+  const vivo = useRef({ pxs, escala: ahora, maxEscala });
+  useEffect(() => {
+    vivo.current = { pxs, escala: ahora, maxEscala };
+  }, [pxs, ahora, maxEscala]);
+  useEffect(() => {
+    const el = carriles.current;
+    if (!el) return;
+    const borde = () => el.getBoundingClientRect().left;
+    /** A la escala `nueva`, con el segundo `s` (si no, el que haya ahí) a `x` píxeles del borde */
+    const zoom = (nueva: number, x: number, s?: number) => {
+      const v = vivo.current;
+      if (v.pxs <= 0) return;
+      const e = Math.max(1, Math.min(v.maxEscala, nueva));
+      const segundo = s ?? ancla.current?.s ?? (el.scrollLeft + x) / v.pxs;
+      if (Math.abs(e - v.escala) < 1e-4) {
+        // (sin acercar: con dos dedos, se desplaza)
+        if (s !== undefined) el.scrollLeft = Math.max(0, s * v.pxs - x);
+        return;
+      }
+      ancla.current = { s: segundo, x };
+      vivo.current = { ...v, escala: e, pxs: (v.pxs / v.escala) * e };
+      setEscala(e);
+    };
+    const rueda = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const d = Math.max(-60, Math.min(60, e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY));
+      zoom(vivo.current.escala * Math.exp(-d * 0.01), e.clientX - borde());
+    };
+    let pinza: { d0: number; e0: number; s: number } | null = null;
+    const distancia = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const medio = (t: TouchList) => (t[0].clientX + t[1].clientX) / 2 - borde();
+    const empieza = (e: TouchEvent) => {
+      const v = vivo.current;
+      if (e.touches.length !== 2 || v.pxs <= 0) return;
+      // (lo que se estuviera arrastrando con el primer dedo se suelta sin hacer nada)
+      arrastre.current = null;
+      setMovida(null);
+      setBarrido(null);
+      setRecorte(null);
+      pinza = { d0: Math.max(10, distancia(e.touches)), e0: v.escala, s: (el.scrollLeft + medio(e.touches)) / v.pxs };
+    };
+    const mueve = (e: TouchEvent) => {
+      if (!pinza || e.touches.length !== 2) return;
+      e.preventDefault();
+      zoom((pinza.e0 * distancia(e.touches)) / pinza.d0, medio(e.touches), pinza.s);
+    };
+    const acaba = (e: TouchEvent) => {
+      if (e.touches.length < 2) pinza = null;
+    };
+    // (Safari: el pellizco del trackpad llega como «gesture»; en el iPhone manda el de los dedos)
+    let gesto: { e0: number; s: number; x: number } | null = null;
+    const gestoEmpieza = (e: Event) => {
+      e.preventDefault();
+      const v = vivo.current;
+      if (pinza || v.pxs <= 0) return;
+      const x = (e as unknown as { clientX: number }).clientX - borde();
+      gesto = { e0: v.escala, s: (el.scrollLeft + x) / v.pxs, x };
+    };
+    const gestoCambia = (e: Event) => {
+      e.preventDefault();
+      if (pinza || !gesto) return;
+      zoom(gesto.e0 * (e as unknown as { scale: number }).scale, gesto.x, gesto.s);
+    };
+    const gestoAcaba = (e: Event) => {
+      e.preventDefault();
+      gesto = null;
+    };
+    el.addEventListener("wheel", rueda, { passive: false });
+    el.addEventListener("touchstart", empieza, { passive: true });
+    el.addEventListener("touchmove", mueve, { passive: false });
+    el.addEventListener("touchend", acaba);
+    el.addEventListener("touchcancel", acaba);
+    el.addEventListener("gesturestart", gestoEmpieza, { passive: false });
+    el.addEventListener("gesturechange", gestoCambia, { passive: false });
+    el.addEventListener("gestureend", gestoAcaba, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", rueda);
+      el.removeEventListener("touchstart", empieza);
+      el.removeEventListener("touchmove", mueve);
+      el.removeEventListener("touchend", acaba);
+      el.removeEventListener("touchcancel", acaba);
+      el.removeEventListener("gesturestart", gestoEmpieza);
+      el.removeEventListener("gesturechange", gestoCambia);
+      el.removeEventListener("gestureend", gestoAcaba);
+    };
+  }, []);
   // La voz de la que se ven los mandos abajo (mientras no se elija una toma: `con` es la elegida de entonces)
   const [vozElegida, setVozElegida] = useState<{ v: number; con: typeof elegida } | null>(null);
   const vozSel = vozElegida && vozElegida.con === elegida && vozElegida.v < voces.length ? vozElegida.v : null;
@@ -341,6 +512,29 @@ export default function VistaPistas({
   /** La elegida se puede editar (no una carpeta entera ni «Lo mejor», que se hace con trozos de las demás) */
   const editable = !!tomaSel && !elegida?.carpeta && !tomaSel.trozos;
   const carpetaSel = elegida?.carpeta ? tomas.filter((t) => grupoDeToma(t) === elegida.carpeta) : [];
+  /** Lo que se mueve con ◀ ▶ al elegir una toma: su carpeta entera (para no descolocar «Lo mejor») o ella sola */
+  const unidadSel = tomaSel ? tomas.filter((t) => grupoDeToma(t) === grupoDeToma(tomaSel)) : [];
+
+  // ---- Empujar tomas poco a poco (para que caigan a tiempo): de 10 en 10 ms; muy de cerca, de 1 en 1 ----
+  const pasoMs = pxs >= 400 ? 1 : 10;
+  const moverMs = (ts: TomaCancion[], ms: number) => {
+    if (!ts.length) return;
+    // (todas lo mismo; ninguna antes del principio de la canción)
+    const d = Math.max(-Math.min(...ts.map((t) => t.desde)), Math.round((ms / 1000) * FRECUENCIA));
+    if (d) onSitio(ts.map((t) => ({ id: t.id, desde: t.desde + d })));
+    else setAviso("Ya está al principio de la canción: no puede entrar antes.");
+  };
+  const empujar = (ts: TomaCancion[], que: string) => (
+    <div className="vp-pie-botones vp-empujar">
+      <span>{que}</span>
+      <button type="button" className="boton-secundario" onClick={() => moverMs(ts, -pasoMs)} aria-label={`${que}: ${pasoMs} ms antes`}>
+        ◀ {pasoMs} ms
+      </button>
+      <button type="button" className="boton-secundario" onClick={() => moverMs(ts, pasoMs)} aria-label={`${que}: ${pasoMs} ms después`}>
+        {pasoMs} ms ▶
+      </button>
+    </div>
+  );
 
   // ---- Arrastrar: a la izquierda entra antes; a la derecha, después. Sin mover el dedo, es tocar ----
   const empezar = (e: EventoPuntero<HTMLDivElement>, a: Omit<Arrastre, "x0" | "movido" | "lienzoX">) => {
@@ -494,9 +688,10 @@ export default function VistaPistas({
     } else setElegida({ id, carpeta: null });
   };
 
+  // La regla: solo las marcas de lo que se ve (de cerca, en toda la canción serían miles)
   const paso = pxs > 0 ? pasoDeRegla(pxs) : 0;
   const marcas: number[] = [];
-  if (paso) for (let s = 0; s <= duracion; s += paso) marcas.push(s);
+  if (paso) for (let k = Math.max(0, Math.floor(verIni / paso)); k * paso <= Math.min(duracion, verFin); k++) marcas.push(k);
 
   /** Un bloque en su sitio: `ts`, lo que se mueve con él (la carpeta entera o él solo) */
   const bloque = (t: TomaCancion, o: ComoBloque) => (
@@ -526,13 +721,14 @@ export default function VistaPistas({
           e.preventDefault();
           tocar(o.toque, t.id, o.carpeta);
         } else if (o.modo === "mover" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
-          const d = (e.key === "ArrowLeft" ? -1 : 1) * Math.round(FRECUENCIA / 100);
+          // (de 10 en 10 ms; con Mayúsculas, de 1 en 1)
+          const d = (e.key === "ArrowLeft" ? -1 : 1) * Math.round((FRECUENCIA * (e.shiftKey ? 1 : 10)) / 1000);
           const p = Math.max(-Math.min(...o.ts.map((x) => x.desde)), d);
           if (p) onSitio(o.ts.map((x) => ({ id: x.id, desde: x.desde + p })));
         }
       }}
     >
-      {ondas[claveOnda(t)] && <Onda onda={ondas[claveOnda(t)]} />}
+      {ondas[claveOnda(t)] && <Onda ondas={ondas[claveOnda(t)]} pxs={pxs} desde={desdeDe(t) / FRECUENCIA} ini={verIni} fin={verFin} />}
       <span className="vp-bloque-nombre">{o.rotulo}</span>
       {o.cuenta && <span className="vp-cuenta">{o.cuenta}</span>}
       {!o.carpeta && !t.trozos && (
@@ -717,10 +913,10 @@ export default function VistaPistas({
           >
             <IconoMarca />
           </button>
-          <button type="button" className="boton-redondo" onClick={() => setZoom((z) => Math.max(0, z - 1))} disabled={zoom === 0} aria-label="Alejar">
+          <button type="button" className="boton-redondo" onClick={() => zoomBoton(0.5)} disabled={ahora <= 1} aria-label="Alejar" title="Alejar (también con dos dedos o Ctrl + rueda)">
             −
           </button>
-          <button type="button" className="boton-redondo" onClick={() => setZoom((z) => Math.min(ZOOMS.length - 1, z + 1))} disabled={zoom === ZOOMS.length - 1} aria-label="Acercar">
+          <button type="button" className="boton-redondo" onClick={() => zoomBoton(2)} disabled={ahora >= maxEscala} aria-label="Acercar" title="Acercar (también con dos dedos o Ctrl + rueda)">
             +
           </button>
           <button type="button" className="boton-principal vp-tocar" onClick={onAlternar} aria-label={tocando ? "Pausa" : "Tocar"}>
@@ -785,12 +981,19 @@ export default function VistaPistas({
           )}
         </div>
 
-        <div className="vp-carriles" ref={carriles}>
+        <div
+          className="vp-carriles"
+          ref={carriles}
+          onScroll={(e) => {
+            const cuarto = Math.max(1, ancho / 4);
+            setDesplazado(Math.floor(e.currentTarget.scrollLeft / cuarto) * cuarto);
+          }}
+        >
           <div className="vp-lienzo" style={{ width: lienzo }} onClick={irAlToque}>
             <div className="vp-regla">
-              {marcas.map((s) => (
-                <span key={s} style={{ left: s * pxs }}>
-                  {formatoTiempo(s)}
+              {marcas.map((k) => (
+                <span key={k} style={{ left: k * paso * pxs }}>
+                  {textoRegla(k * paso, paso)}
                 </span>
               ))}
               {partes.map((m) => (
@@ -801,7 +1004,7 @@ export default function VistaPistas({
             </div>
             {pistas.map((p) => (
               <div key={p.id} className={`vp-carril${p.apagada ? " apagada" : ""}`}>
-                {p.onda && <Onda onda={p.onda} />}
+                {p.onda && <Onda ondas={p.onda} pxs={pxs} desde={0} ini={verIni} fin={verFin} />}
               </div>
             ))}
             {filas.map((f) =>
@@ -880,6 +1083,7 @@ export default function VistaPistas({
                 </button>
               )}
             </div>
+            {empujar(unidadSel, unidadSel.length > 1 ? "Mover la carpeta" : "Mover la toma")}
             {editable && (
               <div className="vp-pie-botones vp-editar">
                 <button
@@ -950,6 +1154,11 @@ export default function VistaPistas({
                 </button>
               )}
             </div>
+            {tomas.some((t) => vozDe(t) === vozSel) &&
+              empujar(
+                tomas.filter((t) => vozDe(t) === vozSel),
+                `Todas las tomas de ${nombreVoz(vozSel)}`,
+              )}
             <label className="vp-voz-mando">
               <span>Nombre</span>
               <input type="text" className="vp-voz-texto" value={voces[vozSel].nombre} maxLength={20} placeholder={`Voz ${vozSel + 1}`} onChange={(e) => onVoz(vozSel, { nombre: e.target.value })} />
@@ -1004,9 +1213,10 @@ export default function VistaPistas({
                     : grupos.some((g) => g.length > 1)
                       ? "Toca una carpeta de tomas para abrirla y toca la toma que quieras que suene. Arrastra para que entre antes o después."
                       : tomas.length
-                        ? "Arrastra una toma para que entre antes o después. Toca una para verla; toca la regla o una pista para ir ahí."
+                        ? "Arrastra una toma para que entre antes o después. Toca una para verla; toca la regla o una pista para ir ahí. Acerca con dos dedos (o Ctrl + rueda) para encajarla al milisegundo."
                         : "Graba en la Mesa con REC: tus tomas salen aquí, cada una en su sitio. Toca la regla o una pista para ir ahí."}
             </p>
+            {tomas.length > 0 && !componiendo && empujar(tomas, "Todas tus tomas")}
             {aviso && <p className="vp-aviso">{aviso}</p>}
           </>
         )}
