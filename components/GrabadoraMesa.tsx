@@ -202,6 +202,8 @@ interface Props {
   contador: Posicion | null;
   /** Hay una toma: abrirla (escuchar, guardar, borrar) */
   toma: (() => void) | null;
+  /** La vista de pistas (tus tomas en carpetas, como en un estudio), encima de la Mesa */
+  filas?: (() => void) | null;
   /** Las canciones para el selector de la placa (sin ellas, mientras se leen: «Sin cinta») */
   canciones?: CancionesPlaca;
   /** La lente de la rueda dentada de la placa: organizar las carpetas */
@@ -222,7 +224,7 @@ interface Props {
   quieta?: boolean;
 }
 
-export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, toma, canciones, metronomo, onOrganizar, alLeer, onBucle, alAcercarPlaca, quieta = false }: Props) {
+export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, toma, filas, canciones, metronomo, onOrganizar, alLeer, onBucle, alAcercarPlaca, quieta = false }: Props) {
   // (quieta: todo lo que sigue a la canción mira una posición que no cambia)
   const t = quieta && tVivo ? { ...tVivo, posicion: PARADA } : tVivo;
   // Al ir atrás o adelante, las bobinas corren un momento
@@ -244,6 +246,16 @@ export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, 
         <circle cx="8.5" cy="12" r="2" />
         <circle cx="15.5" cy="12" r="2" />
         <path d="M8.5 14h7" />
+      </svg>
+    </button>
+  ) : null;
+  // La vista de pistas: tres pistas con sus trozos, como se ven en ella
+  const teclaFilas: ReactNode = filas ? (
+    <button type="button" className="tecla pc-tecla gm-tecla-filas" onClick={filas} aria-label="Vista de pistas: tus tomas en carpetas">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2.5" y="4" width="11" height="4.2" rx="1.2" />
+        <rect x="8.5" y="9.9" width="13" height="4.2" rx="1.2" />
+        <rect x="4.5" y="15.8" width="9" height="4.2" rx="1.2" />
       </svg>
     </button>
   ) : null;
@@ -287,12 +299,7 @@ export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, 
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img className="mf-foto" src="/mesa/grabadora.webp" alt="" width={ANCHO_CINTA} height={ALTO_CINTA} draggable={false} />
         {BOBINAS.map((b) => (
-          <span
-            key={b.src}
-            className="gm-bobina"
-            style={{ left: b.cx - b.lado / 2, top: b.cy - b.lado / 2, width: b.lado, height: b.lado, transform: `scaleY(${b.ry / b.rx})` }}
-            aria-hidden="true"
-          >
+          <span key={b.src} className="gm-bobina" style={{ left: b.cx - b.lado / 2, top: b.cy - b.lado / 2, width: b.lado, height: b.lado, transform: `scaleY(${b.ry / b.rx})` }} aria-hidden="true">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={b.src} alt="" width={b.lado} height={b.lado} draggable={false} />
           </span>
@@ -349,9 +356,7 @@ export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, 
         <RuedaBuscar t={t} sin={sin} />
 
         <PlacaCanciones canciones={canciones} onOrganizar={onOrganizar} alLeer={alLeer} />
-        {alAcercarPlaca && (
-          <button type="button" className="gm-placa-acercar" style={enCaja(ZONA_PLACA)} aria-label="Acercar el selector de canciones" onClick={alAcercarPlaca} />
-        )}
+        {alAcercarPlaca && <button type="button" className="gm-placa-acercar" style={enCaja(ZONA_PLACA)} aria-label="Acercar el selector de canciones" onClick={alAcercarPlaca} />}
 
         {/* Debajo de los VU, la pantalla de la canción (o solo los avisos, sin canción) */}
         <div className="gm-pantalla" style={enCaja(PANTALLA)}>
@@ -365,6 +370,7 @@ export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, 
                 <>
                   {teclaMetro}
                   {teclaToma}
+                  {teclaFilas}
                 </>
               }
             />

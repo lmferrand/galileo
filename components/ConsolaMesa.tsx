@@ -1744,6 +1744,7 @@ export default function ConsolaMesa({
     contador: grabando && !conPistas ? transcurrido : null,
     rec: { grabando: !!grabando || cuenta !== null, ocupado: estado === "abriendo" || !!pistas?.transporte.cargando, onPulsar: () => void pulsarRec() },
     toma: (tomas.length > 0 || anadidas.length > 0) && !grabando && cuenta === null ? () => setVerTomas(true) : null,
+    filas: pistas?.tomas.filas && !grabando && cuenta === null ? pistas.tomas.filas : null,
     metronomo: teclaMetro,
     onBucle: pistas ? () => setVerBucle(true) : undefined,
     onOrganizar: canciones ? () => setVerCarpetas(true) : undefined,
