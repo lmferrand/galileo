@@ -11,6 +11,11 @@ export interface CancionBase {
   duracion: number;
   frames: number;
   creada: number;
+  /** Con qué se separó, o «propias» si son las pistas del dueño (sin separar) */
+  motor?: string;
+  /** Si son sus pistas: el nombre de cada una y los canales sin nada */
+  nombres?: Partial<Record<Pista, string>>;
+  vacias?: Pista[];
 }
 export interface Proyecto {
   id: string;
@@ -190,6 +195,9 @@ export async function bajarBase(p: Proyecto, alProgreso: (f: number) => void): P
       creada: p.creado,
       duracion: p.cancion.duracion,
       frames: p.cancion.frames,
+      ...(p.cancion.motor ? { motor: p.cancion.motor } : {}),
+      ...(p.cancion.nombres ? { nombres: p.cancion.nombres } : {}),
+      ...(p.cancion.vacias?.length ? { vacias: p.cancion.vacias } : {}),
       grupo: `Proyecto · ${p.nombre}`,
       proyecto: p.id,
       // Ya está en la nube (es la del proyecto): que la Nube no proponga subirla

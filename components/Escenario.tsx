@@ -67,6 +67,8 @@ const HORIZONTAL: Foto = {
 interface Props {
   /** Luz de cada pista (0 apagada … 1), en el orden de PISTAS. */
   luces: number[];
+  /** El nombre de cada pista (tus pistas llevan el suyo), en el orden de PISTAS */
+  nombres?: string[];
   onTocar: (pista: Pista) => void;
   /** Dónde acaban los instrumentos en la pantalla (px desde arriba del escenario), en vertical. */
   onMedir?: (pie: number) => void;
@@ -74,7 +76,7 @@ interface Props {
   horizontal?: boolean;
 }
 
-export default function Escenario({ luces, onTocar, onMedir, horizontal }: Props) {
+export default function Escenario({ luces, nombres, onTocar, onMedir, horizontal }: Props) {
   const caja = useRef<HTMLDivElement>(null);
   const foto = horizontal ? HORIZONTAL : VERTICAL;
   const { ancho: ANCHO, alto: ALTO } = foto;
@@ -161,7 +163,7 @@ export default function Escenario({ luces, onTocar, onMedir, horizontal }: Props
 
         {/* Tocar un instrumento lo quita o lo vuelve a poner */}
         {FOCOS.map((f, i) => {
-          const nombre = PISTAS.find((p) => p.id === f.pista)?.nombre.toLowerCase() ?? f.pista;
+          const nombre = (nombres?.[PISTAS.findIndex((p) => p.id === f.pista)] ?? PISTAS.find((p) => p.id === f.pista)?.nombre ?? f.pista).toLowerCase();
           const suena = luz(f.pista) > 0;
           return (
             <ellipse

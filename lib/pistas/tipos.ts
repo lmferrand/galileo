@@ -13,6 +13,9 @@ export const PISTAS: { id: Pista; nombre: string; /** «la voz», «el bajo»…
 
 export const FRECUENCIA = 44100;
 
+/** El «motor» de una canción hecha con tus propias pistas, sin separar (lib/pistas/importar: juntarPistas) */
+export const MOTOR_PROPIAS = "propias";
+
 /** Una toma tuya añadida a la canción: suena con ella desde su sitio (lib/pistas/tomas) */
 export interface TomaCancion {
   id: string;
@@ -52,7 +55,20 @@ export interface Cancion {
   proyecto?: string;
   /** Tus tomas añadidas a la canción (su audio va aparte, en el almacén del aparato) */
   tomas?: TomaCancion[];
+  /** Hecha con tus propias pistas (sin separar): el nombre de cada una, el de su archivo */
+  nombres?: Partial<Record<Pista, string>>;
+  /** Hecha con tus propias pistas: los canales que se quedaron sin nada (menos de 6 archivos) */
+  vacias?: Pista[];
 }
+
+const PISTA = Object.fromEntries(PISTAS.map((p) => [p.id, p])) as Record<Pista, (typeof PISTAS)[number]>;
+
+/** El nombre de una pista en esta canción: el tuyo si son tus pistas; si no, «Voz», «Bajo»… */
+export const nombreDePista = (c: Pick<Cancion, "nombres"> | null | undefined, p: Pista) => c?.nombres?.[p] || PISTA[p].nombre;
+/** Para los títulos: «la voz», «el bajo»… o «Coros» (entre comillas) si son tus pistas */
+export const conArticuloDePista = (c: Pick<Cancion, "nombres"> | null | undefined, p: Pista) => (c?.nombres?.[p] ? `«${c.nombres[p]}»` : PISTA[p].conArticulo);
+/** Un canal sin nada en una canción hecha con tus pistas */
+export const pistaVacia = (c: Pick<Cancion, "vacias"> | null | undefined, p: Pista) => !!c?.vacias?.includes(p);
 
 export function formatoTiempo(segundos: number): string {
   if (!Number.isFinite(segundos) || segundos < 0) segundos = 0;

@@ -21,6 +21,11 @@ export interface CancionBase {
   duracion: number;
   frames: number;
   creada: number;
+  /** Con qué se separó, o «propias» si son las pistas de alguien (sin separar) */
+  motor?: string;
+  /** Si son sus pistas: el nombre de cada una y los canales sin nada */
+  nombres?: Record<string, string>;
+  vacias?: string[];
 }
 export interface Proyecto {
   id: string;

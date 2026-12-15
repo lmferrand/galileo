@@ -45,7 +45,14 @@ function cabeceraWav(datos: number, frecuencia: number, canales: number): ArrayB
  */
 export async function leerWav(blob: Blob, frames?: number): Promise<Int16Array> {
   const buffer = await blob.arrayBuffer();
-  if (esNuestroWav(buffer)) return new Int16Array(buffer, CABECERA_WAV, (buffer.byteLength - CABECERA_WAV) >> 1);
+  if (esNuestroWav(buffer)) {
+    const muestras = new Int16Array(buffer, CABECERA_WAV, (buffer.byteLength - CABECERA_WAV) >> 1);
+    // (más corta que la canción: un canal vacío de tus pistas, o una que acaba antes; el resto, silencio)
+    if (!frames || muestras.length >= frames * 2) return muestras;
+    const larga = new Int16Array(frames * 2);
+    larga.set(muestras);
+    return larga;
+  }
   try {
     return await descodificar(buffer, frames, true);
   } catch (e) {
@@ -59,7 +66,17 @@ function esNuestroWav(buffer: ArrayBuffer): boolean {
   if (buffer.byteLength < CABECERA_WAV) return false;
   const v = new DataView(buffer);
   const texto = (o: number) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
-  return texto(0) === "RIFF" && texto(8) === "WAVE" && texto(12) === "fmt " && v.getUint16(20, true) === 1 && v.getUint16(34, true) === 16 && texto(36) === "data";
+  // (también estéreo y a 44,1 kHz: un WAV de 16 bits de otro programa puede venir en mono o a 48 kHz)
+  return (
+    texto(0) === "RIFF" &&
+    texto(8) === "WAVE" &&
+    texto(12) === "fmt " &&
+    v.getUint16(20, true) === 1 &&
+    v.getUint16(22, true) === 2 &&
+    v.getUint32(24, true) === FRECUENCIA &&
+    v.getUint16(34, true) === 16 &&
+    texto(36) === "data"
+  );
 }
 
 type CtxOffline = typeof OfflineAudioContext;

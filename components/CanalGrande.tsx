@@ -103,7 +103,7 @@ export default function CanalGrande({ canal: k, indice, anterior, siguiente, ent
             <path d="M15 5l-7 7 7 7" />
           </svg>
         </button>
-        <span className="cg-placa">{PLACAS[indice]}</span>
+        <span className={`cg-placa${k.rotulo ? " cinta" : ""}`}>{k.rotulo ?? PLACAS[indice]}</span>
         <span className="cg-nombre">{k.nombre}</span>
         <button type="button" className="estudio-boton cg-flecha" onClick={siguiente ?? undefined} disabled={!siguiente} aria-label="Canal siguiente">
           <svg viewBox="0 0 24 24" aria-hidden="true">

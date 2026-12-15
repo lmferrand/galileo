@@ -7,6 +7,7 @@ import FondoEstudio from "./FondoEstudio";
 import Nube from "./Nube";
 import Proyectos from "./Proyectos";
 import Hoja from "./Hoja";
+import JuntarPistas from "./JuntarPistas";
 import EstudioEncargos from "./EstudioEncargos";
 import ParaTocar from "./ParaTocar";
 import Repertorio from "./Repertorio";
@@ -16,17 +17,7 @@ import { estudioEncendido, mandarAlEstudio, type EstadoEstudio } from "@/lib/est
 import { ErrorNube, nubeDisponible, separarEnLaNube, type FaseNube } from "@/lib/estudio/nube";
 import { borrarCancion, espacio, listarCanciones, pedirPersistencia } from "@/lib/pistas/almacen";
 import { contenidoZip, esPaquete, importarSeparada, type CancionEnZip } from "@/lib/pistas/importar";
-import {
-  nombreBonito,
-  olvidarAviso,
-  olvidarTerminada,
-  pararSeparacion,
-  separacionCortada,
-  separarCanciones,
-  suscribirSeparacion,
-  type EstadoSeparacion,
-  type Trabajo,
-} from "@/lib/pistas/separar";
+import { nombreBonito, olvidarAviso, olvidarTerminada, pararSeparacion, separacionCortada, separarCanciones, suscribirSeparacion, type EstadoSeparacion, type Trabajo } from "@/lib/pistas/separar";
 import { esMovil as esAparatoMovil } from "@/lib/pistas/aparato";
 import { formatoMB, formatoTiempo, PISTAS, type Cancion } from "@/lib/pistas/tipos";
 import { mantenerPantalla, type BloqueoPantalla } from "@/lib/pantalla";
@@ -87,7 +78,14 @@ export default function Pistas() {
   const cerrarHoja = useCallback(() => setHoja(null), []);
   // Canciones elegidas que esperan a que digas dónde separarlas (aquí o en el estudio)
   const [porSeparar, setPorSeparar] = useState<File[] | null>(null);
-  const cerrarDonde = useCallback(() => setPorSeparar(null), []);
+  // Los mismos archivos, por si son tus pistas y se juntan sin separar (y si se está en ello)
+  const [paraJuntar, setParaJuntar] = useState<File[] | null>(null);
+  const [juntando, setJuntando] = useState(false);
+  const cerrarDonde = useCallback(() => {
+    setPorSeparar(null);
+    setParaJuntar(null);
+    setJuntando(false);
+  }, []);
   const [estudio, setEstudio] = useState<EstadoEstudio | null>(null);
   const [versionEstudio, setVersionEstudio] = useState(0);
   const [mandando, setMandando] = useState<{ nombre: string; hechas: number; total: number; fase: FaseMandando } | null>(null);
@@ -212,7 +210,9 @@ export default function Pistas() {
     const enEsta = new Set<string>();
     const aAnadir = yaSeparadas.filter((c) => (enEsta.has(c.nombre) ? false : (enEsta.add(c.nombre), true)));
     setRepetidas(ya);
-    // Antes de separar, dónde: aquí o en el estudio (más calidad)
+    // Antes de separar, dónde: aquí o en el estudio (más calidad). O sin separar: son tus pistas
+    setParaJuntar(archivos.length ? archivos : null);
+    setJuntando(false);
     if (aSeparar.length) {
       setConNube(nubeDisponible());
       setPorSeparar(aSeparar);
@@ -285,9 +285,7 @@ export default function Pistas() {
           continue;
         } catch (e) {
           const cupo = e instanceof ErrorNube && e.motivo === "cupo";
-          const aviso = cupo
-            ? "se han acabado tus minutos gratis de hoy en la gráfica; va al estudio del PC."
-            : `la gráfica no ha podido (${(e as Error).message}); va al estudio del PC.`;
+          const aviso = cupo ? "se han acabado tus minutos gratis de hoy en la gráfica; va al estudio del PC." : `la gráfica no ha podido (${(e as Error).message}); va al estudio del PC.`;
           avisos.push(cual ? cual + aviso : aviso[0].toUpperCase() + aviso.slice(1));
         }
       }
@@ -447,29 +445,54 @@ export default function Pistas() {
         />
       </Hoja>
 
-      <Hoja abierta={porSeparar !== null} titulo="¿Dónde las separo?" onCerrar={cerrarDonde}>
-        <div className="donde">
-          <button type="button" className="donde-opcion" onClick={separarAqui}>
-            <span className="donde-titulo">Aquí</span>
-            <span className="donde-texto">En este aparato. Calidad normal; tarda unos minutos y hay que dejar la app abierta.</span>
-          </button>
-          <button type="button" className="donde-opcion mejor" onClick={() => void separarEnEstudio()}>
-            <span className="donde-titulo">En el estudio · más calidad</span>
-            <span className="donde-texto">
-              {conNube ? (
-                <>
-                  En una gráfica gratis: menos de un minuto por canción, con la app abierta. Cada persona tiene unas cuantas al día; si se
-                  acaban, va al PC del estudio (unos 15 minutos) y vuelve sola a tu lista.
-                </>
-              ) : (
-                <>
-                  Se separa en el estudio de Galileo y vuelve sola a tu lista, aunque cierres la app. Unos 15 minutos por canción.{" "}
-                  {estudioEncendido(estudio) ? "Ahora está encendido." : "Ahora está apagado: empezará cuando se encienda."}
-                </>
-              )}
-            </span>
-          </button>
-        </div>
+      <Hoja
+        abierta={porSeparar !== null}
+        titulo={juntando && paraJuntar ? (paraJuntar.length === 1 ? "Tal cual, sin separar" : "Tus pistas, sin separar") : "¿Dónde las separo?"}
+        onCerrar={cerrarDonde}
+      >
+        {juntando && paraJuntar ? (
+          <JuntarPistas
+            archivos={paraJuntar}
+            onVolver={() => setJuntando(false)}
+            onHecha={(c) => {
+              cerrarDonde();
+              void Promise.resolve(recargar()).then(() => setAbierta(c));
+            }}
+          />
+        ) : (
+          <div className="donde">
+            <button type="button" className="donde-opcion" onClick={separarAqui}>
+              <span className="donde-titulo">Aquí</span>
+              <span className="donde-texto">En este aparato. Calidad normal; tarda unos minutos y hay que dejar la app abierta.</span>
+            </button>
+            <button type="button" className="donde-opcion mejor" onClick={() => void separarEnEstudio()}>
+              <span className="donde-titulo">En el estudio · más calidad</span>
+              <span className="donde-texto">
+                {conNube ? (
+                  <>
+                    En una gráfica gratis: menos de un minuto por canción, con la app abierta. Cada persona tiene unas cuantas al día; si se acaban, va al PC del estudio (unos 15 minutos) y vuelve
+                    sola a tu lista.
+                  </>
+                ) : (
+                  <>
+                    Se separa en el estudio de Galileo y vuelve sola a tu lista, aunque cierres la app. Unos 15 minutos por canción.{" "}
+                    {estudioEncendido(estudio) ? "Ahora está encendido." : "Ahora está apagado: empezará cuando se encienda."}
+                  </>
+                )}
+              </span>
+            </button>
+            {paraJuntar && (
+              <button type="button" className="donde-opcion" onClick={() => setJuntando(true)}>
+                <span className="donde-titulo">{paraJuntar.length === 1 ? "Sin separar · tal cual" : "Sin separar · son mis pistas"}</span>
+                <span className="donde-texto">
+                  {paraJuntar.length === 1
+                    ? "Entera en un canal de la Mesa, para grabar encima."
+                    : "Ya vienen separadas (de tu grabación o de otro programa): cada una a un canal de la Mesa, con su nombre."}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
       </Hoja>
 
       <Hoja
@@ -511,15 +534,15 @@ export default function Pistas() {
       <Hoja abierta={hoja === "ayuda"} titulo="Cómo funciona" onCerrar={cerrarHoja}>
         <ul className="pistas-ayuda">
           <li>
-            <b>Canciones:</b> elige uno o varios mp3, m4a o wav{esMovil ? " de la app Archivos (hasta 8 minutos)" : ""}. Se separan en voz,
-            guitarra, bajo, batería, piano y el resto, aquí mismo y una detrás de otra.
+            <b>Canciones:</b> elige uno o varios mp3, m4a o wav{esMovil ? " de la app Archivos (hasta 8 minutos)" : ""}. Se separan en voz, guitarra, bajo, batería, piano y el resto, aquí mismo y una
+            detrás de otra.
           </li>
           <li>
             <b>.zip:</b> varias canciones juntas. Las que ya vienen separadas entran al momento.
           </li>
           <li>
-            <b>En el estudio:</b> al elegir canciones puedes mandarlas al estudio de Galileo, que separa con más calidad y te las devuelve
-            solas a esta lista (unos 15 minutos por canción; hasta 3 a la vez y de 10 minutos como mucho).
+            <b>En el estudio:</b> al elegir canciones puedes mandarlas al estudio de Galileo, que separa con más calidad y te las devuelve solas a esta lista (unos 15 minutos por canción; hasta 3 a la
+            vez y de 10 minutos como mucho).
           </li>
           <li>La primera vez que separas aquí se descarga el separador ({PESO_MODELO}): mejor con wifi.</li>
           <li>Las de Apple Music o Spotify no se pueden abrir: vienen protegidas.</li>
@@ -539,9 +562,7 @@ export default function Pistas() {
             >
               {ejemplo && "fraccion" in ejemplo ? `Bajando la canción de ejemplo… ${Math.round(ejemplo.fraccion * 100)} %` : "Probar con una canción de ejemplo"}
             </button>
-            <p className="pistas-letra-pequena">
-              {ejemplo && "error" in ejemplo ? ejemplo.error : `Viene ya separada (${PESO_EJEMPLO}).`}
-            </p>
+            <p className="pistas-letra-pequena">{ejemplo && "error" in ejemplo ? ejemplo.error : `Viene ya separada (${PESO_EJEMPLO}).`}</p>
           </div>
         )}
         {uso && (
@@ -603,11 +624,7 @@ export default function Pistas() {
 
       {repetidas.length > 0 && (
         <div className="tarjeta" role="status">
-          <p>
-            {repetidas.length === 1
-              ? `«${repetidas[0]}» ya la tenías separada. No se repite.`
-              : `Ya tenías separadas ${repetidas.length}: ${repetidas.join(", ")}. No se repiten.`}
-          </p>
+          <p>{repetidas.length === 1 ? `«${repetidas[0]}» ya la tenías separada. No se repite.` : `Ya tenías separadas ${repetidas.length}: ${repetidas.join(", ")}. No se repiten.`}</p>
           <button type="button" className="boton-texto" onClick={() => setRepetidas([])}>
             Vale
           </button>
@@ -738,7 +755,13 @@ function TarjetaTrabajo({ trabajo, enCola, tanda }: { trabajo: Trabajo; enCola: 
       )}
       <p className="trabajo-cancion">{trabajo.nombre}</p>
       <p className="trabajo-titulo">{titulo}</p>
-      <div className={`progreso ${fraccion === null ? "indefinido" : ""}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={fraccion === null ? undefined : Math.round(fraccion * 100)}>
+      <div
+        className={`progreso ${fraccion === null ? "indefinido" : ""}`}
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={fraccion === null ? undefined : Math.round(fraccion * 100)}
+      >
         <span style={{ width: fraccion === null ? undefined : `${Math.max(2, fraccion * 100)}%` }} />
       </div>
       <div className="trabajo-pie">
@@ -753,9 +776,7 @@ function TarjetaTrabajo({ trabajo, enCola, tanda }: { trabajo: Trabajo; enCola: 
           {enCola.length > 2 ? ` y ${enCola.length - 2} más` : ""}.
         </p>
       )}
-      <p className="pistas-letra-pequena">
-        {enCola.length > 0 ? "Deja Galileo abierta hasta que acaben todas; «Parar» las para todas." : "Deja esta pantalla abierta hasta que acabe."}
-      </p>
+      <p className="pistas-letra-pequena">{enCola.length > 0 ? "Deja Galileo abierta hasta que acaben todas; «Parar» las para todas." : "Deja esta pantalla abierta hasta que acabe."}</p>
     </div>
   );
 }

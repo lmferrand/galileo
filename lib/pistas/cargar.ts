@@ -12,7 +12,7 @@ import { leerAudios } from "./almacen";
 import type { ClickCancion } from "./ajustesCancion";
 import { esMovil } from "./aparato";
 import { sacarPulso } from "./pulso";
-import { separadaConRoformer } from "./importar";
+import { sinLimpiarBajo } from "./importar";
 import { LimpiezaBajo } from "./limpiarBajo";
 import { FRECUENCIA, PISTAS, type Cancion, type Pista } from "./tipos";
 import { leerWav } from "./wav";
@@ -133,7 +133,7 @@ export async function leerPistasDeCancion(cancion: Cancion, vivo: () => boolean 
   const audios = await leerAudios(cancion.id, IDS);
   // Separada en el PC con BS-RoFormer: ya reparte bien los graves. Si no, los graves que el
   // separador dejó en otras pistas van al bajo.
-  if (separadaConRoformer(cancion) || I_BAJO < 0 || !LimpiezaBajo.disponible()) return leerTodas(audios, cancion.frames, vivo);
+  if (sinLimpiarBajo(cancion) || I_BAJO < 0 || !LimpiezaBajo.disponible()) return leerTodas(audios, cancion.frames, vivo);
   // (en el móvil, un solo hilo limpiando: cada uno gasta mientras trabaja lo que ocupan dos pistas,
   // y tarda poco más porque va a la vez que se descodifica)
   const limpieza = new LimpiezaBajo(holgado() ? 4 : esMovil() ? 1 : 2);

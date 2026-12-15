@@ -3023,3 +3023,27 @@ button.sala-fila:focus-visible {
     opacity: 0;
   }
 }
+
+/* Tus pistas, sin separar (JuntarPistas, en la hoja «¿Dónde las separo?») */
+.juntar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.juntar .nube-texto,
+.juntar .proyectos-sub {
+  margin: 0;
+}
+.juntar-lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.juntar-archivo {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

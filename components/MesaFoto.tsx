@@ -36,16 +36,34 @@ const SUBE_TAPA = 5;
 
 type Caja = [number, number, number, number];
 const ROJAS: Caja[] = [
-  [122, 465, 35, 38], [299, 465, 32, 38], [464, 465, 30, 38], [627, 465, 30, 38],
-  [787, 465, 29, 38], [943, 465, 30, 38], [1103, 465, 30, 38], [1261, 465, 31, 38],
+  [122, 465, 35, 38],
+  [299, 465, 32, 38],
+  [464, 465, 30, 38],
+  [627, 465, 30, 38],
+  [787, 465, 29, 38],
+  [943, 465, 30, 38],
+  [1103, 465, 30, 38],
+  [1261, 465, 31, 38],
 ];
 const SOLOS: Caja[] = [
-  [161, 465, 52, 37], [336, 465, 46, 37], [500, 465, 45, 37], [662, 465, 46, 37],
-  [822, 465, 44, 37], [979, 465, 44, 37], [1139, 465, 45, 37], [1297, 465, 46, 37],
+  [161, 465, 52, 37],
+  [336, 465, 46, 37],
+  [500, 465, 45, 37],
+  [662, 465, 46, 37],
+  [822, 465, 44, 37],
+  [979, 465, 44, 37],
+  [1139, 465, 45, 37],
+  [1297, 465, 46, 37],
 ];
 const SELECTS: Caja[] = [
-  [218, 465, 55, 37], [388, 465, 50, 37], [551, 465, 50, 37], [714, 465, 49, 37],
-  [871, 465, 49, 37], [1029, 465, 49, 37], [1189, 465, 50, 37], [1347, 465, 50, 37],
+  [218, 465, 55, 37],
+  [388, 465, 50, 37],
+  [551, 465, 50, 37],
+  [714, 465, 49, 37],
+  [871, 465, 49, 37],
+  [1029, 465, 49, 37],
+  [1189, 465, 50, 37],
+  [1347, 465, 50, 37],
 ];
 
 /** Los faders: centro de la ranura, dónde empieza y acaba, y el recorrido del centro de la tapa */
@@ -75,8 +93,14 @@ const PLACAS: Caja[] = [
 
 /** Cada tira, de su rótulo a sus ruedas: en el móvil, tocarla abre el canal en grande */
 const TIRAS: Caja[] = [
-  [76, 40, 222, 420], [300, 40, 156, 420], [458, 40, 155, 420], [615, 40, 158, 420],
-  [775, 40, 154, 420], [931, 40, 158, 420], [1091, 40, 158, 420], [1251, 40, 157, 420],
+  [76, 40, 222, 420],
+  [300, 40, 156, 420],
+  [458, 40, 155, 420],
+  [615, 40, 158, 420],
+  [775, 40, 154, 420],
+  [931, 40, 158, 420],
+  [1091, 40, 158, 420],
+  [1251, 40, 157, 420],
 ];
 
 /** Las tiras, para taparlas cuando no tienen nada (sin entrada 2, sin canción) */
@@ -149,7 +173,21 @@ function RuedaMaestra({ r, p }: { r: (typeof RUEDAS_MAESTRAS)[number]; p: PropsM
   );
 }
 
-function FaderFoto({ c, nombre, valor, onCambio, medidor, desactivado }: { c: Carril; nombre: string; valor: number; onCambio: (v: number) => void; /** Para encontrar su luz de nivel (data-medidor) */ medidor: string; desactivado?: boolean }) {
+function FaderFoto({
+  c,
+  nombre,
+  valor,
+  onCambio,
+  medidor,
+  desactivado,
+}: {
+  c: Carril;
+  nombre: string;
+  valor: number;
+  onCambio: (v: number) => void;
+  /** Para encontrar su luz de nivel (data-medidor) */ medidor: string;
+  desactivado?: boolean;
+}) {
   const pos = posDeAmplitud(valor);
   const p: PropsMando = {
     nombre,
@@ -237,6 +275,8 @@ function CanalDeLaFoto({ i, k, leer }: { i: number; k: CanalFoto; leer: (donde: 
 export interface CanalFoto {
   /** «Entrada 1», «Voz»… */
   nombre: string;
+  /** Tus pistas: su nombre, escrito en una cinta pegada sobre el rótulo de la foto (VOCALS, DRUMS…) */
+  rotulo?: string;
   /** «la entrada 1», «la voz»… */
   titulo: string;
   c: AjustesCanal;
@@ -280,7 +320,10 @@ export function ruedasDe(k: CanalFoto, leer: (texto: string) => void): { color: 
     { color: "plata", p: mando("Agudos", c.ecualizador.agudos, -12, 12, 1, dB, (x, v) => ({ ...x, ecualizador: { ...x.ecualizador, activo: true, agudos: v } })) },
     {
       color: "rojo",
-      p: mando("Compresor", efecto(c.compresor.activo, c.compresor.cantidad), 0, 1, 0.05, conCero("apagado"), (x, v) => ({ ...x, compresor: { activo: v > 0, cantidad: v > 0 ? v : x.compresor.cantidad } })),
+      p: mando("Compresor", efecto(c.compresor.activo, c.compresor.cantidad), 0, 1, 0.05, conCero("apagado"), (x, v) => ({
+        ...x,
+        compresor: { activo: v > 0, cantidad: v > 0 ? v : x.compresor.cantidad },
+      })),
     },
     { color: "plata", p: mando("Panorama", c.panorama, -1, 1, 0.05, panorama, (x, v) => ({ ...x, panorama: v })) },
     {
@@ -339,6 +382,21 @@ export default function MesaFoto({ escala, canales, sinEntrada2, general, onGene
         <div className={`mf-pistas${conCancion ? "" : " sin"}`} inert={!conCancion}>
           {canales.slice(2).map((k, j) => k && <CanalDeLaFoto key={j} i={j + 2} k={k} leer={leer} />)}
         </div>
+
+        {/* Tus pistas: como en un estudio, su nombre en una cinta de pintor sobre el rótulo grabado */}
+        {conCancion &&
+          canales.map((k, i) =>
+            k?.rotulo ? (
+              <span
+                key={`cinta${i}`}
+                className="mf-cinta"
+                style={{ ...enCaja([TIRAS[i][0] + 15, 47, TIRAS[i][2] - 30, 38]), fontSize: k.rotulo.length <= 8 ? 22 : k.rotulo.length <= 12 ? 18 : 15, rotate: `${i % 2 ? 0.9 : -1.3}deg` }}
+                aria-hidden="true"
+              >
+                <span>{k.rotulo}</span>
+              </span>
+            ) : null,
+          )}
 
         {PLACAS.map((c, i) => (
           <button

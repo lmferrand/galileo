@@ -54,7 +54,9 @@ export async function llamar<T>(ruta: string, cuerpo?: unknown): Promise<T> {
 }
 
 /** Lo que se guarda de cada canción en la nube (info.json). */
-export type InfoNube = Pick<Cancion, "id" | "nombre" | "duracion" | "frames" | "creada"> & { bytesMp3?: number; credito?: string };
+export type InfoNube = Pick<Cancion, "id" | "nombre" | "duracion" | "frames" | "creada"> &
+  // (con qué se separó y, si son tus pistas, sus nombres y los canales vacíos)
+  Partial<Pick<Cancion, "motor" | "nombres" | "vacias">> & { bytesMp3?: number; credito?: string };
 
 export async function listarNube(): Promise<InfoNube[]> {
   const r = await llamar<{ canciones: InfoNube[] }>("/api/nube/lista");

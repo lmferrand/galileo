@@ -54,6 +54,11 @@ export async function subirCancion(cancion: Cancion, alProgreso: (fraccion: numb
     frames: cancion.frames,
     creada: cancion.creada,
     bytesMp3,
+    // Con qué se hizo (separada en el PC, o tus pistas: así no se limpia el bajo al bajarla) y,
+    // si son tus pistas, sus nombres y los canales sin nada
+    ...(cancion.motor ? { motor: cancion.motor } : {}),
+    ...(cancion.nombres ? { nombres: cancion.nombres } : {}),
+    ...(cancion.vacias?.length ? { vacias: cancion.vacias } : {}),
   };
   const pi = permisos["info.json"];
   const { error } = await almacen.uploadToSignedUrl(pi.path, pi.token, new Blob([JSON.stringify(info)], { type: "application/json" }), {

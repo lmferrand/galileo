@@ -13,13 +13,26 @@ import { actualizarCancion, borrarTomaCancion, guardarTomaCancion, renombrarCanc
 import { crearWav } from "@/lib/pistas/wav";
 import { anadirTomaACancion, gananciaDeToma, leerTomasDeCancion, MAX_TOMAS_CANCION } from "@/lib/pistas/tomas";
 import { Reproductor } from "@/lib/pistas/reproductor";
-import { separadaConRoformer } from "@/lib/pistas/importar";
+import { sinLimpiarBajo } from "@/lib/pistas/importar";
 import { describirMezcla, guardarArchivo, mezclarCancion, nombreArchivo } from "@/lib/pistas/exportar";
-import { formatoTiempo, FRECUENCIA, PISTAS, type Cancion, type Pista, type TomaCancion } from "@/lib/pistas/tipos";
+import { conArticuloDePista, formatoTiempo, FRECUENCIA, nombreDePista, PISTAS, pistaVacia, type Cancion, type Pista, type TomaCancion } from "@/lib/pistas/tipos";
 import { tomaA, type Toma } from "@/lib/mesa/toma";
 import { ondaDe } from "@/lib/pistas/onda";
 import { leerPistasDeCancion, pulsoDeCancion } from "@/lib/pistas/cargar";
-import { ajustesPorDefecto, guardarAjustesCancion, leerAjustesCancion, moverUno, nombreNuevo, NOMBRES_PARTES, ponerCompas, pulsoAnticuado, pulsoDoble, pulsoMitad, type ClickCancion, type Marca } from "@/lib/pistas/ajustesCancion";
+import {
+  ajustesPorDefecto,
+  guardarAjustesCancion,
+  leerAjustesCancion,
+  moverUno,
+  nombreNuevo,
+  NOMBRES_PARTES,
+  ponerCompas,
+  pulsoAnticuado,
+  pulsoDoble,
+  pulsoMitad,
+  type ClickCancion,
+  type Marca,
+} from "@/lib/pistas/ajustesCancion";
 import { VERSION_PULSO } from "@/lib/pistas/pulso";
 import { Posicion, usePosicion } from "@/lib/pistas/posicion";
 import { bucleDeCompases, compasesDe, moverBucle, type Bucle } from "@/lib/pistas/compases";
@@ -73,7 +86,6 @@ const compartidoValido = (a: Compartido | undefined, n: number): a is Compartido
   typeof a.velocidad === "number" &&
   typeof a.tono === "number";
 
-
 const MEZCLAS: { nombre: string; sin: Pista | null }[] = [
   { nombre: "Todo", sin: null },
   { nombre: "Sin guitarra", sin: "guitarra" },
@@ -87,11 +99,7 @@ const VEL_MIN = 0.5;
 const VEL_MAX = 1;
 const TROZO_MINIMO = 1; // segundos
 
-type Guardado =
-  | { estado: "preparando"; pct?: number }
-  | { estado: "listo"; blob: Blob; nombre: string; aviso?: string }
-  | { estado: "hecho"; texto: string }
-  | { estado: "error"; texto: string };
+type Guardado = { estado: "preparando"; pct?: number } | { estado: "listo"; blob: Blob; nombre: string; aviso?: string } | { estado: "hecho"; texto: string } | { estado: "error"; texto: string };
 
 const esMovil = () => typeof navigator !== "undefined" && /iPhone|iPad|Android/i.test(navigator.userAgent);
 
@@ -143,8 +151,8 @@ function TiempoAhora({ posicion }: { posicion: Posicion }) {
 export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEntrar = false, canciones, onAbrirOtra, onCambiadas, soloMesa = false, alMesa }: Props) {
   const rep = useRef<Reproductor | null>(null);
   const [cargando, setCargando] = useState(true);
-  // Separada en el PC con BS-RoFormer: ya reparte bien los graves, no se limpia el bajo
-  const sinLimpiar = separadaConRoformer(cancion);
+  // Separada en el PC con BS-RoFormer (ya reparte bien los graves) o tus pistas: no se limpia el bajo
+  const sinLimpiar = sinLimpiarBajo(cancion);
   const [error, setError] = useState<string | null>(null);
   const [tocando, setTocando] = useState(false);
   // Por dónde va la canción: no es estado de esta pantalla (se repintaría entera 10 veces por
@@ -912,8 +920,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setSilencio(PISTAS.map((p) => p.id === sin));
     setVolumen(PISTAS.map(() => 1));
   };
-  const mezclaActiva = (sin: Pista | null) =>
-    !algunSolo && volumen.every((v) => v === 1) && PISTAS.every((p, i) => silencio[i] === (p.id === sin));
+  const mezclaActiva = (sin: Pista | null) => !algunSolo && volumen.every((v) => v === 1) && PISTAS.every((p, i) => silencio[i] === (p.id === sin));
   const cambiar = (lista: boolean[], i: number) => lista.map((v, j) => (j === i ? !v : v));
   // Tocar un instrumento del escenario: lo quita o lo vuelve a poner (con algún «Solo», lo añade o lo saca del solo).
   const tocarInstrumento = (pista: Pista) => {
@@ -975,8 +982,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   };
 
   // ---- Velocidad ----
-  const cambiarVelocidad = (delta: number) =>
-    setVelocidad((v) => Math.round(Math.max(VEL_MIN, Math.min(VEL_MAX, v + delta)) * 100) / 100);
+  const cambiarVelocidad = (delta: number) => setVelocidad((v) => Math.round(Math.max(VEL_MIN, Math.min(VEL_MAX, v + delta)) * 100) / 100);
 
   // ---- Guardar la mezcla ----
   const prepararMezcla = async () => {
@@ -1017,8 +1023,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const pct = (s: number) => `${(Math.min(s, cancion.duracion) / Math.max(1, cancion.duracion)) * 100}%`;
   const pistasMesa: PistasMesa = {
     id: cancion.id,
-    nombres: PISTAS.map((p) => p.nombre),
-    conArticulo: PISTAS.map((p) => p.conArticulo),
+    // (tus pistas: cada una con su nombre; un canal sin nada, «Libre»)
+    nombres: PISTAS.map((p) => (pistaVacia(cancion, p.id) ? "Libre" : nombreDePista(cancion, p.id))),
+    conArticulo: PISTAS.map((p) => conArticuloDePista(cancion, p.id)),
+    propias: !!cancion.nombres,
     volumen,
     silencio,
     solo,
@@ -1064,8 +1072,17 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     pararToma: () => rep.current?.pararToma(),
     sala: conSala ? vistaSala : undefined,
     alGrabar: conSala ? alGrabar : undefined,
-    tomas: { lista: tomasCancion, tope: MAX_TOMAS_CANCION, anadir: anadirToma, onVolumen: volumenToma, onSilencio: silencioToma, onMover: moverToma, onNombre: nombreToma, borrar: borrarTomaAnadida,
-      proyecto: conSala && cosasProyecto ? { yo: cosasProyecto.yo, dueno: cosasProyecto.dueno, compartir: compartirTomaAnadida, sinSitio } : undefined },
+    tomas: {
+      lista: tomasCancion,
+      tope: MAX_TOMAS_CANCION,
+      anadir: anadirToma,
+      onVolumen: volumenToma,
+      onSilencio: silencioToma,
+      onMover: moverToma,
+      onNombre: nombreToma,
+      borrar: borrarTomaAnadida,
+      proyecto: conSala && cosasProyecto ? { yo: cosasProyecto.yo, dueno: cosasProyecto.dueno, compartir: compartirTomaAnadida, sinSitio } : undefined,
+    },
     mezclaConToma: async (toma: Toma, formato: Formato, alProgreso?: (hecho: number) => void) => {
       const a = await mezclarCancion(cancion, efectivas, { muestras: tomaA(toma, FRECUENCIA), desde: (toma.desde ?? 0) * FRECUENCIA }, formato, alProgreso);
       return { ...a, nombre: nombreArchivo({ ...cancion, nombre }, efectivas, a.formato).replace(/\.(\w+)$/, " + mi toma.$1") };
@@ -1125,7 +1142,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
 
   return (
     <main className="app app-pistas con-escenario">
-      <Escenario luces={luces} onTocar={tocarInstrumento} onMedir={setPie} horizontal={horizontal} />
+      <Escenario luces={luces} nombres={PISTAS.map((p) => nombreDePista(cancion, p.id))} onTocar={tocarInstrumento} onMedir={setPie} horizontal={horizontal} />
 
       <div className="reproductor-arriba" ref={arriba}>
         <header className="cabecera">
@@ -1173,13 +1190,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               </svg>
             </button>
             {cancion.credito && (
-              <button
-                type="button"
-                className="credito-i"
-                onClick={() => setVerCredito((v) => !v)}
-                aria-expanded={verCredito}
-                aria-label="Autoría y licencia de la canción"
-              >
+              <button type="button" className="credito-i" onClick={() => setVerCredito((v) => !v)} aria-expanded={verCredito} aria-label="Autoría y licencia de la canción">
                 i
               </button>
             )}
@@ -1248,32 +1259,35 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               </section>
             )}
 
-            <section aria-label="Mezclas rápidas">
-              <div className="mezclas">
-                {MEZCLAS.map((m) => (
-                  <button key={m.nombre} type="button" className="chip" aria-pressed={mezclaActiva(m.sin)} onClick={() => aplicarMezcla(m.sin)}>
-                    {m.nombre}
-                  </button>
-                ))}
-              </div>
-            </section>
+            {/* (con una sola pista tuya no hay nada que quitar) */}
+            {(!cancion.nombres || PISTAS.filter((p) => !pistaVacia(cancion, p.id)).length > 1) && (
+              <section aria-label="Mezclas rápidas">
+                <div className="mezclas">
+                  {/* (tus pistas: «Sin» cada una de las que hay, con su nombre) */}
+                  {(cancion.nombres ? [MEZCLAS[0], ...PISTAS.filter((p) => !pistaVacia(cancion, p.id)).map((p) => ({ nombre: `Sin ${nombreDePista(cancion, p.id)}`, sin: p.id }))] : MEZCLAS).map(
+                    (m) => (
+                      <button key={m.sin ?? "todo"} type="button" className="chip" aria-pressed={mezclaActiva(m.sin)} onClick={() => aplicarMezcla(m.sin)}>
+                        {m.nombre}
+                      </button>
+                    ),
+                  )}
+                </div>
+              </section>
+            )}
 
             <p className="escenario-ayuda">Toca un instrumento del estudio para quitarlo o volver a ponerlo.</p>
 
             <section className="mesa" aria-label="Pistas">
               {PISTAS.map((p, i) => {
+                // (tus pistas: un canal sin nada no sale)
+                if (pistaVacia(cancion, p.id)) return null;
+                const nombre = nombreDePista(cancion, p.id);
                 const apagada = efectivas[i] === 0;
                 return (
                   <div key={p.id} className={`canal ${apagada ? "apagado" : ""}`}>
                     <div className="canal-cabeza">
-                      <span className="canal-nombre">{p.nombre}</span>
-                      <button
-                        type="button"
-                        className="canal-boton"
-                        aria-pressed={solo[i]}
-                        onClick={() => setSolo((s) => cambiar(s, i))}
-                        aria-label={`Solo ${p.nombre}`}
-                      >
+                      <span className="canal-nombre">{nombre}</span>
+                      <button type="button" className="canal-boton" aria-pressed={solo[i]} onClick={() => setSolo((s) => cambiar(s, i))} aria-label={`Solo ${nombre}`}>
                         Solo
                       </button>
                       <button
@@ -1281,7 +1295,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                         className="canal-boton silencio"
                         aria-pressed={silencio[i]}
                         onClick={() => setSilencio((s) => cambiar(s, i))}
-                        aria-label={silencio[i] ? `Volver a oír ${p.nombre}` : `Quitar ${p.nombre}`}
+                        aria-label={silencio[i] ? `Volver a oír ${nombre}` : `Quitar ${nombre}`}
                       >
                         {silencio[i] ? <IconoMudo /> : <IconoSuena />}
                       </button>
@@ -1297,7 +1311,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                         const v = Number(e.target.value);
                         setVolumen((vs) => vs.map((x, j) => (j === i ? v : x)));
                       }}
-                      aria-label={`Volumen de ${p.nombre}`}
+                      aria-label={`Volumen de ${nombre}`}
                       style={{ "--hecho": `${Math.min(1, volumen[i]) * 100}%` } as CSSProperties}
                     />
                   </div>
@@ -1308,7 +1322,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                 <div key={t.id} className={`canal canal-toma ${t.silencio || t.volumen < 0.005 ? "apagado" : ""}`}>
                   <div className="canal-cabeza">
                     <span className="canal-nombre">
-                      {t.nombre} <small>{t.proyecto && cosasProyecto && t.proyecto.autor !== cosasProyecto.yo ? `de ${t.proyecto.autorNombre}, ` : ""}desde {formatoTiempo(t.desde / FRECUENCIA)}</small>
+                      {t.nombre}{" "}
+                      <small>
+                        {t.proyecto && cosasProyecto && t.proyecto.autor !== cosasProyecto.yo ? `de ${t.proyecto.autorNombre}, ` : ""}desde {formatoTiempo(t.desde / FRECUENCIA)}
+                      </small>
                     </span>
                     <button
                       type="button"
@@ -1420,7 +1437,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                   </button>
                 ))}
               </div>
-              <p className="practica-ayuda">Pon la canción donde empieza cada parte y toca su nombre. Luego, tocar la parte va a ella y ↻ la repite. Esta canción lo recuerda, igual que su mezcla y su velocidad.</p>
+              <p className="practica-ayuda">
+                Pon la canción donde empieza cada parte y toca su nombre. Luego, tocar la parte va a ella y ↻ la repite. Esta canción lo recuerda, igual que su mezcla y su velocidad.
+              </p>
 
               <div className="practica-fila click-cancion">
                 <span className="practica-titulo">Click</span>
@@ -1480,13 +1499,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                     {hasta !== null ? `Hasta ${formatoTiempo(hasta)}` : "Acaba aquí"}
                   </button>
                   {trozoValido && (
-                    <button
-                      type="button"
-                      className={`interruptor-mini ${repetir ? "on" : ""}`}
-                      role="switch"
-                      aria-checked={repetir}
-                      onClick={() => setRepetir((r) => !r)}
-                    >
+                    <button type="button" className={`interruptor-mini ${repetir ? "on" : ""}`} role="switch" aria-checked={repetir} onClick={() => setRepetir((r) => !r)}>
                       <span className="interruptor-pista" aria-hidden="true">
                         <span className="interruptor-bola" />
                       </span>

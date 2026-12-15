@@ -64,7 +64,8 @@ export default function Nube({ canciones, esMovil, onCambio, onAbrir }: Props) {
     setProgreso((p) => ({ ...p, [info.id]: { tipo: "bajar", f: 0 } }));
     try {
       const urls = await enlacesBajada(info.id);
-      const c = await importarPistas(urls, { id: info.id, nombre: info.nombre, creada: info.creada, nube: true }, (f) =>
+      const extra = { ...(info.motor ? { motor: info.motor } : {}), ...(info.nombres ? { nombres: info.nombres } : {}), ...(info.vacias?.length ? { vacias: info.vacias } : {}) };
+      const c = await importarPistas(urls, { id: info.id, nombre: info.nombre, creada: info.creada, nube: true, ...extra }, (f) =>
         setProgreso((p) => ({ ...p, [info.id]: { tipo: "bajar", f } })),
       );
       await onCambio();

@@ -30,6 +30,7 @@ import {
   ruta,
   textoCorto,
   tokenValido,
+  type CancionBase,
   type Invitacion,
   type Miembro,
   type Proyecto,
@@ -96,13 +97,29 @@ async function lista(uid: string) {
   return proyectos.filter(Boolean).sort((a, b) => b!.creado - a!.creado);
 }
 
+/** Lo que viaja con la canción base si son las pistas del dueño: con qué se hizo, sus nombres y los canales vacíos */
+function deLaCancion(info: { motor?: unknown; nombres?: unknown; vacias?: unknown }): Partial<CancionBase> {
+  const esPista = (k: unknown): k is string => typeof k === "string" && (PISTAS_NUBE as readonly string[]).includes(k);
+  const fuera: Partial<CancionBase> = {};
+  if (typeof info.motor === "string" && /^[a-z]{1,20}$/.test(info.motor)) fuera.motor = info.motor;
+  if (info.nombres && typeof info.nombres === "object") {
+    const n = Object.entries(info.nombres as Record<string, unknown>).filter(([k, v]) => esPista(k) && typeof v === "string" && v.trim());
+    if (n.length) fuera.nombres = Object.fromEntries(n.map(([k, v]) => [k, textoCorto(v, 40)]));
+  }
+  if (Array.isArray(info.vacias)) {
+    const v = info.vacias.filter(esPista);
+    if (v.length) fuera.vacias = v;
+  }
+  return fuera;
+}
+
 /** Un proyecto nuevo con una canción de la nube del dueño como base */
 async function crear(uid: string, nombreCuenta: string, c: Cuerpo) {
   const nombre = textoCorto(c.nombre, 80);
   const cancionId = c.cancionId;
   if (!nombre) return respuesta({ error: "Ponle un nombre al proyecto." }, 400);
   if (!idValido(cancionId)) return respuesta({ error: "Elige la canción base." }, 400);
-  const info = await leerJson<{ nombre: string; duracion: number; frames: number; creada: number }>(`${uid}/${cancionId}/info.json`);
+  const info = await leerJson<{ nombre: string; duracion: number; frames: number; creada: number; motor?: unknown; nombres?: unknown; vacias?: unknown }>(`${uid}/${cancionId}/info.json`);
   if (!info) return respuesta({ error: "Esa canción no está en tu nube: súbela primero." }, 404);
   const pid = nuevoPid();
   for (const p of PISTAS_NUBE) await copiar(`${uid}/${cancionId}/${p}.mp3`, ruta.base(pid, p));
@@ -111,7 +128,7 @@ async function crear(uid: string, nombreCuenta: string, c: Cuerpo) {
     nombre,
     creado: Date.now(),
     dueno: uid,
-    cancion: { nombre: textoCorto(info.nombre, 120) || nombre, duracion: info.duracion, frames: info.frames, creada: info.creada },
+    cancion: { nombre: textoCorto(info.nombre, 120) || nombre, duracion: info.duracion, frames: info.frames, creada: info.creada, ...deLaCancion(info) },
   };
   await escribirJson(ruta.proyecto(pid), proyecto);
   const miNombre = textoCorto(c.miNombre) || nombreCuenta;
@@ -256,10 +273,7 @@ async function cosas(uid: string, c: Cuerpo) {
     listarJson<Propuesta>(ruta.cosas(pid, "propuesta")),
     listarJson<TomaProyecto>(ruta.cosas(pid, "toma")),
   ]);
-  const [urlsPartituras, urlsTomas] = await Promise.all([
-    enlaces(partituras.map((p) => ruta.cosa(pid, "partitura", p.id, p.ext))),
-    enlaces(tomas.map((t) => ruta.cosa(pid, "toma", t.id, "mp3"))),
-  ]);
+  const [urlsPartituras, urlsTomas] = await Promise.all([enlaces(partituras.map((p) => ruta.cosa(pid, "partitura", p.id, p.ext))), enlaces(tomas.map((t) => ruta.cosa(pid, "toma", t.id, "mp3")))]);
   return respuesta({
     yo: uid,
     dueno: m.proyecto.dueno,
@@ -341,7 +355,13 @@ async function guardarToma(uid: string, c: Cuerpo) {
 async function proponer(uid: string, c: Cuerpo) {
   const m = await deMiembro(uid, c.pid);
   if (m instanceof Response) return m;
-  const texto = typeof c.texto === "string" ? c.texto.replace(/[ \t]+/g, " ").trim().slice(0, 400) : "";
+  const texto =
+    typeof c.texto === "string"
+      ? c.texto
+          .replace(/[ \t]+/g, " ")
+          .trim()
+          .slice(0, 400)
+      : "";
   const segundo = Number(c.segundo);
   if (!texto) return respuesta({ error: "Escribe lo que propones." }, 400);
   if (!Number.isFinite(segundo) || segundo < 0) return respuesta({ error: "Elige un punto de la canción." }, 400);

@@ -85,6 +85,8 @@ export interface PistasMesa {
   /** La canción (al cambiarla, la Mesa no se desmonta: ver «Otra canción» más abajo) */
   id: string;
   nombres: string[];
+  /** Son tus pistas (sin separar): sus nombres van escritos en una cinta sobre el rótulo de cada canal */
+  propias?: boolean;
   /** «la voz», «el bajo»… (para el título de sus efectos) */
   conArticulo: string[];
   volumen: number[];
@@ -300,20 +302,12 @@ function Pieza({
 }) {
   return (
     <div className="cf-pieza" style={{ width: ANCHO_MESA * escala, height: PIEZA.alto * escala }}>
-      <div
-        className={`cf-pieza-cinta${tocar?.cinta ? " cf-parte" : ""}`}
-        style={{ left: PIEZA.xCinta * escala, top: 0 }}
-        {...tocar?.cinta}
-      >
+      <div className={`cf-pieza-cinta${tocar?.cinta ? " cf-parte" : ""}`} style={{ left: PIEZA.xCinta * escala, top: 0 }} {...tocar?.cinta}>
         <div ref={cinta} inert={!!tocar?.cinta || activa === "mesa"}>
           <GrabadoraMesa escala={escala * K_CINTA} {...propsCinta} quieta={cintaQuieta} />
         </div>
       </div>
-      <div
-        className={`cf-pieza-mesa${tocar?.mesa ? " cf-parte" : ""}`}
-        style={{ left: 0, top: PIEZA.yMesa * escala }}
-        {...tocar?.mesa}
-      >
+      <div className={`cf-pieza-mesa${tocar?.mesa ? " cf-parte" : ""}`} style={{ left: 0, top: PIEZA.yMesa * escala }} {...tocar?.mesa}>
         <div ref={abajo} inert={!!tocar?.mesa || activa === "cinta"}>
           <MesaFoto escala={escala} {...propsMesa} />
         </div>
@@ -434,16 +428,11 @@ export default function ConsolaMesa({
   const estado = useEstadoMesa();
   const n = pistas?.nombres.length ?? 0;
   const [cambiados, setAjustes] = useState<AjustesMesa | null>(null);
-  const [pistasCambiadas, setAjustesPistas] = useState<AjustesCanal[] | null>(
-    null,
-  );
+  const [pistasCambiadas, setAjustesPistas] = useState<AjustesCanal[] | null>(null);
   const [retraso, setRetraso] = useState<number | null>(null);
   const [abierta, setAbierta] = useState<Abierta | null>(null);
   // «Solo» de las entradas (el de las pistas es el del reproductor). No se guarda: es para oír algo un momento.
-  const [soloEntradas, setSoloEntradas] = useState<[boolean, boolean]>([
-    false,
-    false,
-  ]);
+  const [soloEntradas, setSoloEntradas] = useState<[boolean, boolean]>([false, false]);
   const soloEnEntradas = soloEntradas[0] || soloEntradas[1];
   const algunSolo = soloEnEntradas || (pistas?.solo.some(Boolean) ?? false);
   const [lectura, setLectura] = useState<{
@@ -454,13 +443,8 @@ export default function ConsolaMesa({
   const abajo = useRef<HTMLDivElement>(null);
   const cinta = useRef<HTMLDivElement>(null);
   const ultimasPistas = useRef(pistas);
-  const ajustes =
-    cambiados ?? (hidratado ? leerAjustesMesa() : AJUSTES_INICIALES);
-  const ajustesPistas =
-    pistasCambiadas ??
-    (hidratado
-      ? leerAjustesPistas(n)
-      : Array.from({ length: n }, () => AJUSTES_PISTA));
+  const ajustes = cambiados ?? (hidratado ? leerAjustesMesa() : AJUSTES_INICIALES);
+  const ajustesPistas = pistasCambiadas ?? (hidratado ? leerAjustesPistas(n) : Array.from({ length: n }, () => AJUSTES_PISTA));
   const encendida = estado === "encendida";
   const conPistas = n > 0;
 
@@ -515,10 +499,7 @@ export default function ConsolaMesa({
     if (tLectura.current) clearTimeout(tLectura.current);
     tLectura.current = setTimeout(() => setLectura(null), LECTURA_MS);
   };
-  useEffect(
-    () => () => void (tLectura.current && clearTimeout(tLectura.current)),
-    [],
-  );
+  useEffect(() => () => void (tLectura.current && clearTimeout(tLectura.current)), []);
 
   // Al cambiar un «Solo»: las entradas y las pistas, a la vez
   useEffect(() => {
@@ -1218,8 +1199,7 @@ export default function ConsolaMesa({
     onPointerDown: (e: React.PointerEvent) => {
       const el = e.target as Element;
       // (de lejos, las partes enteras ya tienen su toque)
-      bajo.current =
-        !e.isPrimary || el.closest(".cf-parte") ? null : { x: e.clientX, y: e.clientY, paso: !!el.closest(".cf-paso"), arrastra: !!el.closest(SE_ARRASTRA) };
+      bajo.current = !e.isPrimary || el.closest(".cf-parte") ? null : { x: e.clientX, y: e.clientY, paso: !!el.closest(".cf-paso"), arrastra: !!el.closest(SE_ARRASTRA) };
     },
     onPointerUp: (e: React.PointerEvent) => {
       const b = bajo.current;
@@ -1352,9 +1332,7 @@ export default function ConsolaMesa({
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", volver);
-      [...luces, general].forEach((el) =>
-        el?.style.setProperty("--nivel", "0%"),
-      );
+      [...luces, general].forEach((el) => el?.style.setProperty("--nivel", "0%"));
       agujas.forEach((el, i) => el?.setAttribute("transform", `rotate(${VU_REPOSO} ${VUS[i].eje[0]} ${VUS[i].eje[1]})`));
     };
     // «medida»: en el ordenador la vista es la misma antes y después de medir, y sin esto las agujas
@@ -1410,28 +1388,24 @@ export default function ConsolaMesa({
     : consejo
       ? `Consejo · ${consejo}`
       : cuenta !== null
-      ? `● Prepárate: ${cuenta}…`
-      : grabando
-      ? "● Grabando lo que tocas (REC para parar)"
-      : pistas?.transporte.error
-      ? `No se ha podido abrir la canción · ${pistas.transporte.error}`
-      : pistas?.transporte.cargando
-      ? pistas.transporte.esperaTocar
-        ? "Cargando la canción… sonará en cuanto esté lista"
-        : "Cargando la canción…"
-      : encendida
-      ? `${estadoTexto}${!oirse ? (modo === "sin" ? " · sin interfaz: no te oyes al grabar" : " · sin oírte en los cascos") : retraso !== null ? ` · retraso ≈ ${retraso} ms` : ""}`
-      : estado !== "apagada"
-        ? estadoTexto
-        : conPistas
-          ? null
-          : "Toca INPUT 1 para encender las entradas · REC graba lo que tocas";
+        ? `● Prepárate: ${cuenta}…`
+        : grabando
+          ? "● Grabando lo que tocas (REC para parar)"
+          : pistas?.transporte.error
+            ? `No se ha podido abrir la canción · ${pistas.transporte.error}`
+            : pistas?.transporte.cargando
+              ? pistas.transporte.esperaTocar
+                ? "Cargando la canción… sonará en cuanto esté lista"
+                : "Cargando la canción…"
+              : encendida
+                ? `${estadoTexto}${!oirse ? (modo === "sin" ? " · sin interfaz: no te oyes al grabar" : " · sin oírte en los cascos") : retraso !== null ? ` · retraso ≈ ${retraso} ms` : ""}`
+                : estado !== "apagada"
+                  ? estadoTexto
+                  : conPistas
+                    ? null
+                    : "Toca INPUT 1 para encender las entradas · REC graba lo que tocas";
 
-  const tituloHoja = abierta
-    ? abierta.tipo === "entrada"
-      ? `la entrada ${abierta.i + 1}`
-      : (pistas?.conArticulo[abierta.i] ?? "")
-    : "";
+  const tituloHoja = abierta ? (abierta.tipo === "entrada" ? `la entrada ${abierta.i + 1}` : (pistas?.conArticulo[abierta.i] ?? "")) : "";
 
   const entrada = (i: 0 | 1): CanalFoto => {
     const c = ajustes.canales[i];
@@ -1474,6 +1448,7 @@ export default function ConsolaMesa({
       };
     return {
       nombre: pistas.nombres[j],
+      ...(pistas.propias ? { rotulo: pistas.nombres[j] } : {}),
       titulo: pistas.conArticulo[j],
       c: ajustesPistas[j],
       ganancia: { min: -12, max: 12 },
@@ -1596,19 +1571,9 @@ export default function ConsolaMesa({
         // El móvil tumbado: el escritorio, la grabadora y la mesa en una sola capa (camaraDe). No se
         // desmonta al acercarse ni al abrir un canal: solo cambia desde dónde se mira
         <div className="cf-camara" style={camara.marco} inert={vista === "canal"} {...gestos}>
-          <div
-            ref={escena}
-            className={`cf-escena${suave ? " suave" : ""}${fija ? " fija" : ""}`}
-            style={{ width: camara.escena.w, height: camara.escena.h, transform: transformDe(encuadre) }}
-          >
+          <div ref={escena} className={`cf-escena${suave ? " suave" : ""}${fija ? " fija" : ""}`} style={{ width: camara.escena.w, height: camara.escena.h, transform: transformDe(encuadre) }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              className="cf-escritorio"
-              src="/mesa/escritorio2.webp"
-              alt=""
-              draggable={false}
-              style={{ left: camara.fondo.x, top: camara.fondo.y, width: camara.fondo.w, height: camara.fondo.h }}
-            />
+            <img className="cf-escritorio" src="/mesa/escritorio2.webp" alt="" draggable={false} style={{ left: camara.fondo.x, top: camara.fondo.y, width: camara.fondo.w, height: camara.fondo.h }} />
             {estuche && <EstucheMesa {...estuche} onAbrir={setDisco} />}
             <div className="cf-en-escena" style={{ left: camara.pieza.x, top: camara.pieza.y }}>
               <Pieza
@@ -1774,9 +1739,7 @@ export default function ConsolaMesa({
           onCerrar={cerrarEquipo}
         />
       )}
-      {verCarpetas && canciones && (
-        <CarpetasMesa canciones={canciones.lista} onCambiadas={canciones.onCambiadas ?? (() => undefined)} onCerrar={() => setVerCarpetas(false)} />
-      )}
+      {verCarpetas && canciones && <CarpetasMesa canciones={canciones.lista} onCambiadas={canciones.onCambiadas ?? (() => undefined)} onCerrar={() => setVerCarpetas(false)} />}
 
       {verBucle && pistas && <BucleMesa t={pistas.transporte} onCerrar={() => setVerBucle(false)} />}
 
@@ -1815,7 +1778,8 @@ export default function ConsolaMesa({
             </header>
             <div className="hoja-cuerpo cal-hoja">
               <p className="toma-ayuda">
-                Para que lo que grabas caiga a tiempo con la canción, mido lo que tarda de verdad este aparato en sonar y en oírte. Suenan unos clics (unos 10 segundos) y el micrófono tiene que oírlos.
+                Para que lo que grabas caiga a tiempo con la canción, mido lo que tarda de verdad este aparato en sonar y en oírte. Suenan unos clics (unos 10 segundos) y el micrófono tiene que
+                oírlos.
               </p>
               <ol className="cal-pasos">
                 <li>Sube el volumen.</li>
@@ -1869,7 +1833,8 @@ export default function ConsolaMesa({
                 </div>
               </section>
               <p className="toma-ayuda">
-                A mano: si tu toma suena tarde respecto a la canción, sube el ajuste; si suena antes de tiempo, bájalo. Vale para lo que grabes a partir de ahora. Si cambias de cascos o de altavoz (sobre todo a Bluetooth), calibra otra vez.
+                A mano: si tu toma suena tarde respecto a la canción, sube el ajuste; si suena antes de tiempo, bájalo. Vale para lo que grabes a partir de ahora. Si cambias de cascos o de altavoz
+                (sobre todo a Bluetooth), calibra otra vez.
               </p>
             </div>
           </div>
@@ -2046,11 +2011,23 @@ export default function ConsolaMesa({
                         </label>
                         <div className="toma-mover" role="group" aria-label={`Mover ${t.nombre}`}>
                           <span>A tiempo</span>
-                          <button type="button" className="boton-secundario toma-boton" onClick={() => pistas.tomas.onMover(t.id, -10)} disabled={(t.movida ?? 0) <= -500} aria-label="Que suene 10 milisegundos antes">
+                          <button
+                            type="button"
+                            className="boton-secundario toma-boton"
+                            onClick={() => pistas.tomas.onMover(t.id, -10)}
+                            disabled={(t.movida ?? 0) <= -500}
+                            aria-label="Que suene 10 milisegundos antes"
+                          >
                             ◀ Antes
                           </button>
                           <output>{t.movida ? `${t.movida > 0 ? "+" : "−"}${Math.abs(t.movida)} ms` : "en su sitio"}</output>
-                          <button type="button" className="boton-secundario toma-boton" onClick={() => pistas.tomas.onMover(t.id, 10)} disabled={(t.movida ?? 0) >= 500} aria-label="Que suene 10 milisegundos después">
+                          <button
+                            type="button"
+                            className="boton-secundario toma-boton"
+                            onClick={() => pistas.tomas.onMover(t.id, 10)}
+                            disabled={(t.movida ?? 0) >= 500}
+                            aria-label="Que suene 10 milisegundos después"
+                          >
                             Después ▶
                           </button>
                           {!!t.movida && (
@@ -2064,11 +2041,13 @@ export default function ConsolaMesa({
                   </ul>
                   {!!pistas.tomas.proyecto?.sinSitio && (
                     <p className="toma-estado">
-                      {pistas.tomas.proyecto.sinSitio === 1 ? "Hay 1 toma más en el proyecto" : `Hay ${pistas.tomas.proyecto.sinSitio} tomas más en el proyecto`}, pero aquí caben {pistas.tomas.tope}: borra alguna para que llegue.
+                      {pistas.tomas.proyecto.sinSitio === 1 ? "Hay 1 toma más en el proyecto" : `Hay ${pistas.tomas.proyecto.sinSitio} tomas más en el proyecto`}, pero aquí caben {pistas.tomas.tope}:
+                      borra alguna para que llegue.
                     </p>
                   )}
                   <p className="toma-ayuda">
-                    Suenan con la canción desde su sitio (también en Pistas y al exportar la mezcla). Caben {pistas.tomas.tope}. Llevan los efectos con que las grabaste. Si una se oye tarde, «◀ Antes»; si se adelanta, «Después ▶» (de 10 en 10 ms, con la canción sonando). Toca su nombre para cambiarlo.
+                    Suenan con la canción desde su sitio (también en Pistas y al exportar la mezcla). Caben {pistas.tomas.tope}. Llevan los efectos con que las grabaste. Si una se oye tarde, «◀
+                    Antes»; si se adelanta, «Después ▶» (de 10 en 10 ms, con la canción sonando). Toca su nombre para cambiarlo.
                     {pistas.tomas.proyecto && " «Compartir con el proyecto» se la manda a los demás músicos; las que compartan ellos llegan solas."}
                   </p>
                 </section>
@@ -2080,21 +2059,11 @@ export default function ConsolaMesa({
 
       {abierta !== null && (
         <div className="hoja-fondo" onClick={() => setAbierta(null)}>
-          <div
-            className="hoja"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Efectos de ${tituloHoja}`}
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="hoja" role="dialog" aria-modal="true" aria-label={`Efectos de ${tituloHoja}`} onClick={(e) => e.stopPropagation()}>
             <div className="hoja-asa" aria-hidden="true" />
             <header className="hoja-cabecera">
               <h2>Efectos de {tituloHoja}</h2>
-              <button
-                type="button"
-                className="boton-texto"
-                onClick={() => setAbierta(null)}
-              >
+              <button type="button" className="boton-texto" onClick={() => setAbierta(null)}>
                 Listo
               </button>
             </header>
@@ -2171,16 +2140,9 @@ export default function ConsolaMesa({
                 </button>
               )}
               {abierta.tipo === "entrada" ? (
-                <EfectosMesa
-                  canal={ajustes.canales[abierta.i]}
-                  onCambio={(f) => cambiarEntrada(abierta.i, f)}
-                />
+                <EfectosMesa canal={ajustes.canales[abierta.i]} onCambio={(f) => cambiarEntrada(abierta.i, f)} />
               ) : (
-                <EfectosMesa
-                  canal={ajustesPistas[abierta.i]}
-                  onCambio={(f) => cambiarPista(abierta.i, f)}
-                  sinPuerta
-                />
+                <EfectosMesa canal={ajustesPistas[abierta.i]} onCambio={(f) => cambiarPista(abierta.i, f)} sinPuerta />
               )}
             </div>
           </div>
