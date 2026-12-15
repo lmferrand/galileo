@@ -3763,3 +3763,38 @@ button.sala-fila:focus-visible {
   color: var(--bg);
   white-space: nowrap;
 }
+/* Las herramientas (mano, tijera, lo mejor) y el imán, bajo la cabecera de la vista de pistas */
+.vp-herramientas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 6px max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
+  border-bottom: 1px solid var(--linea);
+}
+.vp-herramientas .vp-rejilla button span {
+  font-size: 15px;
+}
+.vp-iman {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: color-mix(in oklab, var(--texto) 70%, transparent);
+}
+.vp-iman select {
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--linea);
+  background: var(--superficie);
+  color: var(--texto);
+  font: inherit;
+}
+.vp-cuerpo.con-cortar .vp-bloque {
+  cursor: crosshair;
+}
+.vp-cuerpo.con-mejor .vp-bloque.fuente,
+.vp-cuerpo.con-mejor .vp-bloque:not(.carpeta):not(.lo-mejor) {
+  cursor: text;
+}

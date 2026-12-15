@@ -240,7 +240,9 @@ interface Arrastre {
   toque: Toque;
 }
 type Toque = "carpeta" | "dentro" | "suelta";
-type Modo = "mover" | "barrer" | "fijo" | "asa" | "trozo";
+type Modo = "mover" | "barrer" | "fijo" | "asa" | "trozo" | "cortar";
+/** Las herramientas, como en un estudio: mover (la mano), cortar (la tijera) y elegir lo mejor de cada toma */
+type Herramienta = "mover" | "cortar" | "mejor";
 /** Un bloque: `ts`, lo que se mueve con él (la carpeta entera o él solo) */
 interface ComoBloque {
   ts: TomaCancion[];
@@ -580,6 +582,8 @@ export default function VistaPistas({
     setNota(`«${nombreAfinada(t.nombre)}» suena ahora (${nombreTonalidad(ton, notacion)}). La original sigue en su carpeta: tócala para comparar.`);
   };
 
+  // ---- La herramienta de arriba: ✋ mover, ✂ cortar o ★ elegir lo mejor de cada toma ----
+  const [herramienta, setHerramienta] = useState<Herramienta>("mover");
   // ---- La cuadrícula con imán: el trozo que arrastras se pega a sus líneas (negras, corcheas…) ----
   const [iman, setIman] = useState<0 | Rejilla>(2);
   const rejilla = pulso && iman ? puntosRejilla(pulso.golpes, iman) : [];
@@ -679,7 +683,7 @@ export default function VistaPistas({
     const a = arrastre.current;
     if (!a) return;
     const dx = e.clientX - a.x0;
-    if (a.modo === "fijo" || (!a.movido && Math.abs(dx) < UMBRAL)) return;
+    if (a.modo === "fijo" || a.modo === "cortar" || (!a.movido && Math.abs(dx) < UMBRAL)) return;
     if (!a.movido) {
       a.movido = true;
       setAviso(null);
@@ -702,7 +706,24 @@ export default function VistaPistas({
     if (a.modo === "trozo" && a.movido) {
       const t = tomas.find((x) => x.id === a.id);
       const d = pasoTrozo(a, e.clientX);
+      setElegida({ id: a.id, carpeta: null });
       if (t && a.trozo && d) moverPieza(t, a.trozo, d);
+      else if (t && a.trozo) setPieza({ id: t.id, ...a.trozo });
+      return;
+    }
+    // La tijera: corta la toma justo donde tocas (y la línea va ahí)
+    if (a.modo === "cortar") {
+      const t = tomas.find((x) => x.id === a.id);
+      if (!t) return;
+      if (a.carpeta) {
+        tocar("carpeta", a.id, a.carpeta);
+        return setNota("Corta dentro de la carpeta, en la toma que quieras.");
+      }
+      if (t.trozos) return setAviso("«Lo mejor» no se corta: corta las tomas de su carpeta.");
+      const en = fotogramaEn(a, e.clientX);
+      onIr(en / FRECUENCIA);
+      setElegida({ id: t.id, carpeta: null });
+      void editar(t.id, { tipo: "cortar", en: Math.round(en - t.desde) });
       return;
     }
     if (a.modo === "asa") {
@@ -849,17 +870,27 @@ export default function VistaPistas({
       className={`vp-bloque${o.clase ?? ""}${t.aparte ? " aparte" : ""}${t.silencio ? " callada" : ""}${elegida?.id === t.id && elegida.carpeta === o.carpeta ? " elegida" : ""}${movida?.ids.includes(t.id) ? " moviendo" : ""}`}
       style={{ left: (desdeDe(t) / FRECUENCIA) * pxs, width: Math.max(4, (t.frames / FRECUENCIA) * pxs) }}
       onPointerDown={(e) => {
-        // (en un asa de la elegida, se recorta ese borde; dentro del trozo elegido, se mueve ese trozo; en el resto, lo de siempre)
+        // En un asa de la elegida, se recorta ese borde. Con la tijera, se corta donde tocas. Con la mano:
+        // en una toma cortada, se mueve el trozo que agarras; en una toma de una carpeta abierta, la carpeta
+        // entera (para no descolocar «Lo mejor»); en el resto, lo de siempre. Con ★, se elige lo mejor
         const lado = (e.target as HTMLElement).dataset.lado;
         const en = pxs > 0 ? ((e.clientX - e.currentTarget.getBoundingClientRect().left) / pxs) * FRECUENCIA : -1;
-        const trozo = !o.carpeta && piezaSel?.id === t.id && en >= piezaSel.ini && en < piezaSel.fin ? { ini: piezaSel.ini, fin: piezaSel.fin } : undefined;
+        const piezas = !o.carpeta && !t.trozos ? piezasDe(t) : [];
+        const agarrada = herramienta === "mover" && piezas.length > 1 ? piezas.find((x) => en >= x.ini && en < x.fin) : undefined;
+        const trozo = agarrada ?? (!o.carpeta && piezaSel?.id === t.id && en >= piezaSel.ini && en < piezaSel.fin ? { ini: piezaSel.ini, fin: piezaSel.fin } : undefined);
+        const base = { id: t.id, grupo: grupoDeToma(t), toque: o.toque };
+        const carpeta = herramienta === "mover" && o.toque === "dentro" && !t.trozos ? tomas.filter((x) => grupoDeToma(x) === grupoDeToma(t)) : null;
         empezar(
           e,
           lado === "izq" || lado === "der"
-            ? { id: t.id, carpeta: null, grupo: grupoDeToma(t), modo: "asa", lado, frames: t.frames, ids: [t.id], desde0: [t.desde], toque: o.toque }
-            : trozo
-              ? { id: t.id, carpeta: null, grupo: grupoDeToma(t), modo: "trozo", trozo, ids: [t.id], desde0: [t.desde], toque: o.toque }
-              : { id: t.id, carpeta: o.carpeta, grupo: grupoDeToma(t), modo: o.modo, ids: o.ts.map((x) => x.id), desde0: o.ts.map((x) => x.desde), toque: o.toque },
+            ? { ...base, carpeta: null, modo: "asa", lado, frames: t.frames, ids: [t.id], desde0: [t.desde] }
+            : herramienta === "cortar"
+              ? { ...base, carpeta: o.carpeta, modo: "cortar", ids: [t.id], desde0: [t.desde] }
+              : trozo
+                ? { ...base, carpeta: null, modo: "trozo", trozo, ids: [t.id], desde0: [t.desde] }
+                : carpeta
+                  ? { ...base, carpeta: null, modo: "mover", ids: carpeta.map((x) => x.id), desde0: carpeta.map((x) => x.desde) }
+                  : { ...base, carpeta: o.carpeta, modo: o.modo, ids: o.ts.map((x) => x.id), desde0: o.ts.map((x) => x.desde) },
         );
       }}
       onPointerMove={mover}
@@ -1096,7 +1127,50 @@ export default function VistaPistas({
         </div>
       </header>
 
-      <div className="vp-cuerpo">
+      <div className="vp-herramientas" role="toolbar" aria-label="Herramientas">
+        <div className="vp-rejilla" role="group" aria-label="Herramienta">
+          {(
+            [
+              { h: "mover", icono: "✋", nombre: "Mover", ayuda: "Arrastra tomas, carpetas y trozos cortados" },
+              { h: "cortar", icono: "✂", nombre: "Cortar", ayuda: "Toca una toma donde quieras cortarla" },
+              { h: "mejor", icono: "★", nombre: "Lo mejor", ayuda: "En una carpeta abierta, pasa el dedo por los trozos buenos de cada toma" },
+            ] as const
+          ).map((x) => (
+            <button
+              key={x.h}
+              type="button"
+              aria-pressed={herramienta === x.h}
+              title={x.ayuda}
+              onClick={() => {
+                setHerramienta(x.h);
+                setAviso(null);
+                setNota(
+                  x.h === "mover"
+                    ? "✋ Mover: arrastra una toma o una carpeta; en una toma cortada, arrastra un trozo y su principio se pega al imán."
+                    : x.h === "cortar"
+                      ? "✂ Cortar: toca una toma justo donde empieza o acaba lo que quieras mover. Luego, con ✋, arrastra el trozo."
+                      : "★ Lo mejor: abre una carpeta y pasa el dedo por los trozos buenos de cada toma; toca uno iluminado para quitarlo.",
+                );
+              }}
+            >
+              <span aria-hidden="true">{x.icono}</span> {x.nombre}
+            </button>
+          ))}
+        </div>
+        <label className="vp-iman">
+          <span>Imán</span>
+          <select value={iman} onChange={(e) => setIman(Number(e.target.value) as 0 | Rejilla)} disabled={!pulso}>
+            <option value={0}>No</option>
+            {REJILLAS.map((r) => (
+              <option key={r.div} value={r.div}>
+                {r.nombre}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className={`vp-cuerpo con-${herramienta}`}>
         <div className="vp-nombres">
           <div className="vp-regla-hueco">
             {pulso && (
@@ -1311,16 +1385,6 @@ export default function VistaPistas({
                     <span>Buscando el ritmo de la base…</span>
                   )}
                 </div>
-                <div className="vp-voz-mando">
-                  <span>Imán</span>
-                  <div className="vp-rejilla" role="group" aria-label="Imán de la cuadrícula">
-                    {[{ div: 0 as const, nombre: "No" }, ...REJILLAS].map((r) => (
-                      <button key={r.div} type="button" aria-pressed={iman === r.div} onClick={() => setIman(r.div)}>
-                        {r.nombre}
-                      </button>
-                    ))}
-                  </div>
-                </div>
                 <div className="vp-pie-botones vp-empujar">
                   <span>Mover el trozo</span>
                   <button
@@ -1417,8 +1481,8 @@ export default function VistaPistas({
                 {piezaSel
                   ? "Arrastra el trozo iluminado: su principio se pega a la línea más cercana de la cuadrícula (con «Imán: No», va libre). Se mueve entero, sin estirarse, y ↶ lo deshace. «Borrar este trozo» lo quita."
                   : (tomaSel.cortes?.length ?? 0) > 0
-                    ? "Toca un trozo de la toma para elegirlo: lo puedes llevar a la cuadrícula o borrarlo. Arrastra sus bordes para recortarla."
-                    : "Para mover una sílaba a su golpe: pon la línea donde empieza y ✂, y donde acaba y ✂; toca el trozo y arrástralo. Arrastra los bordes de la toma para recortarla."}
+                    ? "Con ✋, arrastra un trozo: su principio se pega a la línea más cercana del imán. Tócalo para elegirlo y borrarlo. Arrastra los bordes de la toma para recortarla."
+                    : "Para llevar una sílaba a su golpe: con ✂ arriba, toca donde empieza y donde acaba; luego, con ✋, arrastra ese trozo. Arrastra los bordes de la toma para recortarla."}
               </p>
             ) : tomaSel.trozos ? (
               <p className="vp-ayuda">Para cambiar «Lo mejor», pasa el dedo por las tomas de su carpeta; toca un trozo iluminado para quitarlo.</p>
@@ -1507,7 +1571,9 @@ export default function VistaPistas({
                 : nota
                   ? nota
                   : grupos.some((g) => g.length > 1 && abiertos.has(grupoDeToma(g[0])))
-                    ? "Pasa el dedo por los trozos buenos de cada toma: suben a «Lo mejor» y se juntan. Toca uno iluminado para quitarlo; toca una toma para que suene entera."
+                    ? herramienta === "mejor"
+                      ? "Pasa el dedo por los trozos buenos de cada toma: suben a «Lo mejor» y se juntan. Toca uno iluminado para quitarlo; toca una toma para que suene entera."
+                      : "Para quedarte con lo mejor de cada toma, elige ★ Lo mejor arriba y pasa el dedo por los trozos buenos. Con ✋ arrastras la carpeta entera; con ✂ cortas donde toques."
                     : grupos.some((g) => g.length > 1)
                       ? "Toca una carpeta de tomas para abrirla y toca la toma que quieras que suene. Arrastra para que entre antes o después."
                       : tomas.length
