@@ -95,7 +95,7 @@ export async function mezclarCancion(cancion: Cancion, ganancias: number[], enci
     for (let i = 0; i < n; i++) suma[i] += datos[i] * g;
   }
   // Tus tomas añadidas, cada una desde su sitio
-  for (const { ficha, datos } of await leerTomasDeCancion(cancion.id).catch(() => [])) {
+  for (const { ficha, datos } of (await leerTomasDeCancion(cancion.id).catch(() => null))?.suenan ?? []) {
     const g = gananciaDeToma(ficha);
     if (g < 0.0001) continue;
     const ini = Math.max(0, ficha.desde) * 2;

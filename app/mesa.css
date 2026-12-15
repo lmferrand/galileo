@@ -2141,6 +2141,47 @@ html.con-mesa body::before {
 .toma-anadida.callada .toma-dur {
   opacity: 0.55;
 }
+/* Las tomas de una misma parte, juntas: suena «la buena» (★) y las demás se guardan aparte, sin sonar */
+.toma-grupo {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 14px;
+  border: 1px dashed color-mix(in oklab, var(--laton) 45%, transparent);
+}
+.toma-grupo-cabeza {
+  margin: 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--laton-claro);
+  font-variant-numeric: tabular-nums;
+}
+.toma-fila.buena {
+  border-color: color-mix(in oklab, var(--laton) 75%, transparent);
+}
+.toma-estrella {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--laton) 30%, transparent);
+  color: var(--laton-claro);
+  font-size: 12px;
+  font-weight: 800;
+}
+.toma-aparte {
+  background: transparent;
+}
+.toma-aparte .toma-nombre,
+.toma-aparte .toma-dur {
+  opacity: 0.72;
+}
+/* Al grabar otra vez donde ya hay una toma tuya: otra toma de esa parte u otra capa */
+.toma-encima {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: #b9a58c;
+}
 /* El nombre de una toma añadida: se toca para cambiarlo */
 .toma-nombre-boton {
   display: inline-flex;

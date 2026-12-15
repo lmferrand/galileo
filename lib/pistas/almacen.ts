@@ -3,7 +3,7 @@
 // por pista, con clave "<id>:<pista>"). Tus tomas añadidas a una canción (lib/pistas/tomas) van
 // igual: su audio en «audios» con clave "<id>:toma:<toma>" y su ficha en la de la canción.
 
-import type { Cancion, Pista, TomaCancion } from "./tipos";
+import { MAX_TOMAS_GUARDADAS, type Cancion, type Pista, type TomaCancion } from "./tipos";
 
 const BD = "clavija-pistas";
 const VERSION = 1;
@@ -100,7 +100,11 @@ export async function leerCancion(id: string): Promise<Cancion | null> {
 const claveToma = (id: string, toma: string) => `${id}:toma:${toma}`;
 
 /** Añade una toma a la canción: su audio y su ficha, de una vez. Con `tope`, falla si ya hay tantas. */
-export async function guardarTomaCancion(id: string, toma: TomaCancion, audio: Blob, tope = Infinity) {
+/**
+ * Guarda una toma con la canción. `tope`: cuántas pueden sonar (las «aparte» no cuentan); `ajustar`:
+ * cambia las que ya había en la misma escritura (al llegar «la buena» de un grupo, la anterior se aparta).
+ */
+export async function guardarTomaCancion(id: string, toma: TomaCancion, audio: Blob, tope = Infinity, ajustar?: (antes: TomaCancion[]) => TomaCancion[]) {
   const db = await abrir();
   const tx = db.transaction(["canciones", "audios"], "readwrite");
   const store = tx.objectStore("canciones");
@@ -108,9 +112,12 @@ export async function guardarTomaCancion(id: string, toma: TomaCancion, audio: B
   let fallo: Error | null = null;
   pet.onsuccess = () => {
     const cancion = pet.result as Cancion | undefined;
-    const antes = (cancion?.tomas ?? []).filter((t) => t.id !== toma.id);
+    let antes = (cancion?.tomas ?? []).filter((t) => t.id !== toma.id);
+    if (ajustar) antes = ajustar(antes);
+    const suenan = antes.filter((t) => !t.aparte).length + (toma.aparte ? 0 : 1);
     if (!cancion) fallo = new Error("Esta canción ya no está en el aparato.");
-    else if (antes.length >= tope) fallo = new Error(`Ya hay ${tope} tomas añadidas a esta canción: borra alguna para añadir otra.`);
+    else if (suenan > tope) fallo = new Error(`Ya suenan ${tope} tomas en esta canción: borra o aparta alguna para añadir otra.`);
+    else if (antes.length >= MAX_TOMAS_GUARDADAS) fallo = new Error(`Ya hay ${MAX_TOMAS_GUARDADAS} tomas guardadas en esta canción: borra alguna para grabar otra.`);
     if (fallo) return tx.abort();
     tx.objectStore("audios").put(audio, claveToma(id, toma.id));
     store.put({ ...cancion, tomas: [...antes, toma], id });

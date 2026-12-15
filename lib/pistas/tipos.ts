@@ -29,9 +29,18 @@ export interface TomaCancion {
   volumen: number;
   silencio: boolean;
   creada: number;
+  /** Las que grabaste en la misma parte de la canción van juntas (el id de la primera): suena una, «la buena» */
+  grupo?: string;
+  /** Guardada en su grupo sin sonar (no es «la buena»): ni se carga en el reproductor */
+  aparte?: boolean;
   /** Compartida en el proyecto de la canción (tuya) o llegada de otro músico (lib/proyectos/tomas) */
   proyecto?: { id: string; autor: string; autorNombre: string; creada: number };
 }
+
+/** Cuántas tomas caben guardadas en una canción (las que suenan y las apartadas) */
+export const MAX_TOMAS_GUARDADAS = 24;
+/** Las tomas de la misma parte van juntas: el grupo de una (las de antes no tenían, cada una el suyo) */
+export const grupoDeToma = (t: TomaCancion) => t.grupo ?? t.id;
 
 export interface Cancion {
   id: string;

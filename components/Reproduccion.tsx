@@ -11,11 +11,11 @@ import type { PistasMesa } from "./ConsolaMesa";
 import { useHorizontal } from "@/lib/horizontal";
 import { actualizarCancion, borrarTomaCancion, guardarTomaCancion, renombrarCancion } from "@/lib/pistas/almacen";
 import { crearWav } from "@/lib/pistas/wav";
-import { anadirTomaACancion, gananciaDeToma, leerTomasDeCancion, MAX_TOMAS_CANCION } from "@/lib/pistas/tomas";
+import { gananciaDeToma, guardarTomaGrabada, idNuevo, leerTomasDeCancion, MAX_TOMAS_CANCION, queSuenan, sonidoDeToma, tomaDeSonido } from "@/lib/pistas/tomas";
 import { Reproductor } from "@/lib/pistas/reproductor";
 import { sinLimpiarBajo } from "@/lib/pistas/importar";
 import { describirMezcla, guardarArchivo, mezclarCancion, nombreArchivo } from "@/lib/pistas/exportar";
-import { conArticuloDePista, formatoTiempo, FRECUENCIA, nombreDePista, PISTAS, pistaVacia, type Cancion, type Pista, type TomaCancion } from "@/lib/pistas/tipos";
+import { conArticuloDePista, formatoTiempo, FRECUENCIA, grupoDeToma, nombreDePista, PISTAS, pistaVacia, type Cancion, type Pista, type TomaCancion } from "@/lib/pistas/tipos";
 import { tomaA, type Toma } from "@/lib/mesa/toma";
 import { ondaDe } from "@/lib/pistas/onda";
 import { leerPistasDeCancion, pulsoDeCancion } from "@/lib/pistas/cargar";
@@ -327,10 +327,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         await r.cargar(datos, cancion.frames, efectivas);
         if (!vivo) return;
         // Tus tomas añadidas: al reproductor, después de las pistas (si alguna falla, sin ella)
-        const guardadas = await leerTomasDeCancion(cancion.id).catch(() => []);
+        // (de las apartadas en su grupo, solo la ficha: suenan al elegirlas)
+        const guardadas = await leerTomasDeCancion(cancion.id).catch(() => null);
         if (!vivo) return;
-        if (guardadas.length) r.ponerTomas(guardadas.map(({ ficha, datos: d }) => ({ id: ficha.id, datos: d, desde: ficha.desde, ganancia: gananciaDeToma(ficha) })));
-        tomasAhora.current = guardadas.map((g) => g.ficha);
+        if (guardadas?.suenan.length) r.ponerTomas(guardadas.suenan.map(({ ficha, datos: d }) => ({ id: ficha.id, datos: d, desde: ficha.desde, ganancia: gananciaDeToma(ficha) })));
+        tomasAhora.current = guardadas?.fichas ?? [];
         setTomasCancion(tomasAhora.current);
         setCargando(false);
         if (tocarAlCargar.current) {
@@ -497,20 +498,68 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     cambiarToma(idToma, (t) => ({ ...t, desde, movida }), 400);
     rep.current?.moverToma(idToma, desde);
   };
-  /** Añade a la canción una toma grabada con ella. Devuelve el motivo si no se puede. */
-  const anadirToma = async (toma: Toma, nombreToma: string): Promise<string | null> => {
-    if (tomasAhora.current.length >= MAX_TOMAS_CANCION) return `Ya hay ${MAX_TOMAS_CANCION} tomas añadidas a esta canción: borra alguna para añadir otra.`;
+  /**
+   * Guarda con la canción una toma grabada con ella. Si es otra toma de una parte tuya que ya suena (y no
+   * otra capa), va a su grupo como «la buena» y la de antes se aparta, sin borrarse.
+   */
+  const grabarToma = async (toma: Toma, capa: boolean): Promise<{ error: string } | { enGrupo: boolean }> => {
     const id = cancion.id;
     soltarFichas();
     try {
-      const { ficha, datos } = await anadirTomaACancion(id, toma, nombreToma);
-      if (idVivo.current !== id) return null;
+      const yo = cosasProyecto?.yo;
+      const { ficha, datos, apartadas } = await guardarTomaGrabada(id, toma, tomasAhora.current, { capa, mia: (t) => !t.proyecto || t.proyecto.autor === yo });
+      if (idVivo.current !== id) return { enGrupo: false };
+      for (const a of apartadas) rep.current?.quitarToma(a);
       rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
-      ponerTomas([...tomasAhora.current, ficha]);
-      return null;
+      ponerTomas([...tomasAhora.current.map((t) => (apartadas.includes(t.id) ? { ...t, aparte: true } : t)), ficha]);
+      return { enGrupo: !!ficha.grupo };
     } catch (e) {
-      return (e as Error).message || "No se ha podido añadir la toma.";
+      const m = (e as Error).message || "";
+      return { error: /quota|QuotaExceeded/i.test(m) ? "No cabe en el aparato: borra tomas o canciones que no uses." : m || "No se ha podido guardar la toma." };
     }
+  };
+  /**
+   * Pone a sonar una toma apartada: con `sola`, en lugar de la de su grupo (pasa a ser «la buena» y la
+   * otra se aparta); si no, además de ella (sale del grupo: otra capa). Devuelve el motivo si no se puede.
+   */
+  const sonarToma = async (idToma: string, sola: boolean): Promise<string | null> => {
+    const t = tomasAhora.current.find((x) => x.id === idToma);
+    if (!t || !t.aparte) return null;
+    const grupo = grupoDeToma(t);
+    const ocupa = sola && tomasAhora.current.some((x) => !x.aparte && grupoDeToma(x) === grupo);
+    if (!ocupa && queSuenan(tomasAhora.current).length >= MAX_TOMAS_CANCION) return `Ya suenan ${MAX_TOMAS_CANCION} tomas en esta canción: borra o calla alguna para que suene otra.`;
+    const id = cancion.id;
+    let datos: Int16Array;
+    try {
+      datos = await sonidoDeToma(id, t);
+    } catch (e) {
+      return (e as Error).message || "No se ha podido leer esa toma.";
+    }
+    if (idVivo.current !== id) return null;
+    // (con la lista de ahora: puede haber cambiado mientras se leía)
+    const apartadas = sola ? tomasAhora.current.filter((x) => x.id !== idToma && !x.aparte && grupoDeToma(x) === grupo).map((x) => x.id) : [];
+    const capa = idNuevo();
+    const lista = tomasAhora.current.map((x) =>
+      x.id === idToma ? { ...x, aparte: false, frames: datos.length >> 1, ...(sola ? {} : { grupo: capa }) } : apartadas.includes(x.id) ? { ...x, aparte: true } : x,
+    );
+    const elegida = lista.find((x) => x.id === idToma);
+    if (!elegida) return null;
+    for (const a of apartadas) rep.current?.quitarToma(a);
+    rep.current?.ponerToma({ id: idToma, datos, desde: elegida.desde, ganancia: gananciaDeToma(elegida) });
+    soltarFichas();
+    ponerTomas(lista);
+    apuntarFichas(lista);
+    return null;
+  };
+  /** Mientras grabas otra toma de una parte: calla las de esa parte (`null`: que vuelvan a sonar) */
+  const callarTomas = (ids: string[] | null) => {
+    for (const t of queSuenan(tomasAhora.current)) rep.current?.gananciaToma(t.id, ids?.includes(t.id) ? 0 : gananciaDeToma(t));
+  };
+  /** Una toma guardada, para exportarla sola */
+  const leerTomaGuardada = async (idToma: string): Promise<Toma> => {
+    const t = tomasAhora.current.find((x) => x.id === idToma);
+    if (!t) throw new Error("Esa toma ya no está.");
+    return tomaDeSonido(await sonidoDeToma(cancion.id, t), t.desde);
   };
   /** Quita una toma de la canción en este aparato (no del proyecto) */
   const quitarTomaAqui = async (idToma: string) => {
@@ -804,6 +853,12 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       cambiado("ha quitado una toma");
     }
     await quitarTomaAqui(idToma);
+    // Si era «la buena» de su grupo, suena la más nueva de las que quedan
+    if (t && !t.aparte) {
+      const grupo = grupoDeToma(t);
+      const resto = tomasAhora.current.filter((x) => grupoDeToma(x) === grupo);
+      if (resto.length && !resto.some((x) => !x.aparte)) return sonarToma(resto.reduce((a, b) => (b.creada > a.creada ? b : a)).id, true);
+    }
     return null;
   };
   /** Pone al día las tomas de la canción con las del proyecto: baja las nuevas y quita las quitadas */
@@ -824,7 +879,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     const nuevas = lista.tomas.filter((t) => !aqui.has(t.id) && t.url).sort((a, b) => a.creada - b.creada);
     let fuera = 0;
     for (const t of nuevas) {
-      if (tomasAhora.current.length >= MAX_TOMAS_CANCION) {
+      if (queSuenan(tomasAhora.current).length >= MAX_TOMAS_CANCION) {
         fuera++;
         continue;
       }
@@ -1075,7 +1130,21 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     tomas: {
       lista: tomasCancion,
       tope: MAX_TOMAS_CANCION,
-      anadir: anadirToma,
+      grabar: grabarToma,
+      elegir: (idToma: string) => sonarToma(idToma, true),
+      tambien: (idToma: string) => sonarToma(idToma, false),
+      // La canción, desde un poco antes de donde empieza esa toma
+      escuchar: async (idToma: string) => {
+        const r = rep.current;
+        const t = tomasAhora.current.find((x) => x.id === idToma);
+        if (!r || cargando || !t) return;
+        const segundo = irAqui(Math.max(0, t.desde / FRECUENCIA - 1));
+        enviarSala({ tipo: "tocar", segundo, hora: horaComun() });
+        if (!tocando) await r.tocar();
+      },
+      callar: callarTomas,
+      leer: leerTomaGuardada,
+      partes: marcas,
       onVolumen: volumenToma,
       onSilencio: silencioToma,
       onMover: moverToma,
@@ -1318,7 +1387,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                 );
               })}
               {/* Tus tomas añadidas en la Mesa: suenan con la canción, como una pista más */}
-              {tomasCancion.map((t) => (
+              {queSuenan(tomasCancion).map((t) => (
                 <div key={t.id} className={`canal canal-toma ${t.silencio || t.volumen < 0.005 ? "apagado" : ""}`}>
                   <div className="canal-cabeza">
                     <span className="canal-nombre">

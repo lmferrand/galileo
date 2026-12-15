@@ -37,7 +37,9 @@ import { archivoDeToma, guardarArchivo } from "@/lib/pistas/exportar";
 import { leerFormato, type Formato } from "@/lib/pistas/formato";
 import SelectorFormato from "./SelectorFormato";
 import { esMovil } from "@/lib/pistas/aparato";
-import { formatoTiempo, FRECUENCIA, PISTAS } from "@/lib/pistas/tipos";
+import { formatoTiempo, FRECUENCIA, grupoDeToma, MAX_TOMAS_GUARDADAS, PISTAS } from "@/lib/pistas/tipos";
+import { guardarGrabarEncima, leerGrabarEncima, type GrabarEncima } from "@/lib/pistas/tomas";
+import type { Marca } from "@/lib/pistas/ajustesCancion";
 import { guardarAjustesMetronomo, leerAjustesMetronomo, Metronomo, type AjustesMetronomo } from "@/lib/metronomo";
 import { sonarAunqueEnSilencio } from "@/lib/sesionAudio";
 import { usePasoAtras } from "@/lib/atras";
@@ -56,13 +58,26 @@ import { AJUSTE_MAXIMO, ajusteRetraso, calibrar, guardarCalibracion, leerCalibra
 import { Posicion } from "@/lib/pistas/posicion";
 import { useHidratado } from "@/lib/hidratado";
 
-/** Tus tomas añadidas a la canción: suenan con ella, como una pista más (lib/pistas/tomas) */
+/** Tus tomas guardadas con la canción: suenan con ella, como una pista más (lib/pistas/tomas) */
 export interface TomasDeCancion {
+  /** Todas: las que suenan y las apartadas en su grupo (`aparte`) */
   lista: TomaCancion[];
-  /** Cuántas caben */
+  /** Cuántas pueden sonar a la vez */
   tope: number;
-  /** Añade a la canción una toma grabada con ella; devuelve el motivo si no se puede */
-  anadir: (t: Toma, nombre: string) => Promise<string | null>;
+  /** Las partes marcadas de la canción (para nombrar los grupos de tomas) */
+  partes: Marca[];
+  /** Guarda con la canción una toma grabada con ella (`capa`: suena con las demás aunque sea de la misma parte) */
+  grabar: (t: Toma, capa: boolean) => Promise<{ error: string } | { enGrupo: boolean }>;
+  /** Una apartada pasa a ser «la buena» de su grupo; devuelve el motivo si no se puede */
+  elegir: (id: string) => Promise<string | null>;
+  /** Una apartada suena también (sale de su grupo, como otra capa) */
+  tambien: (id: string) => Promise<string | null>;
+  /** La canción desde un poco antes de donde empieza esa toma */
+  escuchar: (id: string) => Promise<void>;
+  /** Calla esas mientras grabas otra toma de su parte (`null`: vuelven a sonar) */
+  callar: (ids: string[] | null) => void;
+  /** Su sonido, para exportarla sola */
+  leer: (id: string) => Promise<Toma>;
   onVolumen: (id: string, v: number) => void;
   onSilencio: (id: string) => void;
   /** Moverla `ms` milisegundos (positivo: suena después; 0: a donde se grabó) */
@@ -612,7 +627,16 @@ export default function ConsolaMesa({
   const [transcurrido] = useState(() => new Posicion());
   const [tomas, setTomas] = useState<TomaGuardada[]>([]);
   const [verTomas, setVerTomas] = useState(false);
-  const [preparada, setPreparada] = useState<{ id: number; blob: Blob; nombre: string } | null>(null);
+  const [preparada, setPreparada] = useState<{ id: number | string; blob: Blob; nombre: string } | null>(null);
+  // Al grabar otra vez sobre una toma tuya: otra toma de esa parte (calla la de antes) u otra capa (suenan las dos)
+  const [encimaCambiado, setEncimaCambiado] = useState<GrabarEncima | null>(null);
+  const encima: GrabarEncima = encimaCambiado ?? (hidratado ? leerGrabarEncima() : "toma");
+  const cambiarEncima = (m: GrabarEncima) => {
+    setEncimaCambiado(m);
+    guardarGrabarEncima(m);
+  };
+  /** Las tomas calladas mientras grabas otra de su parte */
+  const calladas = useRef<string[]>([]);
   const [estadoToma, setEstadoToma] = useState<string | null>(null);
   const sonoGrabando = useRef(false);
   const sonandoSola = useRef<AudioContext | null>(null);
@@ -655,6 +679,10 @@ export default function ConsolaMesa({
     setGrabando(null);
     sonoGrabando.current = false;
     const datos = await mesa.pararToma();
+    if (calladas.current.length) {
+      calladas.current = [];
+      ultimasPistas.current?.tomas.callar(null);
+    }
     const t = ultimasPistas.current?.transporte;
     if (t?.tocando) t.onAlternar();
     if (!g || !datos || datos.muestras.length < datos.frecuencia * 2 * 0.3) return;
@@ -664,13 +692,29 @@ export default function ConsolaMesa({
     const retrasoTotal = g.desde === null ? 0 : Math.max(0, (ultimasPistas.current?.retrasoSalida() ?? 0) + mesa.retrasoEntrada() + ajusteRetraso());
     const recorte = Math.round((retrasoTotal + (g.cuenta ?? 0)) * datos.frecuencia);
     if (datos.muestras.length / 2 < recorte + datos.frecuencia * 0.3) return; // se paró en la cuenta
+    const toma: Toma = { ...datos, desde: g.desde, recorte };
+    let aviso = tomas.length >= MAX_TOMAS ? `Se guardan las ${MAX_TOMAS} últimas: la más antigua se ha quitado.` : null;
+    // Con la canción, se guarda con ella (en su grupo, si es otra toma de una parte tuya)
+    const p = ultimasPistas.current;
+    if (p && g.desde !== null) {
+      setPreparada(null);
+      setEstadoToma("Guardando la toma con la canción…");
+      setVerTomas(true);
+      const r = await p.tomas.grabar(toma, encima === "capa");
+      if (!("error" in r)) {
+        setEstadoToma(r.enGrupo ? "Guardada como la buena (★) de esa parte: la de antes queda aparte, sin borrarse." : "Guardada con la canción: ya suena con ella.");
+        return;
+      }
+      // No se ha podido: se queda aquí, para volver a probar o exportarla
+      aviso = r.error;
+    }
     numeroToma.current += 1;
     const nueva: TomaGuardada = {
       id: numeroToma.current,
       nombre: `Toma ${numeroToma.current}`,
-      toma: { ...datos, desde: g.desde, recorte },
+      toma,
     };
-    setEstadoToma(tomas.length >= MAX_TOMAS ? `Se guardan las ${MAX_TOMAS} últimas: la más antigua se ha quitado.` : null);
+    setEstadoToma(aviso);
     setTomas((ts) => [nueva, ...ts].slice(0, MAX_TOMAS));
     setPreparada(null);
     setVerTomas(true);
@@ -685,6 +729,17 @@ export default function ConsolaMesa({
     const t = ultimasPistas.current?.transporte;
     transcurrido.poner(0);
     setGrabando({ desde: t ? t.posicion.leer() : null });
+    // Otra toma de una parte: las tuyas que empiezan por ahí callan mientras grabas (como en un estudio)
+    const p = ultimasPistas.current;
+    if (t && p && encima === "toma") {
+      const aqui = t.posicion.leer() * FRECUENCIA;
+      const yo = p.tomas.proyecto?.yo;
+      const ids = p.tomas.lista.filter((x) => !x.aparte && !x.silencio && (!x.proyecto || x.proyecto.autor === yo) && Math.abs(x.desde - aqui) <= 8 * FRECUENCIA).map((x) => x.id);
+      if (ids.length) {
+        calladas.current = ids;
+        p.tomas.callar(ids);
+      }
+    }
     if (t && !t.tocando) t.onAlternar();
   };
   /** La cuenta atrás en la pantalla (3, 2, 1) y, al acabar, `alAcabar` */
@@ -796,7 +851,7 @@ export default function ConsolaMesa({
     fuente.start();
     sonandoSola.current = ctx;
   };
-  const guardarToma = async (g: TomaGuardada, conCancion: boolean) => {
+  const guardarToma = async (g: { id: number | string; nombre: string; toma: Toma }, conCancion: boolean) => {
     setEstadoToma(conCancion ? `Preparando la canción con la ${g.nombre.toLowerCase()}…` : `Preparando la ${g.nombre.toLowerCase()}…`);
     try {
       const formato = leerFormato();
@@ -924,23 +979,209 @@ export default function ConsolaMesa({
     },
     [],
   );
+  // ---- Las tomas guardadas con la canción, por grupos: las de la misma parte van juntas ----
+  const [eligiendo, setEligiendo] = useState<string | null>(null);
+  /** Una apartada pasa a ser «la buena» (y, con `escuchar`, suena la canción desde ahí) */
+  const elegirGuardada = async (id: string, escuchar: boolean) => {
+    if (!pistas || eligiendo !== null) return;
+    pararEscucha();
+    setEligiendo(id);
+    const motivo = await pistas.tomas.elegir(id);
+    setEligiendo(null);
+    setEstadoToma(motivo);
+    if (motivo || !escuchar) return;
+    setVerTomas(false);
+    void pistas.tomas.escuchar(id);
+  };
+  const tambienGuardada = async (id: string) => {
+    if (!pistas || eligiendo !== null) return;
+    setEligiendo(id);
+    const motivo = await pistas.tomas.tambien(id);
+    setEligiendo(null);
+    setEstadoToma(motivo ?? "Ya suena también, como otra capa.");
+  };
+  const escucharGuardada = (id: string) => {
+    pararEscucha();
+    setVerTomas(false);
+    void pistas?.tomas.escuchar(id);
+  };
+  const ocupadoToma = !!estadoToma?.startsWith("Preparando");
+  const exportarGuardada = async (t: TomaCancion) => {
+    if (!pistas) return;
+    setEstadoToma(`Preparando la ${t.nombre.toLowerCase()}…`);
+    try {
+      await guardarToma({ id: t.id, nombre: t.nombre, toma: await pistas.tomas.leer(t.id) }, false);
+    } catch (e) {
+      setEstadoToma((e as Error).message || "No se ha podido preparar el archivo.");
+    }
+  };
+  const gruposTomas: TomaCancion[][] = [];
+  {
+    const porGrupo = new Map<string, TomaCancion[]>();
+    for (const t of pistas?.tomas.lista ?? []) {
+      const ya = porGrupo.get(grupoDeToma(t));
+      if (ya) ya.push(t);
+      else {
+        const nuevo = [t];
+        porGrupo.set(grupoDeToma(t), nuevo);
+        gruposTomas.push(nuevo);
+      }
+    }
+    for (const g of gruposTomas) g.sort((a, b) => a.creada - b.creada);
+    gruposTomas.sort((a, b) => Math.min(...a.map((t) => t.desde)) - Math.min(...b.map((t) => t.desde)));
+  }
+  /** «Estribillo · de 0:45 a 1:20» (la parte marcada en la que empieza, si la hay) */
+  const etiquetaGrupo = (ts: TomaCancion[]) => {
+    const ini = Math.min(...ts.map((t) => t.desde)) / FRECUENCIA;
+    const fin = Math.max(...ts.map((t) => t.desde + t.frames)) / FRECUENCIA;
+    const parte = (pistas?.tomas.partes ?? []).filter((m) => m.segundo <= ini + 1).pop();
+    return `${parte ? `${parte.nombre} · ` : ""}de ${formatoTiempo(ini)} a ${formatoTiempo(fin)}`;
+  };
+  /** Una que suena (en un grupo de varias, «la buena»): volumen, silencio, a tiempo, compartir… */
+  const filaQueSuena = (tc: TomasDeCancion, t: TomaCancion, enGrupo: boolean) => (
+    <li key={t.id} className={`toma-fila toma-anadida${t.silencio ? " callada" : ""}${enGrupo ? " buena" : ""}`}>
+      {enGrupo && <span className="toma-estrella">★ La buena</span>}
+      {nombrando?.id === t.id ? (
+        <input
+          className="toma-nombre-campo"
+          value={nombrando.texto}
+          maxLength={40}
+          autoFocus
+          aria-label="Nombre de la toma"
+          onChange={(e) => setNombrando({ id: t.id, texto: e.target.value })}
+          onBlur={guardarNombreToma}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") guardarNombreToma();
+            else if (e.key === "Escape") setNombrando(null);
+          }}
+        />
+      ) : (
+        <button type="button" className="toma-nombre toma-nombre-boton" onClick={() => setNombrando({ id: t.id, texto: t.nombre })} aria-label={`Cambiar el nombre de ${t.nombre}`}>
+          {t.nombre}
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 20h4l10-10-4-4L4 16v4zM13 7l4 4" />
+          </svg>
+        </button>
+      )}
+      <span className="toma-dur">
+        {t.proyecto && <span className={`toma-de${t.proyecto.autor === tc.proyecto?.yo ? " tuya" : ""}`}>{t.proyecto.autor === tc.proyecto?.yo ? "Compartida" : `de ${t.proyecto.autorNombre}`}</span>}
+        desde {formatoTiempo(t.desde / FRECUENCIA)} · dura {formatoTiempo(t.frames / FRECUENCIA)}
+      </span>
+      <span className="toma-botones">
+        <button type="button" className="boton-secundario toma-boton" onClick={() => escucharGuardada(t.id)}>
+          Escuchar
+        </button>
+        <button type="button" className="boton-secundario toma-boton" aria-pressed={t.silencio} onClick={() => tc.onSilencio(t.id)}>
+          {t.silencio ? "Callada" : "Suena"}
+        </button>
+        {tc.proyecto && !t.proyecto && (
+          <button type="button" className="boton-secundario toma-boton toma-compartir" disabled={compartiendo !== null} onClick={() => void compartirAnadida(t.id)}>
+            {compartiendo === t.id ? "Compartiendo…" : "Compartir con el proyecto"}
+          </button>
+        )}
+        <button type="button" className="boton-secundario toma-boton" onClick={() => void exportarGuardada(t)} disabled={ocupadoToma}>
+          Exportar sola
+        </button>
+        {(!t.proyecto || !tc.proyecto || t.proyecto.autor === tc.proyecto.yo || tc.proyecto.dueno === tc.proyecto.yo) && (
+          <button
+            type="button"
+            className={`boton-texto peligro toma-boton${borrarArmado === t.id ? " armado" : ""}`}
+            onClick={() => borrarAnadida(t.id)}
+            aria-label={borrarArmado === t.id ? (t.proyecto ? `Sí, borrar ${t.nombre} de la canción y del proyecto` : `Sí, borrar ${t.nombre} de la canción`) : `Borrar ${t.nombre} de la canción`}
+          >
+            {borrarArmado === t.id ? (t.proyecto ? "¿Seguro? Se borra para todos" : "¿Seguro? Borrar") : "Borrar"}
+          </button>
+        )}
+      </span>
+      <label className="toma-volumen">
+        <span>Volumen</span>
+        <input type="range" min={0} max={1.5} step={0.01} value={Math.min(1.5, t.volumen)} onChange={(e) => tc.onVolumen(t.id, Number(e.target.value))} aria-label={`Volumen de ${t.nombre}`} />
+        <output>{Math.round(t.volumen * 100)} %</output>
+      </label>
+      <div className="toma-mover" role="group" aria-label={`Mover ${t.nombre}`}>
+        <span>A tiempo</span>
+        <button type="button" className="boton-secundario toma-boton" onClick={() => tc.onMover(t.id, -10)} disabled={(t.movida ?? 0) <= -500} aria-label="Que suene 10 milisegundos antes">
+          ◀ Antes
+        </button>
+        <output>{t.movida ? `${t.movida > 0 ? "+" : "−"}${Math.abs(t.movida)} ms` : "en su sitio"}</output>
+        <button type="button" className="boton-secundario toma-boton" onClick={() => tc.onMover(t.id, 10)} disabled={(t.movida ?? 0) >= 500} aria-label="Que suene 10 milisegundos después">
+          Después ▶
+        </button>
+        {!!t.movida && (
+          <button type="button" className="boton-texto toma-boton" onClick={() => tc.onMover(t.id, 0)}>
+            Como estaba
+          </button>
+        )}
+      </div>
+    </li>
+  );
+  /** Una apartada en su grupo: se guarda sin sonar */
+  const filaAparte = (tc: TomasDeCancion, t: TomaCancion) => (
+    <li key={t.id} className="toma-fila toma-aparte">
+      {nombrando?.id === t.id ? (
+        <input
+          className="toma-nombre-campo"
+          value={nombrando.texto}
+          maxLength={40}
+          autoFocus
+          aria-label="Nombre de la toma"
+          onChange={(e) => setNombrando({ id: t.id, texto: e.target.value })}
+          onBlur={guardarNombreToma}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") guardarNombreToma();
+            else if (e.key === "Escape") setNombrando(null);
+          }}
+        />
+      ) : (
+        <button type="button" className="toma-nombre toma-nombre-boton" onClick={() => setNombrando({ id: t.id, texto: t.nombre })} aria-label={`Cambiar el nombre de ${t.nombre}`}>
+          {t.nombre}
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 20h4l10-10-4-4L4 16v4zM13 7l4 4" />
+          </svg>
+        </button>
+      )}
+      <span className="toma-dur">
+        desde {formatoTiempo(t.desde / FRECUENCIA)} · dura {formatoTiempo(t.frames / FRECUENCIA)}
+      </span>
+      <span className="toma-botones">
+        <button type="button" className="boton-principal toma-boton" onClick={() => void elegirGuardada(t.id, false)} disabled={eligiendo !== null}>
+          {eligiendo === t.id ? "Poniéndola…" : "★ Que sea la buena"}
+        </button>
+        <button type="button" className="boton-secundario toma-boton" onClick={() => void elegirGuardada(t.id, true)} disabled={eligiendo !== null}>
+          Escuchar
+        </button>
+        <button type="button" className="boton-secundario toma-boton" onClick={() => void tambienGuardada(t.id)} disabled={eligiendo !== null}>
+          Que suene también
+        </button>
+        <button type="button" className="boton-secundario toma-boton" onClick={() => void exportarGuardada(t)} disabled={ocupadoToma}>
+          Exportar sola
+        </button>
+        {(!t.proyecto || !tc.proyecto || t.proyecto.autor === tc.proyecto.yo || tc.proyecto.dueno === tc.proyecto.yo) && (
+          <button
+            type="button"
+            className={`boton-texto peligro toma-boton${borrarArmado === t.id ? " armado" : ""}`}
+            onClick={() => borrarAnadida(t.id)}
+            aria-label={borrarArmado === t.id ? (t.proyecto ? `Sí, borrar ${t.nombre} de la canción y del proyecto` : `Sí, borrar ${t.nombre} de la canción`) : `Borrar ${t.nombre} de la canción`}
+          >
+            {borrarArmado === t.id ? (t.proyecto ? "¿Seguro? Se borra para todos" : "¿Seguro? Borrar") : "Borrar"}
+          </button>
+        )}
+      </span>
+    </li>
+  );
   // Añadir una toma a la canción: se queda con ella y suena como una pista más
   const [anadiendo, setAnadiendo] = useState<number | null>(null);
   const anadirACancion = async (g: TomaGuardada) => {
     if (!pistas || anadiendo !== null) return;
     pararEscucha();
     setAnadiendo(g.id);
-    setEstadoToma(`Añadiendo la ${g.nombre.toLowerCase()} a la canción…`);
-    // Un nombre que no esté ya («Tu toma 2» si la 1 sigue ahí, aunque se hayan borrado otras)
-    const usados = new Set(pistas.tomas.lista.map((t) => t.nombre));
-    let numero = 1;
-    while (usados.has(`Tu toma ${numero}`)) numero++;
-    const motivo = await pistas.tomas.anadir(g.toma, `Tu toma ${numero}`);
+    setEstadoToma(`Guardando la ${g.nombre.toLowerCase()} con la canción…`);
+    const r = await pistas.tomas.grabar(g.toma, encima === "capa");
     setAnadiendo(null);
-    if (motivo) return setEstadoToma(motivo);
+    if ("error" in r) return setEstadoToma(r.error);
     if (preparada?.id === g.id) setPreparada(null);
     setTomas((ts) => ts.filter((x) => x.id !== g.id));
-    setEstadoToma("Añadida: ya suena con la canción, también fuera de la Mesa.");
+    setEstadoToma("Guardada: ya suena con la canción, también fuera de la Mesa.");
   };
 
   // ---------- Aviso de mezcla: cuando un instrumento tapa a otro ----------
@@ -1901,7 +2142,7 @@ export default function ConsolaMesa({
                         </button>
                         {pistas && g.toma.desde !== null && (
                           <button type="button" className="boton-principal toma-boton" onClick={() => void anadirACancion(g)} disabled={ocupado || anadiendo !== null}>
-                            Añadir a la canción
+                            Guardar con la canción
                           </button>
                         )}
                         {pistas && g.toma.desde !== null && (
@@ -1924,7 +2165,7 @@ export default function ConsolaMesa({
               {tomas.length > 0 && (
                 <p className="toma-ayuda">
                   {pistas
-                    ? `${tomas.length === 1 ? "Esta se guarda" : "Estas se guardan"} solo mientras estés en la Mesa (las ${MAX_TOMAS} últimas). «Añadir a la canción» la deja con la canción para siempre, como una pista más. «Exportar» saca un archivo: con la canción entera o la toma sola.`
+                    ? `${tomas.length === 1 ? "Esta no se ha guardado" : "Estas no se han guardado"} con la canción: se quedan aquí mientras estés en la Mesa. «Guardar con la canción» lo vuelve a probar. «Exportar» saca un archivo: con la canción entera o la toma sola.`
                     : `Se guardan las ${MAX_TOMAS} últimas mientras estés en la Mesa. «Guardar» saca la toma en un archivo.`}
                 </p>
               )}
@@ -1935,109 +2176,32 @@ export default function ConsolaMesa({
                 </button>
               )}
               {pistas && anadidas.length > 0 && (
-                <section className="tomas-anadidas" aria-label="Tomas añadidas a la canción">
-                  <h3>Añadidas a la canción</h3>
+                <section className="tomas-anadidas" aria-label="Tomas guardadas con la canción">
+                  <h3>Con la canción</h3>
+                  <div className="toma-encima">
+                    <span>Si grabas otra vez donde ya hay una toma tuya:</span>
+                    <div className="segmentado" role="group" aria-label="Al grabar donde ya hay una toma tuya" style={{ gridTemplateColumns: "1fr 1fr" }}>
+                      <button type="button" aria-pressed={encima === "toma"} onClick={() => cambiarEncima("toma")}>
+                        Otra toma de esa parte
+                      </button>
+                      <button type="button" aria-pressed={encima === "capa"} onClick={() => cambiarEncima("capa")}>
+                        Otra capa encima
+                      </button>
+                    </div>
+                  </div>
                   <ul className="tomas-lista">
-                    {anadidas.map((t) => (
-                      <li key={t.id} className={`toma-fila toma-anadida${t.silencio ? " callada" : ""}`}>
-                        {nombrando?.id === t.id ? (
-                          <input
-                            className="toma-nombre-campo"
-                            value={nombrando.texto}
-                            maxLength={40}
-                            autoFocus
-                            aria-label="Nombre de la toma"
-                            onChange={(e) => setNombrando({ id: t.id, texto: e.target.value })}
-                            onBlur={guardarNombreToma}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") guardarNombreToma();
-                              else if (e.key === "Escape") setNombrando(null);
-                            }}
-                          />
-                        ) : (
-                          <button type="button" className="toma-nombre toma-nombre-boton" onClick={() => setNombrando({ id: t.id, texto: t.nombre })} aria-label={`Cambiar el nombre de ${t.nombre}`}>
-                            {t.nombre}
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                              <path d="M4 20h4l10-10-4-4L4 16v4zM13 7l4 4" />
-                            </svg>
-                          </button>
-                        )}
-                        <span className="toma-dur">
-                          {t.proyecto && (
-                            <span className={`toma-de${t.proyecto.autor === pistas.tomas.proyecto?.yo ? " tuya" : ""}`}>
-                              {t.proyecto.autor === pistas.tomas.proyecto?.yo ? "Compartida" : `de ${t.proyecto.autorNombre}`}
-                            </span>
-                          )}
-                          desde {formatoTiempo(t.desde / FRECUENCIA)} · dura {formatoTiempo(t.frames / FRECUENCIA)}
-                        </span>
-                        <span className="toma-botones">
-                          <button type="button" className="boton-secundario toma-boton" aria-pressed={t.silencio} onClick={() => pistas.tomas.onSilencio(t.id)}>
-                            {t.silencio ? "Callada" : "Suena"}
-                          </button>
-                          {pistas.tomas.proyecto && !t.proyecto && (
-                            <button type="button" className="boton-secundario toma-boton toma-compartir" disabled={compartiendo !== null} onClick={() => void compartirAnadida(t.id)}>
-                              {compartiendo === t.id ? "Compartiendo…" : "Compartir con el proyecto"}
-                            </button>
-                          )}
-                          {(!t.proyecto || !pistas.tomas.proyecto || t.proyecto.autor === pistas.tomas.proyecto.yo || pistas.tomas.proyecto.dueno === pistas.tomas.proyecto.yo) && (
-                            <button
-                              type="button"
-                              className={`boton-texto peligro toma-boton${borrarArmado === t.id ? " armado" : ""}`}
-                              onClick={() => borrarAnadida(t.id)}
-                              aria-label={
-                                borrarArmado === t.id
-                                  ? t.proyecto
-                                    ? `Sí, borrar ${t.nombre} de la canción y del proyecto`
-                                    : `Sí, borrar ${t.nombre} de la canción`
-                                  : `Borrar ${t.nombre} de la canción`
-                              }
-                            >
-                              {borrarArmado === t.id ? (t.proyecto ? "¿Seguro? Se borra para todos" : "¿Seguro? Borrar") : "Borrar"}
-                            </button>
-                          )}
-                        </span>
-                        <label className="toma-volumen">
-                          <span>Volumen</span>
-                          <input
-                            type="range"
-                            min={0}
-                            max={1.5}
-                            step={0.01}
-                            value={Math.min(1.5, t.volumen)}
-                            onChange={(e) => pistas.tomas.onVolumen(t.id, Number(e.target.value))}
-                            aria-label={`Volumen de ${t.nombre}`}
-                          />
-                          <output>{Math.round(t.volumen * 100)} %</output>
-                        </label>
-                        <div className="toma-mover" role="group" aria-label={`Mover ${t.nombre}`}>
-                          <span>A tiempo</span>
-                          <button
-                            type="button"
-                            className="boton-secundario toma-boton"
-                            onClick={() => pistas.tomas.onMover(t.id, -10)}
-                            disabled={(t.movida ?? 0) <= -500}
-                            aria-label="Que suene 10 milisegundos antes"
-                          >
-                            ◀ Antes
-                          </button>
-                          <output>{t.movida ? `${t.movida > 0 ? "+" : "−"}${Math.abs(t.movida)} ms` : "en su sitio"}</output>
-                          <button
-                            type="button"
-                            className="boton-secundario toma-boton"
-                            onClick={() => pistas.tomas.onMover(t.id, 10)}
-                            disabled={(t.movida ?? 0) >= 500}
-                            aria-label="Que suene 10 milisegundos después"
-                          >
-                            Después ▶
-                          </button>
-                          {!!t.movida && (
-                            <button type="button" className="boton-texto toma-boton" onClick={() => pistas.tomas.onMover(t.id, 0)}>
-                              Como estaba
-                            </button>
-                          )}
-                        </div>
-                      </li>
-                    ))}
+                    {gruposTomas.map((ts) =>
+                      ts.length === 1 && !ts[0].aparte ? (
+                        filaQueSuena(pistas.tomas, ts[0], false)
+                      ) : (
+                        <li key={grupoDeToma(ts[0])} className="toma-grupo">
+                          <p className="toma-grupo-cabeza">
+                            {etiquetaGrupo(ts)} · {ts.length === 1 ? "1 toma" : `${ts.length} tomas`}
+                          </p>
+                          <ul className="tomas-lista">{ts.map((t) => (t.aparte ? filaAparte(pistas.tomas, t) : filaQueSuena(pistas.tomas, t, true)))}</ul>
+                        </li>
+                      ),
+                    )}
                   </ul>
                   {!!pistas.tomas.proyecto?.sinSitio && (
                     <p className="toma-estado">
@@ -2046,8 +2210,10 @@ export default function ConsolaMesa({
                     </p>
                   )}
                   <p className="toma-ayuda">
-                    Suenan con la canción desde su sitio (también en Pistas y al exportar la mezcla). Caben {pistas.tomas.tope}. Llevan los efectos con que las grabaste. Si una se oye tarde, «◀
-                    Antes»; si se adelanta, «Después ▶» (de 10 en 10 ms, con la canción sonando). Toca su nombre para cambiarlo.
+                    Se guardan con la canción y suenan desde su sitio (también en Pistas y al exportar la mezcla). Si grabas otra vez la misma parte, la nueva queda como la buena (★) y la de antes
+                    aparte, sin borrarse: «Escuchar» la pone a sonar y «★ Que sea la buena» la deja. Con «Otra capa encima» suenan todas (una voz, luego una guitarra…); «Que suene también» hace lo
+                    mismo con una apartada. Suenan {pistas.tomas.tope} a la vez como mucho y se guardan {MAX_TOMAS_GUARDADAS}. Llevan los efectos con que las grabaste. Si una se oye tarde, «◀ Antes»;
+                    si se adelanta, «Después ▶» (de 10 en 10 ms, con la canción sonando). Toca su nombre para cambiarlo.
                     {pistas.tomas.proyecto && " «Compartir con el proyecto» se la manda a los demás músicos; las que compartan ellos llegan solas."}
                   </p>
                 </section>
