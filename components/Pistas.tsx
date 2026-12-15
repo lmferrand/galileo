@@ -86,6 +86,17 @@ export default function Pistas() {
     setParaJuntar(null);
     setJuntando(false);
   }, []);
+  /** Subirlas sin separar: un archivo, tal cual (una base para cantar encima); varios, tus pistas */
+  const sinSeparar = (una: boolean) => (
+    <button type="button" className="donde-opcion" onClick={() => setJuntando(true)}>
+      <span className="donde-titulo">{una ? "Tal cual, sin separar" : "Sin separar · son mis pistas"}</span>
+      <span className="donde-texto">
+        {una
+          ? "Para una base o un backing track: entra entera en un canal de la Mesa y grabas tu voz encima."
+          : "Ya vienen separadas (de tu grabación o de otro programa): cada una a un canal de la Mesa, con su nombre."}
+      </span>
+    </button>
+  );
   const [estudio, setEstudio] = useState<EstadoEstudio | null>(null);
   const [versionEstudio, setVersionEstudio] = useState(0);
   const [mandando, setMandando] = useState<{ nombre: string; hechas: number; total: number; fase: FaseMandando } | null>(null);
@@ -209,14 +220,16 @@ export default function Pistas() {
     // (así se cambian por una separación mejor). Solo no se repiten dentro de lo elegido.
     const enEsta = new Set<string>();
     const aAnadir = yaSeparadas.filter((c) => (enEsta.has(c.nombre) ? false : (enEsta.add(c.nombre), true)));
-    setRepetidas(ya);
-    // Antes de separar, dónde: aquí o en el estudio (más calidad). O sin separar: son tus pistas
+    // Antes de separar, dónde: aquí o en el estudio (más calidad). O sin separar: tal cual o son tus
+    // pistas. Si ya la tenías separada, no se vuelve a separar, pero sí se puede subir tal cual (una
+    // base para cantar encima que ya estaba en tu lista separada).
     setParaJuntar(archivos.length ? archivos : null);
     setJuntando(false);
-    if (aSeparar.length) {
-      setConNube(nubeDisponible());
+    if (aSeparar.length) setConNube(nubeDisponible());
+    if (archivos.length) {
       setPorSeparar(aSeparar);
-    }
+      setRepetidas(aSeparar.length ? ya : []);
+    } else setRepetidas(ya);
     if (aAnadir.length) void anadirYaSeparadas(aAnadir, fallos);
     else if (fallos.length) setFallosAnadir(fallos.join("\n"));
   };
@@ -260,7 +273,7 @@ export default function Pistas() {
   };
 
   const separarAqui = () => {
-    if (porSeparar) separarCanciones(porSeparar);
+    if (porSeparar?.length) separarCanciones(porSeparar);
     setPorSeparar(null);
   };
 
@@ -344,7 +357,7 @@ export default function Pistas() {
         <input
           ref={entrada}
           type="file"
-          accept="audio/*,.mp3,.m4a,.wav,.aac,.flac,.ogg,.zip,application/zip"
+          accept="audio/*,.mp3,.m4a,.wav,.aif,.aiff,.aac,.flac,.ogg,.zip,application/zip"
           multiple
           className="oculto"
           onChange={(e) => {
@@ -447,7 +460,17 @@ export default function Pistas() {
 
       <Hoja
         abierta={porSeparar !== null}
-        titulo={juntando && paraJuntar ? (paraJuntar.length === 1 ? "Tal cual, sin separar" : "Tus pistas, sin separar") : "¿Dónde las separo?"}
+        titulo={
+          juntando && paraJuntar
+            ? paraJuntar.length === 1
+              ? "Tal cual, sin separar"
+              : "Tus pistas, sin separar"
+            : paraJuntar?.length === 1
+              ? "¿Qué hago con ella?"
+              : !porSeparar?.length
+                ? "Ya las tenías separadas"
+                : "¿Dónde las separo?"
+        }
         onCerrar={cerrarDonde}
       >
         {juntando && paraJuntar ? (
@@ -461,36 +484,37 @@ export default function Pistas() {
           />
         ) : (
           <div className="donde">
-            <button type="button" className="donde-opcion" onClick={separarAqui}>
-              <span className="donde-titulo">Aquí</span>
-              <span className="donde-texto">En este aparato. Calidad normal; tarda unos minutos y hay que dejar la app abierta.</span>
-            </button>
-            <button type="button" className="donde-opcion mejor" onClick={() => void separarEnEstudio()}>
-              <span className="donde-titulo">En el estudio · más calidad</span>
-              <span className="donde-texto">
-                {conNube ? (
-                  <>
-                    En una gráfica gratis: menos de un minuto por canción, con la app abierta. Cada persona tiene unas cuantas al día; si se acaban, va al PC del estudio (unos 15 minutos) y vuelve
-                    sola a tu lista.
-                  </>
-                ) : (
-                  <>
-                    Se separa en el estudio de Galileo y vuelve sola a tu lista, aunque cierres la app. Unos 15 minutos por canción.{" "}
-                    {estudioEncendido(estudio) ? "Ahora está encendido." : "Ahora está apagado: empezará cuando se encienda."}
-                  </>
-                )}
-              </span>
-            </button>
-            {paraJuntar && (
-              <button type="button" className="donde-opcion" onClick={() => setJuntando(true)}>
-                <span className="donde-titulo">{paraJuntar.length === 1 ? "Sin separar · tal cual" : "Sin separar · son mis pistas"}</span>
-                <span className="donde-texto">
-                  {paraJuntar.length === 1
-                    ? "Entera en un canal de la Mesa, para grabar encima."
-                    : "Ya vienen separadas (de tu grabación o de otro programa): cada una a un canal de la Mesa, con su nombre."}
-                </span>
-              </button>
+            {!porSeparar?.length && (
+              <p className="donde-aviso">
+                {paraJuntar?.length === 1 ? "Ya la tenías separada en tu lista. Puedes subirla otra vez tal cual, sin separar." : "Ya las tenías separadas en tu lista. Puedes subirlas sin separar."}
+              </p>
             )}
+            {paraJuntar?.length === 1 && sinSeparar(true)}
+            {!!porSeparar?.length && (
+              <>
+                <button type="button" className="donde-opcion" onClick={separarAqui}>
+                  <span className="donde-titulo">Aquí</span>
+                  <span className="donde-texto">En este aparato. Calidad normal; tarda unos minutos y hay que dejar la app abierta.</span>
+                </button>
+                <button type="button" className="donde-opcion mejor" onClick={() => void separarEnEstudio()}>
+                  <span className="donde-titulo">En el estudio · más calidad</span>
+                  <span className="donde-texto">
+                    {conNube ? (
+                      <>
+                        En una gráfica gratis: menos de un minuto por canción, con la app abierta. Cada persona tiene unas cuantas al día; si se acaban, va al PC del estudio (unos 15 minutos) y vuelve
+                        sola a tu lista.
+                      </>
+                    ) : (
+                      <>
+                        Se separa en el estudio de Galileo y vuelve sola a tu lista, aunque cierres la app. Unos 15 minutos por canción.{" "}
+                        {estudioEncendido(estudio) ? "Ahora está encendido." : "Ahora está apagado: empezará cuando se encienda."}
+                      </>
+                    )}
+                  </span>
+                </button>
+              </>
+            )}
+            {paraJuntar && paraJuntar.length > 1 && sinSeparar(false)}
           </div>
         )}
       </Hoja>

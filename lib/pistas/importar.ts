@@ -207,9 +207,11 @@ export function proponerPistas(archivos: string[]): { cancion: string; pistas: {
     if (p) usadas.add(p);
     return p;
   });
+  // (una sola, tal cual —una base para cantar encima—: al primer canal, junto a tus entradas de la Mesa)
+  const libres: Pista[] = nombres.length === 1 ? ["voz", ...LIBRES] : LIBRES;
   const asignadas = pistas.map((p) => {
     if (p) return p;
-    const libre = LIBRES.find((x) => !usadas.has(x)) as Pista;
+    const libre = libres.find((x) => !usadas.has(x)) as Pista;
     usadas.add(libre);
     return libre;
   });
