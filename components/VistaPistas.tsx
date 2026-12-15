@@ -17,12 +17,13 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
 import { canalDePista, formatoTiempo, FRECUENCIA, grupoDeToma, MAX_VOCES, vozDe, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
-import type { Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
+import type { ClickCancion, Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import type { Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
 import { MINIMO, piezasDe, type Edicion } from "@/lib/pistas/editar";
 import { ONDA_DETALLE_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
 import { nombreAfinada, nombreTonalidad, type Modo as ModoEscala, type Tonalidad } from "@/lib/pistas/afinarVoz";
+import { nombreAlRitmo, REJILLAS, type Rejilla } from "@/lib/pistas/alRitmo";
 import { leerPreferencias } from "@/lib/preferencias";
 import { IconoMarca } from "./TransporteMesa";
 
@@ -65,6 +66,15 @@ interface Props {
   onTonalidad: (id: string) => Promise<Tonalidad | null>;
   /** Afinar la voz de una toma: sale una toma nueva afinada en su carpeta, que pasa a sonar */
   onAfinar: (id: string, tonalidad: Tonalidad, fuerza: number, progreso: (p: number) => void) => Promise<string | null>;
+  /** El pulso de la base (las líneas del compás y «Al ritmo»); null si aún no se sabe */
+  pulso: ClickCancion | null;
+  buscandoPulso: "no" | "buscando" | "sin";
+  onBuscarPulso: () => void;
+  /** El pulso al doble o a la mitad (si lo ha cogido a la mitad o al doble); sin ellos, no se puede */
+  onDoble?: () => void;
+  onMitad?: () => void;
+  /** Llevar la voz de una toma al ritmo de la base: sale una toma nueva en su carpeta, que pasa a sonar. `movidas`: cuántas sílabas */
+  onAlRitmo: (id: string, rejilla: Rejilla, fuerza: number, progreso: (p: number) => void) => Promise<{ motivo?: string; movidas?: number }>;
   /** Borrar una toma entera (se puede deshacer); el motivo si no se puede */
   onBorrar: (id: string) => Promise<string | null>;
   /** Cuántos cambios se pueden deshacer */
@@ -192,6 +202,12 @@ function tiempoFino(s: number) {
 }
 
 /** Lo fuerte que afina: de «Natural» a «Robot» */
+/** La fuerza de «Al ritmo», en palabras */
+function textoFuerzaRitmo(f: number): string {
+  const que = f >= 0.95 ? "Justo en el golpe" : f >= 0.6 ? "Cerca" : "Suave";
+  return `${que} · ${Math.round(f * 100)} %`;
+}
+
 function textoFuerza(f: number) {
   const p = `${Math.round(f * 100)} %`;
   return f < 0.25 ? `Natural · ${p}` : f < 0.6 ? `Media · ${p}` : f < 0.9 ? `Fuerte · ${p}` : `Robot · ${p}`;
@@ -279,6 +295,12 @@ export default function VistaPistas({
   onEditar,
   onTonalidad,
   onAfinar,
+  pulso,
+  buscandoPulso,
+  onBuscarPulso,
+  onDoble,
+  onMitad,
+  onAlRitmo,
   onBorrar,
   deshacer,
   onDeshacer,
@@ -536,6 +558,7 @@ export default function VistaPistas({
   const abrirAfinar = (t: TomaCancion) => {
     setAviso(null);
     setNota(null);
+    setRitmo(null);
     setAfinar({ id: t.id, sola: null, elegida: "sola", fuerza: 0.5 });
     void onTonalidad(t.id).then((ton) => setAfinar((a) => (a && a.id === t.id ? { ...a, sola: ton ?? { tonica: 0, modo: "cromatica" } } : a)));
   };
@@ -561,6 +584,53 @@ export default function VistaPistas({
     abrirCarpeta(grupoDeToma(t), true);
     setNota(`«${nombreAfinada(t.nombre)}» suena ahora (${nombreTonalidad(ton, notacion)}). La original sigue en su carpeta: tócala para comparar.`);
   };
+
+  // ---- Llevar la voz al ritmo de la base: la rejilla (negras, corcheas…) y la fuerza ----
+  const [ritmo, setRitmo] = useState<{ id: string; div: Rejilla; fuerza: number } | null>(null);
+  /** Moviendo las sílabas: lo que va (de 0 a 1) */
+  const [moviendo, setMoviendo] = useState<number | null>(null);
+  const abrirRitmo = (t: TomaCancion) => {
+    setAviso(null);
+    setNota(null);
+    setAfinar(null);
+    setRitmo({ id: t.id, div: 2, fuerza: 0.8 });
+    if (!pulso && buscandoPulso === "sin") onBuscarPulso();
+  };
+  const hacerRitmo = async () => {
+    const r = ritmo;
+    const t = r ? tomas.find((x) => x.id === r.id) : undefined;
+    if (!r || !t) return;
+    setAviso(null);
+    setNota(null);
+    setMoviendo(0);
+    const res = await onAlRitmo(r.id, r.div, r.fuerza, (p) => setMoviendo(p));
+    setMoviendo(null);
+    if (res.motivo) return setAviso(res.motivo);
+    if (res.movidas === undefined) return;
+    setRitmo(null);
+    setElegida(null);
+    abrirCarpeta(grupoDeToma(t), true);
+    const rejilla = REJILLAS.find((x) => x.div === r.div)?.nombre.toLowerCase() ?? "";
+    setNota(
+      `«${nombreAlRitmo(t.nombre)}» suena ahora: ${res.movidas} ${res.movidas === 1 ? "sílaba llevada" : "sílabas llevadas"} a las ${rejilla} (${Math.round(r.fuerza * 100)} %). La original sigue en su carpeta: tócala para comparar.`,
+    );
+  };
+  // Las líneas del pulso que se ven: el 1 de cada compás más marcado; con «Al ritmo» abierto, también la rejilla
+  const lineasPulso: { k: string; s: number; como: "uno" | "golpe" | "sub" }[] = [];
+  if (pulso && pulso.golpes.length > 1) {
+    const g = pulso.golpes;
+    const medio = (g[g.length - 1] - g[0]) / (g.length - 1);
+    const sub = ritmo ? ritmo.div : 1;
+    const verGolpes = medio * pxs >= 7;
+    const verSub = sub > 1 && (medio * pxs) / sub >= 7;
+    if (verGolpes || medio * pulso.compas * pxs >= 7)
+      for (let i = 0; i < g.length && g[i] <= verFin; i++) {
+        if (g[i] + medio < verIni) continue;
+        const uno = (((i - pulso.uno) % pulso.compas) + pulso.compas) % pulso.compas === 0;
+        if (uno || verGolpes) lineasPulso.push({ k: `g${i}`, s: g[i], como: uno ? "uno" : "golpe" });
+        if (verSub && i + 1 < g.length) for (let k = 1; k < sub; k++) lineasPulso.push({ k: `g${i}-${k}`, s: g[i] + ((g[i + 1] - g[i]) * k) / sub, como: "sub" });
+      }
+  }
 
   /** Lo que se mueve con ◀ ▶ al elegir una toma: su carpeta entera (para no descolocar «Lo mejor») o ella sola */
   const unidadSel = tomaSel ? tomas.filter((t) => grupoDeToma(t) === grupoDeToma(tomaSel)) : [];
@@ -977,7 +1047,13 @@ export default function VistaPistas({
 
       <div className="vp-cuerpo">
         <div className="vp-nombres">
-          <div className="vp-regla-hueco" />
+          <div className="vp-regla-hueco">
+            {pulso && (
+              <span className="vp-tempo" title={`El ritmo de la base: ${Math.round(pulso.bpm)} golpes por minuto`}>
+                ♩ {Math.round(pulso.bpm)}
+              </span>
+            )}
+          </div>
           {pistas.map((p) => (
             <button
               key={p.id}
@@ -1077,6 +1153,9 @@ export default function VistaPistas({
               ),
             )}
             {voces.length < MAX_VOCES && <div className="vp-carril-anadir" aria-hidden="true" />}
+            {lineasPulso.map((l) => (
+              <div key={l.k} className={`vp-pulso ${l.como}`} style={{ left: l.s * pxs }} aria-hidden="true" />
+            ))}
             {inicio !== null && (
               <div className={`vp-marca${marcaVale ? "" : " apagada"}`} style={{ left: inicio * pxs }} aria-hidden="true">
                 <span>⚑ {formatoTiempo(inicio)}</span>
@@ -1155,7 +1234,71 @@ export default function VistaPistas({
                 )}
               </div>
             )}
-            {afinar?.id === tomaSel.id ? (
+            {ritmo?.id === tomaSel.id ? (
+              <div className="vp-afinar">
+                <div className="vp-ritmo-base">
+                  {pulso ? (
+                    <>
+                      <span>
+                        Ritmo de la base: <b>{Math.round(pulso.bpm)} por minuto</b>
+                      </span>
+                      <button type="button" className="boton-texto" disabled={!onMitad || moviendo !== null} onClick={onMitad} title="Si lo ha cogido al doble de rápido">
+                        ÷2
+                      </button>
+                      <button type="button" className="boton-texto" disabled={!onDoble || moviendo !== null} onClick={onDoble} title="Si lo ha cogido a la mitad de rápido">
+                        ×2
+                      </button>
+                    </>
+                  ) : buscandoPulso === "sin" ? (
+                    <>
+                      <span>No encuentro el ritmo de la base.</span>
+                      <button type="button" className="boton-texto" onClick={onBuscarPulso}>
+                        Buscar otra vez
+                      </button>
+                    </>
+                  ) : (
+                    <span>Buscando el ritmo de la base…</span>
+                  )}
+                </div>
+                <div className="vp-voz-mando">
+                  <span>Rejilla</span>
+                  <div className="vp-rejilla" role="group" aria-label="Rejilla">
+                    {REJILLAS.map((r) => (
+                      <button key={r.div} type="button" aria-pressed={ritmo.div === r.div} disabled={moviendo !== null} onClick={() => setRitmo({ ...ritmo, div: r.div })}>
+                        {r.nombre}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <label className="vp-voz-mando">
+                  <span>Fuerza</span>
+                  <input
+                    type="range"
+                    className="metro-barra"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={ritmo.fuerza}
+                    disabled={moviendo !== null}
+                    onChange={(e) => setRitmo({ ...ritmo, fuerza: Number(e.target.value) })}
+                    aria-valuetext={textoFuerzaRitmo(ritmo.fuerza)}
+                  />
+                  <output>{textoFuerzaRitmo(ritmo.fuerza)}</output>
+                </label>
+                <div className="vp-pie-botones">
+                  <button type="button" className="boton-principal" disabled={moviendo !== null || !pulso} onClick={() => void hacerRitmo()}>
+                    {moviendo !== null ? `Moviendo… ${Math.round(moviendo * 100)} %` : "Llevar al ritmo"}
+                  </button>
+                  <button type="button" className="boton-texto" disabled={moviendo !== null} onClick={() => setRitmo(null)}>
+                    Cancelar
+                  </button>
+                </div>
+                <p className="vp-ayuda">
+                  Busca dónde empieza cada sílaba y la acerca a su golpe, sin cambiar la nota ni tu voz. Las líneas finas son la rejilla. Sale una toma nueva en la misma carpeta y la original se queda
+                  para comparar.
+                </p>
+              </div>
+            ) : afinar?.id === tomaSel.id ? (
               <div className="vp-afinar">
                 <label className="vp-voz-mando">
                   <span>Tonalidad</span>
@@ -1203,6 +1346,9 @@ export default function VistaPistas({
                 <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirAfinar(tomaSel)}>
                   Afinar la voz
                 </button>
+                <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirRitmo(tomaSel)}>
+                  Al ritmo
+                </button>
                 <button type="button" className="boton-texto vp-borrar" disabled={editando} onClick={() => void borrarToma(tomaSel)}>
                   Borrar «{tomaSel.nombre}» entera
                 </button>
@@ -1212,7 +1358,7 @@ export default function VistaPistas({
               <p className="vp-aviso">{aviso}</p>
             ) : editando ? (
               <p className="vp-ayuda">Guardando el cambio…</p>
-            ) : afinar?.id === tomaSel.id ? null : editable ? (
+            ) : afinar?.id === tomaSel.id || ritmo?.id === tomaSel.id ? null : editable ? (
               <p className="vp-ayuda">
                 {piezaSel
                   ? "«Borrar este trozo» lo quita; si está en medio, se queda un hueco en silencio."

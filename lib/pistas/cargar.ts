@@ -14,7 +14,7 @@ import { esMovil } from "./aparato";
 import { sacarPulso } from "./pulso";
 import { sinLimpiarBajo } from "./importar";
 import { LimpiezaBajo } from "./limpiarBajo";
-import { FRECUENCIA, PISTAS, type Cancion, type Pista } from "./tipos";
+import { FRECUENCIA, MOTOR_PROPIAS, PISTAS, pistaVacia, type Cancion, type Pista } from "./tipos";
 import { leerWav } from "./wav";
 
 const IDS = PISTAS.map((p) => p.id);
@@ -151,6 +151,8 @@ export async function leerPistasDeCancion(cancion: Cancion, vivo: () => boolean 
 /** El pulso de la canción, sacado de su pista de batería (para el click del directo y el metrónomo
  *  de la Mesa). Se calcula en otro hilo; si el navegador no puede, aquí mismo. */
 export async function pulsoDeCancion(cancion: Cancion): Promise<ClickCancion | null> {
+  // Con tus pistas o una base tal cual no hay una batería separada: el pulso sale de todo junto
+  if (cancion.motor === MOTOR_PROPIAS || pistaVacia(cancion, "bateria")) return pulsoDeTodo(cancion);
   const audios = await leerAudios(cancion.id, ["bateria", "bajo"]);
   if (!audios.bateria) return null;
   // La batería da los golpes y el compás; el bajo ayuda a saber cuál es el 1 (si no se puede leer,
@@ -169,6 +171,31 @@ export async function pulsoDeCancion(cancion: Cancion): Promise<ClickCancion | n
   } catch {
     const [d, b] = await leer();
     return sacarPulso(d, FRECUENCIA, { bajo: b });
+  }
+}
+
+/** El pulso de todas las pistas que tienen algo, juntas (una base entera, o tus pistas) */
+async function pulsoDeTodo(cancion: Cancion): Promise<ClickCancion | null> {
+  const ids = PISTAS.map((p) => p.id).filter((p) => !pistaVacia(cancion, p));
+  if (!ids.length) return null;
+  const audios = await leerAudios(cancion.id, ids);
+  // De una en una, sumadas ya a su parte (así no se pide más memoria que la de una pista)
+  const juntar = async (): Promise<Int16Array> => {
+    let suma: Int16Array | null = null;
+    for (const p of ids) {
+      const d = await leerWav(audios[p], cancion.frames);
+      if (ids.length === 1) return d;
+      if (!suma) suma = new Int16Array(d.length);
+      const m = Math.min(d.length, suma.length);
+      for (let i = 0; i < m; i++) suma[i] += (d[i] / ids.length) | 0;
+    }
+    return suma ?? new Int16Array(0);
+  };
+  const datos = await juntar();
+  try {
+    return await pulsoEnOtroHilo(datos, null);
+  } catch {
+    return sacarPulso(await juntar(), FRECUENCIA);
   }
 }
 

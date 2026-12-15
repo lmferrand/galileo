@@ -14,6 +14,7 @@ const BAJAR = 4;
 const FRECUENCIA_BAJA = FRECUENCIA / BAJAR;
 /** Cada cuánto se mira la nota: 10 ms (en muestras de la toma) */
 const PASO = 441;
+export const PASO_ANALISIS = PASO;
 /** Lo que se escucha cada vez: 46 ms (en muestras bajadas) */
 const VENTANA = 512;
 /** Entre una nota y otra (o en silencio), los trozos van cada 5 ms */
@@ -48,10 +49,10 @@ export function nombreTonalidad({ tonica, modo }: Tonalidad, notacion: Notacion)
 export const nombreAfinada = (nombre: string) => `${nombre.replace(/^★\s*/, "").replace(/( afinada)+$/, "")} afinada`;
 
 /** Deja pasar la pantalla un momento (para que no se quede congelada mientras trabaja) */
-const respirar = () => new Promise<void>((ok) => setTimeout(ok, 0));
+export const respirar = () => new Promise<void>((ok) => setTimeout(ok, 0));
 
 /** La voz en una sola señal (las dos orejas juntas), de −1 a 1 */
-function mono(datos: Int16Array): Float32Array {
+export function mono(datos: Int16Array): Float32Array {
   const n = datos.length >> 1;
   const m = new Float32Array(n);
   for (let i = 0; i < n; i++) m[i] = (datos[2 * i] + datos[2 * i + 1]) / 65536;
@@ -240,29 +241,23 @@ export function correcciones({ f0 }: Analisis, tonalidad: Tonalidad, fuerza: num
   return r;
 }
 
-/**
- * La toma afinada (mismo largo, las dos orejas): `analisis` de analizarVoz, la tonalidad, la fuerza (0
- * natural, 1 robot). `progreso`: de 0 a 1.
- */
-export async function afinarVoz(datos: Int16Array, analisis: Analisis, tonalidad: Tonalidad, fuerza: number, la4 = 440, progreso?: (p: number) => void): Promise<Int16Array> {
-  const n = datos.length >> 1;
-  const { f0 } = analisis;
-  const veces = correcciones(analisis, tonalidad, fuerza, la4);
-  /** La nota y la corrección en una muestra (entre dos puntos, a medias; si uno no tiene nota, el más cercano) */
-  const en = (t: number): { f: number; r: number } => {
-    const x = t / PASO;
-    const k = Math.floor(x);
-    const a = Math.min(f0.length - 1, Math.max(0, k));
-    const b = Math.min(f0.length - 1, a + 1);
-    if (f0[a] && f0[b]) {
-      const p = x - k;
-      return { f: f0[a] + (f0[b] - f0[a]) * p, r: veces[a] + (veces[b] - veces[a]) * p };
-    }
-    const c = x - k < 0.5 ? a : b;
-    return { f: f0[c], r: f0[c] ? veces[c] : 1 };
-  };
+/** La nota (Hz; 0 sin nota) y lo que se sube (veces) en una muestra de la toma: entre dos puntos, a medias; si uno no tiene nota, el más cercano */
+function enMuestra(f0: Float32Array, veces: Float32Array | null, t: number): { f: number; r: number } {
+  const x = t / PASO;
+  const k = Math.floor(x);
+  const a = Math.min(f0.length - 1, Math.max(0, k));
+  const b = Math.min(f0.length - 1, a + 1);
+  if (f0[a] && f0[b]) {
+    const p = x - k;
+    return { f: f0[a] + (f0[b] - f0[a]) * p, r: veces ? veces[a] + (veces[b] - veces[a]) * p : 1 };
+  }
+  const c = x - k < 0.5 ? a : b;
+  return { f: f0[c], r: f0[c] && veces ? veces[c] : 1 };
+}
 
-  // 1) Las marcas de cada periodo de la voz (en el pico de cada vuelta de la onda; sin nota, cada 5 ms)
+/** Las marcas de cada periodo de la voz (en el pico de cada vuelta de la onda; sin nota, cada 5 ms) */
+export function marcasDeVoz(datos: Int16Array, f0: Float32Array): number[] {
+  const n = datos.length >> 1;
   const x = mono(datos);
   const suave = new Float32Array(n);
   {
@@ -277,7 +272,7 @@ export async function afinarVoz(datos: Int16Array, analisis: Analisis, tonalidad
   const marcas: number[] = [];
   for (let t = 0; t < n;) {
     marcas.push(t);
-    const { f } = en(t);
+    const { f } = enMuestra(f0, null, t);
     if (f > 0) {
       const P = FRECUENCIA / f;
       const desde = Math.max(t + Math.ceil(P * 0.6), Math.round(t + P - P / 3));
@@ -290,18 +285,35 @@ export async function afinarVoz(datos: Int16Array, analisis: Analisis, tonalidad
       t = Math.max(t + 16, mejor);
     } else t += PASO_SORDO;
   }
-  progreso?.(0.2);
-  await respirar();
+  return marcas;
+}
 
-  // 2) Se vuelven a pegar: cada trozo (dos periodos, con ventana) donde toca para la nota buena
-  const salida = new Float32Array(n * 2);
-  const peso = new Float32Array(n);
+/**
+ * Vuelve a pegar la voz (PSOLA): cada trozo de dos periodos, con su ventana, donde toca. `largo`: las
+ * muestras de lo que sale; `fuente(τ)`: qué muestra de la toma va en la muestra τ de lo que sale (para
+ * estirar o encoger sin cambiar la nota); `veces`: lo que se sube la nota en cada punto (null: igual).
+ * `progreso` va de `p0` a 1.
+ */
+export async function pegarVoz(
+  datos: Int16Array,
+  f0: Float32Array,
+  marcas: number[],
+  largo: number,
+  fuente: (t: number) => number,
+  veces: Float32Array | null,
+  progreso?: (p: number) => void,
+  p0 = 0,
+): Promise<Int16Array> {
+  const n = datos.length >> 1;
+  const salida = new Float32Array(largo * 2);
+  const peso = new Float32Array(largo);
   const M = marcas.length;
   let j = 0;
-  let ts = marcas[0] ?? 0;
+  let ts = 0;
   let reloj = performance.now();
-  while (ts < n && M > 0) {
-    while (j + 1 < M && Math.abs(marcas[j + 1] - ts) <= Math.abs(marcas[j] - ts)) j++;
+  while (ts < largo && M > 0) {
+    const u = fuente(ts);
+    while (j + 1 < M && Math.abs(marcas[j + 1] - u) <= Math.abs(marcas[j] - u)) j++;
     const a = marcas[j];
     const izq = j > 0 ? a - marcas[j - 1] : j + 1 < M ? marcas[j + 1] - a : PASO_SORDO;
     const der = j + 1 < M ? marcas[j + 1] - a : izq;
@@ -309,31 +321,45 @@ export async function afinarVoz(datos: Int16Array, analisis: Analisis, tonalidad
     for (let d = -izq; d < der; d++) {
       const o = a + d;
       const destino = centro + d;
-      if (o < 0 || o >= n || destino < 0 || destino >= n) continue;
+      if (o < 0 || o >= n || destino < 0 || destino >= largo) continue;
       const w = d < 0 ? 0.5 * (1 + Math.cos((Math.PI * d) / izq)) : 0.5 * (1 + Math.cos((Math.PI * d) / der));
       salida[2 * destino] += w * datos[2 * o];
       salida[2 * destino + 1] += w * datos[2 * o + 1];
       peso[destino] += w;
     }
-    const { f, r } = en(ts);
+    const { f, r } = enMuestra(f0, veces, u);
     if (f > 0) ts += Math.max(16, der / r);
     else {
-      // (sin nota, a la marca siguiente: lo que no se afina sale tal cual)
-      const sig = j + 1 < M ? marcas[j + 1] : n;
-      ts = sig > ts ? sig : ts + PASO_SORDO;
+      // (sin nota, a la marca siguiente: sin estirar ni afinar, sale tal cual; estirando, con trozos que se pisan)
+      const sig = marcas[j] > u ? marcas[j] : j + 1 < M ? marcas[j + 1] : n;
+      const pendiente = Math.max(0.1, (fuente(ts + 64) - u) / 64);
+      ts += sig > u ? Math.min(Math.max(16, der), Math.max(16, (sig - u) / pendiente)) : PASO_SORDO;
     }
     if (performance.now() - reloj > 30) {
-      progreso?.(0.2 + (0.8 * ts) / n);
+      progreso?.(p0 + ((1 - p0) * ts) / largo);
       await respirar();
       reloj = performance.now();
     }
   }
-  const fuera = new Int16Array(n * 2);
-  for (let i = 0; i < n; i++) {
+  const fuera = new Int16Array(largo * 2);
+  for (let i = 0; i < largo; i++) {
     const p = peso[i] > 1e-4 ? peso[i] : 1;
     fuera[2 * i] = Math.max(-32768, Math.min(32767, Math.round(salida[2 * i] / p)));
     fuera[2 * i + 1] = Math.max(-32768, Math.min(32767, Math.round(salida[2 * i + 1] / p)));
   }
   progreso?.(1);
   return fuera;
+}
+
+/**
+ * La toma afinada (mismo largo, las dos orejas): `analisis` de analizarVoz, la tonalidad, la fuerza (0
+ * natural, 1 robot). `progreso`: de 0 a 1.
+ */
+export async function afinarVoz(datos: Int16Array, analisis: Analisis, tonalidad: Tonalidad, fuerza: number, la4 = 440, progreso?: (p: number) => void): Promise<Int16Array> {
+  const n = datos.length >> 1;
+  const veces = correcciones(analisis, tonalidad, fuerza, la4);
+  const marcas = marcasDeVoz(datos, analisis.f0);
+  progreso?.(0.2);
+  await respirar();
+  return pegarVoz(datos, analisis.f0, marcas, n, (t) => t, veces, progreso, 0.2);
 }
