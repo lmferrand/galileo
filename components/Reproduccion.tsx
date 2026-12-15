@@ -218,7 +218,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   /** «Lo mejor» se compone de uno en uno (si pasas el dedo dos veces seguidas, la segunda espera) */
   const colaLoMejor = useRef<Promise<unknown>>(Promise.resolve());
   /** Lo de antes de cada cambio de una toma, para «Deshacer» (`tras`: dónde empezaba después del cambio) */
-  const deshacerTomas = useRef<{ ficha: TomaCancion; audio: Blob | null; tras: number }[]>([]);
+  const deshacerTomas = useRef<{ ficha: TomaCancion; audio: Blob | null; tras: number; borrada?: boolean }[]>([]);
   const [cuantosDeshacer, setCuantosDeshacer] = useState(0);
   // (el sonido de las tomas ocupa: al cambiar de canción, fuera el de la otra)
   useEffect(() => {
@@ -693,11 +693,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   };
 
   // ---- Editar una toma: recortar sus bordes, cortarla y borrar el trozo que sobra (lib/pistas/editar) ----
-  const apuntarDeshacer = (ficha: TomaCancion, audio: Blob | null, tras: number) => {
-    deshacerTomas.current = [...deshacerTomas.current, { ficha, audio, tras }].slice(-12);
+  const apuntarDeshacer = (ficha: TomaCancion, audio: Blob | null, tras: number, borrada = false) => {
+    deshacerTomas.current = [...deshacerTomas.current, { ficha, audio, tras, borrada }].slice(-12);
     setCuantosDeshacer(deshacerTomas.current.length);
   };
-  /** Una toma con su sonido nuevo (la misma toma): en el aparato, en lo que suena y en la lista */
+  /** Una toma con su sonido nuevo (la misma toma, o una borrada que vuelve): en el aparato, en lo que suena y en la lista */
   const reponerToma = async (ficha: TomaCancion, audio: Blob, datos: Int16Array) => {
     const id = cancion.id;
     soltarFichas();
@@ -705,7 +705,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     if (idVivo.current !== id) return;
     rep.current?.quitarToma(ficha.id);
     if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
-    const lista = tomasAhora.current.map((t) => (t.id === ficha.id ? ficha : t));
+    // (si se había borrado, vuelve a la lista)
+    const ya = tomasAhora.current.some((t) => t.id === ficha.id);
+    const lista = ya ? tomasAhora.current.map((t) => (t.id === ficha.id ? ficha : t)) : [...tomasAhora.current, ficha];
     ponerTomas(lista);
     apuntarFichas(lista);
   };
@@ -723,7 +725,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         return null;
       }
       const como = e.tipo === "recortar" ? { tipo: "recortar" as const, ini: e.ini, fin: e.fin } : comoBorrar(t, e.ini, e.fin);
-      if (!como) return "Ese trozo es la toma entera: para quitarla, «Borrar» en «Tus tomas».";
+      if (!como) return "Ese trozo es la toma entera: para quitarla, toca «Borrar … entera» aquí abajo.";
       if (como.tipo === "recortar" && como.fin - como.ini < MINIMO) return "Así se quedaría sin nada.";
       let audio: Blob | null;
       let datos: Int16Array;
@@ -745,6 +747,18 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       apuntarDeshacer(t, audio, ficha.desde);
       return rehacerLoMejorDe(ficha);
     });
+  /** Borra una toma entera desde la vista de pistas (se puede deshacer mientras sigas en la canción) */
+  const borrarTomaEnVista = (idToma: string): Promise<string | null> =>
+    enCola(async () => {
+      const t = tomasAhora.current.find((x) => x.id === idToma);
+      if (!t) return null;
+      // (su sonido, para poder deshacerlo; si no se puede leer, se borra igual)
+      const audio = await leerAudioToma(cancion.id, t.id).catch(() => null);
+      const motivo = await borrarTomaAnadida(idToma);
+      if (tomasAhora.current.some((x) => x.id === idToma)) return motivo ?? "No se ha podido borrar esa toma.";
+      if (audio) apuntarDeshacer(t, audio, t.desde, true);
+      return motivo;
+    });
   /** Deshace el último cambio de una toma (aunque luego la hayas movido: se queda donde la pusiste) */
   const deshacerEdicion = (): Promise<string | null> =>
     enCola(async () => {
@@ -752,6 +766,21 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       deshacerTomas.current = deshacerTomas.current.slice(0, -1);
       setCuantosDeshacer(deshacerTomas.current.length);
       if (!ultimo) return null;
+      if (ultimo.borrada && ultimo.audio) {
+        // Vuelve como estaba; si era la que sonaba en su carpeta, vuelve a sonar ella (la que la sustituyó, aparte).
+        // (sin `proyecto`: ya se quitó del proyecto; vuelve solo a este aparato)
+        if (tomasAhora.current.some((x) => x.id === ultimo.ficha.id)) return null;
+        const { proyecto: _fuera, ...resto } = ultimo.ficha;
+        void _fuera;
+        const sonaba = !ultimo.ficha.aparte;
+        const ficha: TomaCancion = { ...resto, aparte: true };
+        try {
+          await reponerToma(ficha, ultimo.audio, await leerWav(ultimo.audio));
+        } catch (err) {
+          return motivoDe(err, "No se ha podido recuperar la toma.");
+        }
+        return sonaba ? sonarToma(ficha.id, true) : null;
+      }
       const ahora = tomasAhora.current.find((x) => x.id === ultimo.ficha.id);
       if (!ahora) return "Esa toma ya no está.";
       const ficha: TomaCancion = { ...ahora, desde: Math.max(0, ahora.desde - (ultimo.tras - ultimo.ficha.desde)), frames: ultimo.ficha.frames, cortes: ultimo.ficha.cortes, ver: ultimo.ficha.ver };
@@ -1448,6 +1477,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onElegir={(idToma) => sonarToma(idToma, true)}
         onTrozo={componerTrozo}
         onEditar={editarToma}
+        onBorrar={borrarTomaEnVista}
         deshacer={cuantosDeshacer}
         onDeshacer={deshacerEdicion}
         onCerrar={() => setVerFilas(false)}

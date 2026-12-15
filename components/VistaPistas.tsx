@@ -48,6 +48,8 @@ interface Props {
   onTrozo: (grupo: string, trozo: Trozo) => Promise<string | null>;
   /** Editar una toma: recortarla, cortarla o borrar un trozo (fotogramas desde su principio); el motivo si no se puede */
   onEditar: (id: string, e: Edicion) => Promise<string | null>;
+  /** Borrar una toma entera (se puede deshacer); el motivo si no se puede */
+  onBorrar: (id: string) => Promise<string | null>;
   /** Cuántos cambios se pueden deshacer */
   deshacer: number;
   onDeshacer: () => Promise<string | null>;
@@ -171,6 +173,7 @@ export default function VistaPistas({
   onElegir,
   onTrozo,
   onEditar,
+  onBorrar,
   deshacer,
   onDeshacer,
   onCerrar,
@@ -376,6 +379,18 @@ export default function VistaPistas({
     setEditando(false);
     setPieza(null);
     if (motivo) setAviso(motivo);
+  };
+  /** Borrar la toma elegida entera: se va de la vista y la flecha ↶ la recupera */
+  const borrarToma = async (t: TomaCancion) => {
+    setAviso(null);
+    setNota(null);
+    setEditando(true);
+    const motivo = await onBorrar(t.id);
+    setEditando(false);
+    setPieza(null);
+    if (motivo) return setAviso(motivo);
+    setElegida(null);
+    setNota(`«${t.nombre}» borrada. Si te has equivocado, la flecha ↶ de arriba la recupera.`);
   };
   /** Dónde empieza una toma ahora (mientras se arrastra, donde va el dedo) */
   const desdeDe = (t: TomaCancion) => (movida?.ids.includes(t.id) && pxs > 0 ? t.desde + Math.max(-movida.minimo, (movida.dx / pxs) * FRECUENCIA) : t.desde);
@@ -737,6 +752,11 @@ export default function VistaPistas({
                 )}
               </div>
             )}
+            <div className="vp-pie-botones vp-editar">
+              <button type="button" className="boton-texto vp-borrar" disabled={editando} onClick={() => void borrarToma(tomaSel)}>
+                Borrar «{tomaSel.nombre}» entera
+              </button>
+            </div>
             {aviso ? (
               <p className="vp-aviso">{aviso}</p>
             ) : editando ? (
