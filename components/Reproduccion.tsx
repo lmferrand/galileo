@@ -12,6 +12,7 @@ import { useHorizontal } from "@/lib/horizontal";
 import { actualizarCancion, borrarTomaCancion, guardarTomaCancion, leerAudioToma, renombrarCancion } from "@/lib/pistas/almacen";
 import { crearWav, leerWav } from "@/lib/pistas/wav";
 import { callarSonido, comoBorrar, conCorte, fichaRecortada, MINIMO, recortarSonido, type Edicion } from "@/lib/pistas/editar";
+import { esEspacioParaTocar } from "@/lib/espacio";
 import { componer, corridaDe, fichaLoMejor, ponerTrozo, TROZO_MINIMO as TROZO_MINIMO_TOMA } from "@/lib/pistas/comp";
 import { gananciaDeToma, guardarTomaGrabada, idNuevo, leerTomasDeCancion, MAX_TOMAS_CANCION, queSuenan, sonidoDeToma, tomaDeSonido } from "@/lib/pistas/tomas";
 import { Reproductor } from "@/lib/pistas/reproductor";
@@ -1228,6 +1229,22 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       enviarSala({ tipo: "tocar", segundo: segundoAhora(), hora: horaComun() });
     }
   };
+
+  // La barra espaciadora: tocar y parar (en la Mesa, si grabas, la usa ella antes para parar de grabar)
+  const alternarAhora = useRef(alternar);
+  useEffect(() => {
+    alternarAhora.current = alternar;
+  });
+  useEffect(() => {
+    const tecla = (e: KeyboardEvent) => {
+      if (!esEspacioParaTocar(e)) return;
+      // (también quita que la página baje y que el botón que tenga el foco se pulse a la vez)
+      e.preventDefault();
+      if (!e.repeat) alternarAhora.current();
+    };
+    document.addEventListener("keydown", tecla);
+    return () => document.removeEventListener("keydown", tecla);
+  }, []);
 
   /** Moverse en la canción (en la sesión de un proyecto, en todos los aparatos) */
   const ir = (s: number) => {

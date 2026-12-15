@@ -9,6 +9,7 @@
 // silencio son los del reproductor; sus efectos, los de su canal en lib/pistas/reproductor.
 // En el móvil de pie pide girarlo: la mesa necesita la pantalla tumbada.
 
+import { esEspacioParaTocar } from "@/lib/espacio";
 import type { VistaSala } from "./SalaProyecto";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from "react";
 import EfectosMesa, { efectosActivos } from "./EfectosMesa";
@@ -1337,6 +1338,23 @@ export default function ConsolaMesa({
       setConsejo(null);
     };
   }, [conPistas, tocandoCancion]);
+
+  // Espacio mientras grabas (o cuenta para grabar): para de grabar, como en Logic (antes de que lo oiga
+  // el reproductor, que si no pararía solo la canción)
+  const pararAhora = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    pararAhora.current = grabando || cuenta !== null ? () => void parar() : null;
+  });
+  useEffect(() => {
+    const tecla = (e: KeyboardEvent) => {
+      if (!pararAhora.current || !esEspacioParaTocar(e)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) pararAhora.current();
+    };
+    document.addEventListener("keydown", tecla, true);
+    return () => document.removeEventListener("keydown", tecla, true);
+  }, []);
 
   // «?»: qué hace cada mando
   const [verAyuda, setVerAyuda] = useState(false);
