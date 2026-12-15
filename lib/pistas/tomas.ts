@@ -68,11 +68,13 @@ export function tomaDeSonido(datos: Int16Array, desde: number): Toma {
   return { muestras, frecuencia: FRECUENCIA, desde: desde / FRECUENCIA, recorte: 0 };
 }
 
+type Sitio = { desde: number; frames: number };
 /** Cuánto se pisan dos tomas (fotogramas) */
-const pisan = (a: { desde: number; frames: number }, b: { desde: number; frames: number }) => Math.max(0, Math.min(a.desde + a.frames, b.desde + b.frames) - Math.max(a.desde, b.desde));
-
-/** ¿Es otra toma de la misma parte? Se pisan en al menos el 40 % de la más larga (una capa sobre toda la canción no lo es) */
-export const mismaParte = (a: { desde: number; frames: number }, b: { desde: number; frames: number }) => pisan(a, b) >= 0.4 * Math.max(a.frames, b.frames);
+export const pisan = (a: Sitio, b: Sitio) => Math.max(0, Math.min(a.desde + a.frames, b.desde + b.frames) - Math.max(a.desde, b.desde));
+/** Lo que se tienen que pisar para que la nueva sea otra toma de esa parte (y no una capa al lado) */
+const PISAR_MINIMO = Math.round(0.3 * FRECUENCIA);
+/** ¿La nueva tapa entera a la de antes? (medio segundo de margen por cada lado) */
+const tapa = (nueva: Sitio, antes: Sitio) => nueva.desde <= antes.desde + FRECUENCIA / 2 && nueva.desde + nueva.frames >= antes.desde + antes.frames - FRECUENCIA / 2;
 
 /** «Toma N», con el número siguiente al más alto de la canción */
 function siguienteNombre(lista: TomaCancion[]) {
@@ -85,25 +87,31 @@ function siguienteNombre(lista: TomaCancion[]) {
 }
 
 /**
- * Guarda con la canción una toma grabada con ella. Si no es otra capa (`capa`) y se pisa con una tuya
- * que suena en la misma parte (`mia` dice cuáles son tuyas), va a su grupo y pasa a ser «la buena»: las
- * que sonaban en ese grupo se apartan (`apartadas`), sin borrarse. Con `grupo`, va a ese sin mirar (las
- * vueltas de un bucle, a la de la primera). Devuelve su ficha y su sonido.
+ * Guarda con la canción una toma grabada con ella. Como en un estudio, grabar encima de lo tuyo es otra
+ * toma de esa parte (salvo `capa`): si se pisa con una tuya que suena (`mia` dice cuáles son tuyas), va a
+ * su grupo (la carpeta). Si la tapa entera, pasa a ser «la buena» y las que sonaban se apartan
+ * (`apartadas`), sin borrarse. Si solo tapa un trozo (grabaste un verso de una toma más larga), entra
+ * aparte y `enTrozo`: quien llama compone «Lo mejor» con la nueva en su trozo y la de antes en lo demás.
+ * Con `grupo`, va a ese sin mirar (las vueltas de un bucle, a la de la primera). Devuelve su ficha y su sonido.
  */
 export async function guardarTomaGrabada(
   id: string,
   toma: Toma,
   lista: TomaCancion[],
   { capa, mia, grupo: aEse }: { capa: boolean; mia: (t: TomaCancion) => boolean; grupo?: string },
-): Promise<TomaLista & { apartadas: string[] }> {
+): Promise<TomaLista & { apartadas: string[]; enTrozo: boolean }> {
   if (toma.desde === null) throw new Error("Esta toma se grabó sin canción: no se puede guardar con una.");
   const datos = tomaInt16(toma, FRECUENCIA);
   if (datos.length < 2) throw new Error("La toma está vacía.");
   const sitio = { desde: Math.max(0, Math.round(toma.desde * FRECUENCIA)), frames: datos.length >> 1 };
-  // La de la misma parte que más se pisa con esta
+  // La tuya que suena y más se pisa con esta
   let pareja: TomaCancion | null = null;
-  if (!capa && !aEse) for (const t of lista) if (!t.aparte && mia(t) && mismaParte(t, sitio) && (!pareja || pisan(t, sitio) > pisan(pareja, sitio))) pareja = t;
+  if (!capa && !aEse) for (const t of lista) if (!t.aparte && mia(t) && pisan(t, sitio) >= PISAR_MINIMO && (!pareja || pisan(t, sitio) > pisan(pareja, sitio))) pareja = t;
   const grupo = aEse ?? (pareja ? grupoDeToma(pareja) : null);
+  // Lo que suena en esa carpeta: ¿lo tapa entera? (en un bucle, las vueltas se sustituyen, salvo si ya
+  // suena «Lo mejor»: entonces cada vuelta entra en su trozo)
+  const suenan = grupo ? lista.filter((t) => !t.aparte && grupoDeToma(t) === grupo) : [];
+  const enTrozo = suenan.some((t) => !tapa(sitio, t)) && (!aEse || suenan.some((t) => t.trozos));
   const ficha: TomaCancion = {
     id: idNuevo(),
     nombre: siguienteNombre(lista),
@@ -112,11 +120,12 @@ export async function guardarTomaGrabada(
     silencio: false,
     creada: Date.now(),
     ...(grupo ? { grupo } : {}),
+    ...(enTrozo ? { aparte: true } : {}),
   };
-  const apartar = (t: TomaCancion) => grupo !== null && !t.aparte && grupoDeToma(t) === grupo;
+  const apartar = (t: TomaCancion) => grupo !== null && !enTrozo && !t.aparte && grupoDeToma(t) === grupo;
   const apartadas = lista.filter(apartar).map((t) => t.id);
   await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), MAX_TOMAS_CANCION, (antes) => antes.map((t) => (apartar(t) ? { ...t, aparte: true } : t)));
-  return { ficha, datos, apartadas };
+  return { ficha, datos, apartadas, enTrozo };
 }
 
 /**

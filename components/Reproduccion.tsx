@@ -552,20 +552,23 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     rep.current?.moverToma(idToma, desde);
   };
   /**
-   * Guarda con la canción una toma grabada con ella. Si es otra toma de una parte tuya que ya suena (y no
-   * otra capa), va a su grupo como «la buena» y la de antes se aparta, sin borrarse.
+   * Guarda con la canción una toma grabada con ella. Si se pisa con lo tuyo que suena (y no es otra capa),
+   * va a su carpeta: si lo tapa entero, como «la buena» (lo de antes se aparta, sin borrarse); si solo un
+   * trozo, «Lo mejor» se compone con la nueva en su trozo y lo de antes en lo demás (como en Logic).
    */
-  const grabarToma = async (toma: Toma, capa: boolean, grupo?: string): Promise<{ error: string } | { enGrupo: boolean; grupo: string }> => {
+  const grabarToma = async (toma: Toma, capa: boolean, grupo?: string): Promise<{ error: string } | { enGrupo: boolean; grupo: string; enTrozo: boolean; aviso: string | null }> => {
     const id = cancion.id;
     soltarFichas();
     try {
       const yo = cosasProyecto?.yo;
-      const { ficha, datos, apartadas } = await guardarTomaGrabada(id, toma, tomasAhora.current, { capa, grupo, mia: (t) => !t.proyecto || t.proyecto.autor === yo });
-      if (idVivo.current !== id) return { enGrupo: false, grupo: grupoDeToma(ficha) };
+      const { ficha, datos, apartadas, enTrozo } = await guardarTomaGrabada(id, toma, tomasAhora.current, { capa, grupo, mia: (t) => !t.proyecto || t.proyecto.autor === yo });
+      if (idVivo.current !== id) return { enGrupo: false, grupo: grupoDeToma(ficha), enTrozo: false, aviso: null };
       for (const a of apartadas) rep.current?.quitarToma(a);
-      rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
+      if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
       ponerTomas([...tomasAhora.current.map((t) => (apartadas.includes(t.id) ? { ...t, aparte: true } : t)), ficha]);
-      return { enGrupo: !!ficha.grupo, grupo: grupoDeToma(ficha) };
+      // Solo un trozo: «Lo mejor» con ella en lo que grabaste (si no se puede, se queda guardada aparte en su carpeta)
+      const motivo = enTrozo && ficha.grupo ? await entrarEnTrozo(ficha.grupo, ficha) : null;
+      return { enGrupo: !!ficha.grupo, grupo: grupoDeToma(ficha), enTrozo, aviso: motivo ? `Guardada aparte en su carpeta, pero no ha podido sonar: ${motivo}` : null };
     } catch (e) {
       const m = (e as Error).message || "";
       return { error: /quota|QuotaExceeded/i.test(m) ? "No cabe en el aparato: borra tomas o canciones que no uses." : m || "No se ha podido guardar la toma." };
@@ -683,6 +686,22 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       if (!antes && trozos.length === 1 && trozos[0].desde <= fuente.desde && trozos[0].hasta >= fuente.desde + fuente.frames) return fuente.aparte ? sonarToma(fuente.id, true) : null;
       if (!g.some((t) => !t.aparte) && queSuenan(tomasAhora.current).length >= MAX_TOMAS_CANCION)
         return `Ya suenan ${MAX_TOMAS_CANCION} tomas en esta canción: borra o calla alguna para que suene otra.`;
+      return montarLoMejor(grupo, trozos, antes, true);
+    });
+  /**
+   * Una toma grabada sobre un trozo de lo que suena en su carpeta (como un pinchazo en un estudio):
+   * «Lo mejor» con ella en ese trozo y, en lo demás, lo que sonaba (la buena o el «Lo mejor» de antes).
+   */
+  const entrarEnTrozo = (grupo: string, nueva: TomaCancion): Promise<string | null> =>
+    enCola(async () => {
+      const g = tomasAhora.current.filter((t) => grupoDeToma(t) === grupo);
+      const suena = g.find((t) => !t.aparte && t.id !== nueva.id);
+      const base = suena?.trozos ?? (suena ? [{ toma: suena.id, desde: suena.desde, hasta: suena.desde + suena.frames }] : []);
+      const trozos = ponerTrozo(base, { toma: nueva.id, desde: nueva.desde, hasta: nueva.desde + nueva.frames });
+      // (un «Lo mejor» apartado se sustituye por el nuevo, sin lo que se hubiera movido él por su cuenta)
+      const comp = g.find((t) => t.trozos);
+      const antes = comp?.trozos && comp !== suena ? { ...comp, desde: Math.min(...comp.trozos.map((z) => z.desde)) } : comp;
+      if (!suena && queSuenan(tomasAhora.current).length >= MAX_TOMAS_CANCION) return `Ya suenan ${MAX_TOMAS_CANCION} tomas en esta canción: borra o calla alguna para que suene otra.`;
       return montarLoMejor(grupo, trozos, antes, true);
     });
   /** Si «Lo mejor» de su carpeta usa esta toma, se rehace con su sonido nuevo */

@@ -508,9 +508,7 @@ html.con-mesa body::before {
     "teclas";
   gap: 10px;
   padding: 14px 14px 12px;
-  background:
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 3px),
-    linear-gradient(180deg, #2c2825, #201d1a);
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 3px), linear-gradient(180deg, #2c2825, #201d1a);
   border-top: 1px solid rgba(255, 255, 255, 0.09);
   /* La ranura que la separa de los canales */
   border-bottom: 1px solid rgba(0, 0, 0, 0.7);
@@ -815,17 +813,13 @@ html.con-mesa body::before {
   width: calc(var(--d) * 1.44);
   height: calc(var(--d) * 1.34);
   border-radius: 50% / 40%;
-  background:
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 3px),
-    linear-gradient(90deg, #040404, #2e2e2e 26%, #0c0c0c 52%, #272727 78%, #050505);
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 3px), linear-gradient(90deg, #040404, #2e2e2e 26%, #0c0c0c 52%, #272727 78%, #050505);
   box-shadow:
     0 5px 6px rgba(0, 0, 0, 0.75),
     inset 0 -3px 4px rgba(0, 0, 0, 0.6);
 }
 .mf-rojo .mf-falda {
-  background:
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.05) 0 1px, transparent 1px 3px),
-    linear-gradient(90deg, #1c0202, #5c0b0b 26%, #2a0404 52%, #521010 78%, #1a0202);
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.05) 0 1px, transparent 1px 3px), linear-gradient(90deg, #1c0202, #5c0b0b 26%, #2a0404 52%, #521010 78%, #1a0202);
 }
 .mf-tapa {
   position: absolute;
@@ -836,8 +830,7 @@ html.con-mesa body::before {
   border-radius: 50%;
   transform: scaleY(0.9);
   background:
-    radial-gradient(circle, transparent 58%, rgba(0, 0, 0, 0.3) 100%),
-    repeating-conic-gradient(rgba(255, 255, 255, 0.07) 0 1.5deg, rgba(0, 0, 0, 0.05) 1.5deg 3deg),
+    radial-gradient(circle, transparent 58%, rgba(0, 0, 0, 0.3) 100%), repeating-conic-gradient(rgba(255, 255, 255, 0.07) 0 1.5deg, rgba(0, 0, 0, 0.05) 1.5deg 3deg),
     conic-gradient(var(--c1), var(--c2) 45deg, var(--c3) 90deg, var(--c4) 135deg, var(--c1) 180deg, var(--c2) 225deg, var(--c3) 270deg, var(--c4) 315deg, var(--c1));
   box-shadow:
     0 0 0 1px rgba(0, 0, 0, 0.55),
@@ -1282,9 +1275,7 @@ html.con-mesa body::before {
 }
 .gm-placa.encendida .gm-placa-tambor {
   cursor: ns-resize;
-  background:
-    repeating-linear-gradient(90deg, rgba(120, 60, 10, 0.05) 0 1px, transparent 1px 3px),
-    radial-gradient(120% 95% at 50% 50%, #ffdc92 0%, #f4b553 46%, #c97a22 84%, #864610 100%);
+  background: repeating-linear-gradient(90deg, rgba(120, 60, 10, 0.05) 0 1px, transparent 1px 3px), radial-gradient(120% 95% at 50% 50%, #ffdc92 0%, #f4b553 46%, #c97a22 84%, #864610 100%);
 }
 .gm-placa-tambor:focus-visible {
   outline: 4px solid rgba(255, 210, 122, 0.9);
@@ -2182,6 +2173,11 @@ html.con-mesa body::before {
   font-size: 13px;
   color: #b9a58c;
 }
+.toma-encima-ayuda {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #9a8770;
+}
 /* El nombre de una toma añadida: se toca para cambiarlo */
 .toma-nombre-boton {
   display: inline-flex;
@@ -2367,7 +2363,9 @@ html.con-mesa body::before {
   cursor: pointer;
   outline: none;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 160ms ease, filter 160ms ease;
+  transition:
+    transform 160ms ease,
+    filter 160ms ease;
 }
 .cf-parte:focus-visible {
   box-shadow: 0 0 0 3px rgba(255, 210, 122, 0.85);
@@ -2514,9 +2512,7 @@ html.con-mesa body::before {
   /* La madera alrededor y el panel negro, como la mesa */
   border: 10px solid #7a3f17;
   border-image: linear-gradient(90deg, #5a2a0c, #9a5422 30%, #7a3f17 60%, #b0652a 85%, #5a2a0c) 1;
-  background:
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 3px),
-    linear-gradient(180deg, #2a2a2c, #1a1a1c);
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 3px), linear-gradient(180deg, #2a2a2c, #1a1a1c);
   box-shadow:
     inset 0 0 22px rgba(0, 0, 0, 0.7),
     0 10px 30px rgba(0, 0, 0, 0.6);
@@ -3071,9 +3067,7 @@ html.con-mesa body::before {
   position: absolute;
   inset: 0;
   border-radius: 0.28em;
-  background:
-    linear-gradient(90deg, rgba(40, 34, 30, 0.55) 0 8.6%, transparent 8.6%),
-    linear-gradient(160deg, #d9d3cb, #b8b0a6);
+  background: linear-gradient(90deg, rgba(40, 34, 30, 0.55) 0 8.6%, transparent 8.6%), linear-gradient(160deg, #d9d3cb, #b8b0a6);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.45),
     0 1.1em 2.4em rgba(0, 0, 0, 0.6);
@@ -3082,9 +3076,7 @@ html.con-mesa body::before {
   position: absolute;
   inset: 2.2% 2.2% 2.2% 9.6%;
   border-radius: 0.2em;
-  background:
-    radial-gradient(circle at 50% 50%, transparent 0 45.5%, rgba(255, 255, 255, 0.07) 46% 46.6%, transparent 47%),
-    linear-gradient(150deg, #2c2725, #171413);
+  background: radial-gradient(circle at 50% 50%, transparent 0 45.5%, rgba(255, 255, 255, 0.07) 46% 46.6%, transparent 47%), linear-gradient(150deg, #2c2725, #171413);
   box-shadow: inset 0 0 0.5em rgba(0, 0, 0, 0.7);
 }
 .disco-cd {
@@ -3235,10 +3227,7 @@ html.con-mesa body::before {
   height: 100%;
   padding: 0.9em 1.15em 0.7em;
   border-radius: 0.12em;
-  background:
-    radial-gradient(120% 85% at 92% 4%, rgba(155, 42, 47, 0.2), transparent 62%),
-    radial-gradient(90% 70% at 4% 100%, rgba(155, 42, 47, 0.13), transparent 66%),
-    #f2ebdf;
+  background: radial-gradient(120% 85% at 92% 4%, rgba(155, 42, 47, 0.2), transparent 62%), radial-gradient(90% 70% at 4% 100%, rgba(155, 42, 47, 0.13), transparent 66%), #f2ebdf;
   color: #2a1a14;
   box-shadow: inset 0 0 0.9em rgba(90, 50, 30, 0.14);
 }
