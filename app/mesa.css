@@ -42,7 +42,7 @@ html.con-mesa body {
     visibility 0s linear 450ms;
 }
 /* Lo mismo con la página de detrás de la Mesa y con la veta del fondo, que va mezclada (cara de dibujar) */
-html.con-mesa main.app > :not(.estudio-mesa) {
+html.con-mesa main.app > :not(.estudio-mesa, .vp) {
   visibility: hidden;
   transition: visibility 0s linear 320ms;
 }
@@ -3461,4 +3461,9 @@ html.con-mesa body::before {
   font-weight: 400;
   letter-spacing: 0;
   rotate: -1deg;
+}
+
+/* «Tus tomas»: abrir la vista de pistas (tus tomas en carpetas) */
+.toma-filas {
+  margin-bottom: 10px;
 }

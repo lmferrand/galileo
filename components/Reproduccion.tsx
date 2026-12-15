@@ -497,14 +497,21 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     if (limpio) cambiarToma(idToma, (t) => ({ ...t, nombre: limpio }));
   };
   /** Lleva la toma a otro sitio (fotograma de la canción): arrastrándola en la vista de pistas */
-  const sitioToma = (idToma: string, desde: number) => {
-    const antes = tomasAhora.current.find((t) => t.id === idToma);
-    if (!antes) return;
-    const original = antes.desde - Math.round(((antes.movida ?? 0) / 1000) * FRECUENCIA);
-    const nuevo = Math.max(0, Math.round(desde));
-    const movida = Math.round(((nuevo - original) / FRECUENCIA) * 1000);
-    cambiarToma(idToma, (t) => ({ ...t, desde: nuevo, movida }));
-    rep.current?.moverToma(idToma, nuevo);
+  /** Lleva tomas a otro sitio (arrastrándolas en la vista de pistas): una, o una carpeta entera. Apunta cuánto se han movido desde donde se grabaron. */
+  const sitioTomas = (cambios: { id: string; desde: number }[]) => {
+    const lista = tomasAhora.current.map((t) => {
+      const c = cambios.find((x) => x.id === t.id);
+      if (!c) return t;
+      const original = t.desde - Math.round(((t.movida ?? 0) / 1000) * FRECUENCIA);
+      const desde = Math.max(0, Math.round(c.desde));
+      return { ...t, desde, movida: Math.round(((desde - original) / FRECUENCIA) * 1000) };
+    });
+    ponerTomas(lista);
+    for (const c of cambios) {
+      const t = lista.find((x) => x.id === c.id);
+      if (t) rep.current?.moverToma(t.id, t.desde);
+    }
+    apuntarFichas(lista);
   };
   /** Mueve la toma `ms` milisegundos (positivo: suena después); con 0, vuelve a donde se grabó. */
   const moverToma = (idToma: string, ms: number) => {
@@ -1164,6 +1171,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       },
       callar: callarTomas,
       leer: leerTomaGuardada,
+      filas: ondasPistas ? () => setVerFilas(true) : undefined,
       partes: marcas,
       onVolumen: volumenToma,
       onSilencio: silencioToma,
@@ -1216,16 +1224,56 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   });
   useLayoutEffect(() => () => alMesa?.(undefined), [alMesa]);
 
-  if (soloMesa && alMesa) return null;
+  // La vista de pistas (cada pista en su fila, tus tomas en carpetas): desde Pistas o desde la Mesa
+  const vistaPistas =
+    verFilas && ondasPistas ? (
+      <VistaPistas
+        nombre={nombre}
+        duracion={cancion.duracion}
+        posicion={posicion}
+        tocando={tocando}
+        onAlternar={alternar}
+        onIr={ir}
+        pistas={PISTAS.flatMap((p, i) =>
+          pistaVacia(cancion, p.id)
+            ? []
+            : [{ id: p.id, nombre: nombreDePista(cancion, p.id), onda: ondasPistas[i] ?? null, apagada: efectivas[i] === 0, onSilencio: () => setSilencio((s) => cambiar(s, i)) }],
+        )}
+        tomas={tomasCancion}
+        partes={marcas}
+        ondaToma={async (t) => {
+          const clave = `${cancion.id}:${t.id}`;
+          const ya = ondasTomas.current.get(clave);
+          if (ya) return ya;
+          try {
+            const o = ondaFina(await sonidoDeToma(cancion.id, t));
+            ondasTomas.current.set(clave, o);
+            return o;
+          } catch {
+            return null;
+          }
+        }}
+        onSitio={sitioTomas}
+        onSilencioToma={silencioToma}
+        onElegir={(idToma) => sonarToma(idToma, true)}
+        onCerrar={() => setVerFilas(false)}
+      />
+    ) : null;
+
+  // (en la pantalla «Mesa», la Mesa la pinta ella: aquí solo la vista de pistas, si se abre)
+  if (soloMesa && alMesa) return vistaPistas;
   if (soloMesa) {
     return (
-      <EstudioMesa
-        pagina
-        onCerrar={onVolver}
-        pistas={pistasMesa}
-        enConsola={mesaDirecta}
-        selector={canciones && onAbrirOtra ? { canciones, actual: cancion.id, onElegir: onAbrirOtra, onCambiadas: onCambiadas ?? (() => undefined) } : undefined}
-      />
+      <>
+        <EstudioMesa
+          pagina
+          onCerrar={onVolver}
+          pistas={pistasMesa}
+          enConsola={mesaDirecta}
+          selector={canciones && onAbrirOtra ? { canciones, actual: cancion.id, onElegir: onAbrirOtra, onCambiadas: onCambiadas ?? (() => undefined) } : undefined}
+        />
+        {vistaPistas}
+      </>
     );
   }
 
@@ -1651,39 +1699,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         />
       )}
 
-      {verFilas && ondasPistas && (
-        <VistaPistas
-          nombre={nombre}
-          duracion={cancion.duracion}
-          posicion={posicion}
-          tocando={tocando}
-          onAlternar={alternar}
-          onIr={ir}
-          pistas={PISTAS.flatMap((p, i) =>
-            pistaVacia(cancion, p.id)
-              ? []
-              : [{ id: p.id, nombre: nombreDePista(cancion, p.id), onda: ondasPistas[i] ?? null, apagada: efectivas[i] === 0, onSilencio: () => setSilencio((s) => cambiar(s, i)) }],
-          )}
-          tomas={tomasCancion}
-          partes={marcas}
-          ondaToma={async (t) => {
-            const clave = `${cancion.id}:${t.id}`;
-            const ya = ondasTomas.current.get(clave);
-            if (ya) return ya;
-            try {
-              const o = ondaFina(await sonidoDeToma(cancion.id, t));
-              ondasTomas.current.set(clave, o);
-              return o;
-            } catch {
-              return null;
-            }
-          }}
-          onSitio={sitioToma}
-          onSilencioToma={silencioToma}
-          onElegir={(idToma) => sonarToma(idToma, true)}
-          onCerrar={() => setVerFilas(false)}
-        />
-      )}
+      {vistaPistas}
 
       {/* Las ventanitas de la videollamada (encima de todo, también de la Mesa) */}
       {conSala && (llamada.dentro || llamada.invitacion) && <Llamada llamada={vistaLlamada} />}

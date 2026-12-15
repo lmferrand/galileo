@@ -78,6 +78,8 @@ export interface TomasDeCancion {
   callar: (ids: string[] | null) => void;
   /** Su sonido, para exportarla sola */
   leer: (id: string) => Promise<Toma>;
+  /** Abre la vista de pistas (tus tomas en carpetas, como en un estudio) encima de la Mesa */
+  filas?: () => void;
   onVolumen: (id: string, v: number) => void;
   onSilencio: (id: string) => void;
   /** Moverla `ms` milisegundos (positivo: suena después; 0: a donde se grabó) */
@@ -2150,6 +2152,18 @@ export default function ConsolaMesa({
               </button>
             </header>
             <div className="hoja-cuerpo toma-hoja">
+              {pistas?.tomas.filas && pistas.tomas.lista.length > 0 && (
+                <button
+                  type="button"
+                  className="boton-secundario ancho toma-filas"
+                  onClick={() => {
+                    setVerTomas(false);
+                    pistas.tomas.filas?.();
+                  }}
+                >
+                  Vista de pistas: tus tomas en carpetas
+                </button>
+              )}
               {modo === "sin" && tomas.length > 0 && <p className="toma-ayuda toma-oir">Pulsa «Escuchar» para oír cómo ha quedado{pistas ? ", con la canción" : ""}.</p>}
               {preparada && (
                 <button type="button" className="boton-principal ancho" onClick={entregarToma}>

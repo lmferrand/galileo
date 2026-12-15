@@ -3163,13 +3163,31 @@ button.sala-fila:focus-visible {
   color: var(--texto-3);
   text-decoration: line-through;
 }
-.vp-grupo span {
+/* Una carpeta de tomas (las de una misma parte) y, abierta, cada toma en su fila */
+.vp-carpeta span {
   color: var(--laton-claro);
 }
-.vp-apartada {
-  padding-left: 16px;
+.vp-dentro {
+  padding-left: 18px;
   color: var(--texto-2);
   font-weight: 600;
+}
+.vp-dentro.suena {
+  color: var(--laton-claro);
+  font-weight: 800;
+}
+.vp-dentro small {
+  color: var(--texto-3);
+}
+.vp-dentro.suena small {
+  color: var(--laton);
+}
+.vp-nombre-hueco.en-carpeta,
+.vp-carril-tomas.en-carpeta {
+  background: color-mix(in oklab, var(--laton) 6%, transparent);
+}
+.vp-nombre-hueco.en-carpeta {
+  box-shadow: inset 3px 0 0 color-mix(in oklab, var(--laton) 55%, transparent);
 }
 .vp-separador {
   height: 22px;
@@ -3270,6 +3288,35 @@ button.sala-fila:focus-visible {
   white-space: nowrap;
   pointer-events: none;
 }
+/* La carpeta cerrada: la toma que suena con las demás asomando detrás */
+.vp-bloque.carpeta {
+  top: 8px;
+  overflow: visible;
+  box-shadow:
+    3px -3px 0 -1px color-mix(in oklab, var(--laton) 45%, var(--superficie)),
+    6px -6px 0 -2px color-mix(in oklab, var(--laton) 25%, var(--superficie));
+}
+.vp-bloque.carpeta .vp-onda {
+  clip-path: inset(0 round 7px);
+}
+.vp-cuenta {
+  position: absolute;
+  top: 1px;
+  right: 4px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--laton);
+  color: var(--bg);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+.vp-bloque.carpeta .vp-bloque-nombre {
+  right: 26px;
+}
 .vp-bloque.aparte {
   border-style: dashed;
   background: color-mix(in oklab, var(--laton) 12%, var(--superficie));
@@ -3280,6 +3327,12 @@ button.sala-fila:focus-visible {
 }
 .vp-bloque.elegida {
   box-shadow: 0 0 0 2px var(--laton-claro);
+}
+.vp-bloque.carpeta.elegida {
+  box-shadow:
+    0 0 0 2px var(--laton-claro),
+    5px -5px 0 -1px color-mix(in oklab, var(--laton) 45%, var(--superficie)),
+    8px -8px 0 -2px color-mix(in oklab, var(--laton) 25%, var(--superficie));
 }
 .vp-bloque.moviendo {
   cursor: grabbing;
