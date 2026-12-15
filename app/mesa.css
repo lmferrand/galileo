@@ -2777,6 +2777,8 @@ html.con-mesa body::before {
 }
 .escucha-cascos .modo-grabar {
   margin-top: 0;
+  /* con interfaz, micro USB o sin interfaz */
+  grid-template-columns: repeat(3, 1fr);
 }
 /* «¿Cómo vas a grabar?»: con interfaz de audio o sin ella */
 .modo-hoja {

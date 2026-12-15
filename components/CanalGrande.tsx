@@ -126,7 +126,7 @@ export default function CanalGrande({ canal: k, indice, anterior, siguiente, ent
             </button>
           )}
           {alAjustarGanancia && (
-            <button type="button" className="cg-tecla cg-entradas" onClick={alAjustarGanancia} aria-label="Ajustar la ganancia sola: tocas fuerte 5 segundos">
+            <button type="button" className="cg-tecla cg-entradas" onClick={alAjustarGanancia} aria-label="Ajustar la ganancia sola: cantas o tocas fuerte 5 segundos">
               AUTO
             </button>
           )}

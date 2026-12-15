@@ -52,8 +52,8 @@ import Equipo from "./Equipo";
 import type { EquipoId } from "@/lib/ampli/ajustes";
 import BucleMesa from "./BucleMesa";
 import { guardarCuentaMesa, leerCuentaMesa, SEGUNDOS_CUENTA } from "@/lib/mesa/cuenta";
-import { guardarEscucha, guardarModoGrabar, leerEscucha, leerModoGrabar, RETRASO_BLUETOOTH, RETRASO_QUE_SE_NOTA, type ModoGrabar } from "@/lib/mesa/escucha";
-import { useEstadoMesa } from "@/lib/mesa/usarMesa";
+import { conUnaEntrada, guardarEscucha, guardarModoGrabar, leerEscucha, leerModoGrabar, RETRASO_BLUETOOTH, RETRASO_QUE_SE_NOTA, type ModoGrabar } from "@/lib/mesa/escucha";
+import { useEntradasMesa, useEstadoMesa } from "@/lib/mesa/usarMesa";
 import { puedeTumbarse } from "@/lib/mesa/tumbada";
 import { AJUSTE_MAXIMO, ajusteRetraso, calibrar, guardarCalibracion, leerCalibracion, type Calibracion } from "@/lib/mesa/calibrar";
 import { Posicion } from "@/lib/pistas/posicion";
@@ -401,6 +401,8 @@ function seguirLuegoEn(p: Parte) {
 const LECTURA_MS = 1400;
 /** Dónde queda el pico más fuerte de lo que tocas tras el ajuste automático del TRIM (dBFS) */
 const PICO_OBJETIVO = -9;
+/** Lo que puede subir el TRIM de una entrada (dB): un micro USB entra flojo */
+const GANANCIA_MAX_ENTRADA = 40;
 /** Las tomas que se guardan (en memoria: cada minuto en estéreo ocupa unos 20 MB) */
 const MAX_TOMAS = 6;
 
@@ -444,6 +446,8 @@ export default function ConsolaMesa({
 }) {
   const hidratado = useHidratado();
   const estado = useEstadoMesa();
+  // (cambia sola si los dos lados del micro traen lo mismo: entonces INPUT 2 se tapa)
+  const entradas = useEntradasMesa();
   const n = pistas?.nombres.length ?? 0;
   const [cambiados, setAjustes] = useState<AjustesMesa | null>(null);
   const [pistasCambiadas, setAjustesPistas] = useState<AjustesCanal[] | null>(null);
@@ -545,13 +549,16 @@ export default function ConsolaMesa({
   const ponerModo = (m: ModoGrabar) => {
     setModoCambiado(m);
     guardarModoGrabar(m);
-    cambiarEscucha(m === "interfaz");
+    cambiarEscucha(m !== "sin");
+    if (mesa.estado === "encendida") mesa.unaEntrada(conUnaEntrada(m));
   };
   const elegirModo = (m: ModoGrabar) => {
     const pendiente = pideModo;
     ponerModo(m);
     setPideModo(null);
-    if (pendiente?.que === "encender") void encender(true);
+    // Con micro USB, al encender se ajusta su volumen (cantas fuerte 5 segundos): suele entrar flojo
+    if (pendiente?.que === "encender" && m === "usb") void ajustarGanancia(0, true);
+    else if (pendiente?.que === "encender") void encender(true);
     else if (pendiente?.que === "rec") void pulsarRec(true);
     else if (pendiente?.que === "ganancia") void ajustarGanancia(pendiente.canal, true);
   };
@@ -561,7 +568,7 @@ export default function ConsolaMesa({
     if (mesa.grabando) await parar();
     if (encendida) return mesa.apagar();
     if (!elegido && !modo) return setPideModo({ que: "encender" });
-    const r = await mesa.encender(conSolo(ajustes));
+    const r = await mesa.encender(conSolo(ajustes), { unaEntrada: conUnaEntrada(leerModoGrabar()) });
     if (r === "encendida") setRetraso(mesa.retrasoMs());
   };
 
@@ -833,7 +840,7 @@ export default function ConsolaMesa({
    * botón rojo, el fader abajo o el «Solo» de la otra entrada), grabaría silencio. Se enciende la 1.
    */
   const asegurarEntradas = () => {
-    const usadas = mesa.entradas >= 2 ? [0, 1] : [0];
+    const usadas = entradas >= 2 ? [0, 1] : [0];
     const callada = (i: number) => ajustes.canales[i].silencio || ajustes.canales[i].volumen < 0.05 || (soloEnEntradas && !soloEntradas[i]);
     notasRec.current = [];
     if (!usadas.every(callada)) return;
@@ -849,7 +856,7 @@ export default function ConsolaMesa({
     if (cuenta !== null) return cancelarCuenta();
     if (mesa.estado !== "encendida") {
       if (!elegido && !modo) return setPideModo({ que: "rec" });
-      const r = await mesa.encender(conSolo(ajustes));
+      const r = await mesa.encender(conSolo(ajustes), { unaEntrada: conUnaEntrada(leerModoGrabar()) });
       if (r !== "encendida") return;
       setRetraso(mesa.retrasoMs());
     }
@@ -1007,7 +1014,7 @@ export default function ConsolaMesa({
     setMidiendo(true);
     try {
       if (mesa.estado !== "encendida") {
-        const r = await mesa.encender(conSolo(ajustes));
+        const r = await mesa.encender(conSolo(ajustes), { unaEntrada: conUnaEntrada(leerModoGrabar()) });
         if (r !== "encendida") throw new Error("No se ha podido abrir el micrófono: mira su permiso.");
         setRetraso(mesa.retrasoMs());
       }
@@ -1386,7 +1393,7 @@ export default function ConsolaMesa({
     setAbierta(null);
     if (mesa.estado !== "encendida") {
       if (!elegido && !modo) return setPideModo({ que: "ganancia", canal });
-      const r = await mesa.encender(conSolo(ajustes));
+      const r = await mesa.encender(conSolo(ajustes), { unaEntrada: conUnaEntrada(leerModoGrabar()) });
       if (r !== "encendida") return setAutoGanancia({ canal, quedan: 0, nivel: 0, error: "No se ha podido abrir la entrada: mira el permiso del micro." });
       setRetraso(mesa.retrasoMs());
     }
@@ -1405,10 +1412,10 @@ export default function ConsolaMesa({
       pararAuto();
       const entra = 20 * Math.log10(Math.max(maximo, 1e-6));
       if (entra < -60) {
-        setAutoGanancia({ canal, quedan: 0, nivel: 0, error: "No llega sonido por esta entrada: mira el cable, el volumen de la guitarra y la entrada elegida en Ajustes." });
+        setAutoGanancia({ canal, quedan: 0, nivel: 0, error: "No llega sonido por esta entrada: mira el cable, el volumen de la guitarra o del micro y la entrada elegida en Ajustes." });
         return;
       }
-      const nueva = Math.max(-20, Math.min(20, Math.round(PICO_OBJETIVO - entra)));
+      const nueva = Math.max(-20, Math.min(GANANCIA_MAX_ENTRADA, Math.round(PICO_OBJETIVO - entra)));
       cambiarEntrada(canal, (x) => ({ ...x, ganancia: nueva }));
       setAutoGanancia(null);
       leer(`Entrada ${canal + 1}`, `Ganancia ajustada: ${nueva > 0 ? "+" : ""}${nueva} dB`);
@@ -1714,7 +1721,7 @@ export default function ConsolaMesa({
   }, [abierta]);
 
   const estadoTexto = encendida
-    ? `${mesa.nombreEntrada || "Entrada"} · ${mesa.entradas === 1 ? "1 entrada" : "2 entradas"}`
+    ? `${mesa.nombreEntrada || "Entrada"} · ${entradas === 1 ? (mesa.juntadas ? "1 entrada (tu micro manda lo mismo por los dos lados)" : "1 entrada") : "2 entradas"}`
     : estado === "abriendo"
       ? "Abriendo la entrada…"
       : estado === "denegada"
@@ -1758,7 +1765,8 @@ export default function ConsolaMesa({
       nombre: `Entrada ${i + 1}`,
       titulo: `la entrada ${i + 1}`,
       c,
-      ganancia: { min: -20, max: 20 },
+      // (hasta +40: un micro USB entra flojo y hay que subirlo mucho)
+      ganancia: { min: -20, max: GANANCIA_MAX_ENTRADA },
       volumen: c.volumen,
       silencio: c.silencio,
       solo: soloEntradas[i],
@@ -1831,7 +1839,7 @@ export default function ConsolaMesa({
   };
   const propsMesa = {
     canales: [entrada(0), entrada(1), ...PISTA_DE_CANAL.map(pista)],
-    sinEntrada2: encendida && mesa.entradas < 2,
+    sinEntrada2: encendida && entradas < 2,
     general: ajustes.general,
     onGeneral: (general: number) => cambiarGeneral({ ...ajustes, general }),
     maestros: ajustes.maestros,
@@ -2063,7 +2071,7 @@ export default function ConsolaMesa({
               ) : (
                 <>
                   <p className="auto-texto">
-                    Toca <strong>fuerte</strong>, como en la parte más fuerte de la canción… <span className="auto-quedan">{autoGanancia.quedan}</span>
+                    Canta o toca <strong>fuerte</strong>, como en la parte más fuerte de la canción… <span className="auto-quedan">{autoGanancia.quedan}</span>
                   </p>
                   <span className="auto-barra" aria-hidden="true">
                     <span style={{ width: `${Math.sqrt(autoGanancia.nivel) * 100}%` }} />
@@ -2201,6 +2209,13 @@ export default function ConsolaMesa({
               <button type="button" className="modo-opcion" onClick={() => elegirModo("interfaz")}>
                 <strong>Con interfaz de audio</strong>
                 <span>La guitarra, el bajo o el micro van enchufados a una interfaz. Te oyes mientras tocas o cantas, con tus efectos.</span>
+              </button>
+              <button type="button" className="modo-opcion" onClick={() => elegirModo("usb")}>
+                <strong>Con un micrófono USB</strong>
+                <span>
+                  El micro va enchufado por USB al móvil o al ordenador. Tu voz entra una sola vez, por INPUT 1, y te oyes con tus efectos. Al empezar, cantas fuerte 5 segundos y la Mesa ajusta su
+                  volumen.
+                </span>
               </button>
               <button type="button" className="modo-opcion" onClick={() => elegirModo("sin")}>
                 <strong>Sin interfaz de audio</strong>
@@ -2396,7 +2411,10 @@ export default function ConsolaMesa({
                 <section className="escucha-cascos" aria-live="polite">
                   <div className="segmentado modo-grabar" role="group" aria-label="Cómo grabas">
                     <button type="button" aria-pressed={modo === "interfaz"} onClick={() => ponerModo("interfaz")}>
-                      Con interfaz de audio
+                      Con interfaz
+                    </button>
+                    <button type="button" aria-pressed={modo === "usb"} onClick={() => ponerModo("usb")}>
+                      Micro USB
                     </button>
                     <button type="button" aria-pressed={modo === "sin"} onClick={() => ponerModo("sin")}>
                       Sin interfaz
@@ -2412,10 +2430,10 @@ export default function ConsolaMesa({
                     {oirse
                       ? `${encendida && retraso !== null ? `Te oyes con unos ${retraso} ms de retraso${retraso >= RETRASO_BLUETOOTH ? " (¿cascos Bluetooth? Con cable baja mucho)" : ""}. ` : ""}${
                           retraso === null || retraso >= RETRASO_QUE_SE_NOTA ? "Si te cuesta cantar o tocar a tiempo, apágalo: " : "Si aun así te cuesta ir a tiempo, apágalo: "
-                        }te oirás sin retraso con la escucha directa de tu interfaz («direct monitor») o apartando un poco un auricular. REC graba igual.`
+                        }te oirás sin retraso con ${modo === "usb" ? "la salida de cascos de tu micro USB (si la tiene)" : "la escucha directa de tu interfaz («direct monitor»)"} o apartando un poco un auricular. REC graba igual.`
                       : modo === "sin"
                         ? "Sin interfaz no te oyes mientras grabas: tu voz llegaría tarde y complica ir a tiempo. La canción suena igual; al parar REC, escuchas la toma con la canción, con tus efectos ya puestos."
-                        : "No te oyes en los cascos: óyete con la escucha directa de tu interfaz («direct monitor») o apartando un poco un auricular. La canción suena igual y REC graba lo que tocas, con sus efectos."}
+                        : `No te oyes en los cascos: óyete con ${modo === "usb" ? "la salida de cascos de tu micro USB (si la tiene)" : "la escucha directa de tu interfaz («direct monitor»)"} o apartando un poco un auricular. La canción suena igual y REC graba lo que tocas, con sus efectos.`}
                   </p>
                   <button type="button" className="boton-secundario ancho" onClick={abrirCalibrar}>
                     {calibracion ? `Retraso de lo grabado: ${ajusteMs > 0 ? "+" : ""}${ajusteMs} ms de ajuste` : "Calibrar el retraso de lo grabado"}
@@ -2424,7 +2442,7 @@ export default function ConsolaMesa({
               )}
               {abierta.tipo === "entrada" && (
                 <button type="button" className="boton-secundario ancho auto-ganancia" onClick={() => void ajustarGanancia(abierta.i as 0 | 1)}>
-                  Ajustar la ganancia sola (tocas fuerte 5 segundos)
+                  Ajustar la ganancia sola (cantas o tocas fuerte 5 segundos)
                 </button>
               )}
               {abierta.tipo === "entrada" ? (

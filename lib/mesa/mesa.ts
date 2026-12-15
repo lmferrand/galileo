@@ -341,6 +341,16 @@ export class Mesa {
   private canales: Canal[] = [];
   /** Por dónde sale cada entrada de la interfaz: de aquí va a su equipo o, si no lleva, a su canal */
   private separador: ChannelSplitterNode | null = null;
+  /** Los dos lados del aparato juntados en uno (la voz una vez, por INPUT 1): micro USB o del aparato */
+  private mono: GainNode | null = null;
+  /** Cuántos lados da el aparato (1 o 2) */
+  private ladosAparato = 1;
+  /** Una sola entrada, porque así se graba (micro USB o del aparato) */
+  private unica = false;
+  /** Los dos lados traían lo mismo (un micro USB que manda la voz por los dos): se han juntado solos */
+  juntadas = false;
+  /** Lo que mira si los dos lados traen lo mismo (con interfaz, al encender) */
+  private vigia: { reloj: ReturnType<typeof setInterval>; separa: ChannelSplitterNode } | null = null;
   /** El ampli y la pedalera de cada entrada (null: no lleva) */
   private equipos: ({ tipo: EquipoId; cadena: CadenaEquipo } | null)[] = [null, null];
   /** Los procesadores sin espera que se han podido cargar: los usan también los equipos */
@@ -368,8 +378,11 @@ export class Mesa {
     this.oyentes.forEach((f) => f(e));
   }
 
-  /** Hay que llamarlo desde un toque (el iPhone no deja sonar ni escuchar si no). */
-  async encender(ajustes: AjustesMesa): Promise<EstadoMesa> {
+  /**
+   * Hay que llamarlo desde un toque (el iPhone no deja sonar ni escuchar si no). `unaEntrada`: micro USB
+   * o del aparato (la voz entra una vez, por INPUT 1).
+   */
+  async encender(ajustes: AjustesMesa, opciones: { unaEntrada?: boolean } = {}): Promise<EstadoMesa> {
     if (this.estado === "encendida" || this.estado === "abriendo") return this.estado;
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") {
       this.cambiar("sin-soporte");
@@ -421,10 +434,19 @@ export class Mesa {
     const pista = this.flujo.getAudioTracks()[0];
     this.nombreEntrada = pista?.label ?? "";
     this.fuente = ctx.createMediaStreamSource(this.flujo);
-    this.entradas = Math.min(2, Math.max(1, this.fuente.channelCount, pista?.getSettings().channelCount ?? 1));
+    this.ladosAparato = Math.min(2, Math.max(1, this.fuente.channelCount, pista?.getSettings().channelCount ?? 1));
     const separador = ctx.createChannelSplitter(2);
-    this.fuente.connect(separador);
     this.separador = separador;
+    // Para una sola entrada: los dos lados en uno (la media de los dos), que el separador deja en INPUT 1
+    const mono = ctx.createGain();
+    mono.channelCount = 1;
+    mono.channelCountMode = "explicit";
+    mono.channelInterpretation = "speakers";
+    mono.connect(separador);
+    this.mono = mono;
+    this.unica = !!opciones.unaEntrada;
+    this.juntadas = false;
+    this.conectarFuente();
     this.modulos = { puerta: conPuerta, compresor: compresorSinEspera };
     this.equipos = [null, null];
 
@@ -449,7 +471,100 @@ export class Mesa {
     this.ctx = ctx;
     this.aplicar(ajustes);
     this.cambiar("encendida");
+    this.vigilarIguales();
     return this.estado;
+  }
+
+  // ---------- Una entrada o dos ----------
+  /** Lo que entra va tal cual (dos entradas) o juntado en uno (la voz una vez, por INPUT 1) */
+  private conectarFuente() {
+    const { fuente, separador, mono } = this;
+    if (!fuente || !separador || !mono) return;
+    try {
+      fuente.disconnect();
+    } catch {
+      /* ya estaba suelta */
+    }
+    const una = this.unica || this.juntadas;
+    fuente.connect(una ? mono : separador);
+    if (this.vigia) fuente.connect(this.vigia.separa);
+    this.entradas = una ? 1 : this.ladosAparato;
+  }
+
+  /** Micro USB o del aparato: una sola entrada; con interfaz, las dos (salvo que traigan lo mismo) */
+  unaEntrada(si: boolean) {
+    if (this.unica === si && !(!si && this.juntadas)) return;
+    this.unica = si;
+    this.juntadas = false;
+    this.conectarFuente();
+    this.vigilarIguales();
+    this.oyentes.forEach((f) => f(this.estado));
+  }
+
+  /**
+   * Con interfaz y dos lados: si traen exactamente lo mismo durante un par de segundos con sonido (un
+   * micro USB que manda la voz por los dos), se juntan en INPUT 1. Si no, la voz entraría dos veces y la
+   * copia de INPUT 2, con sus propios efectos, taparía los de INPUT 1. Si traen cosas distintas, se deja.
+   */
+  private vigilarIguales() {
+    this.dejarDeVigilar();
+    const { ctx, fuente } = this;
+    if (!ctx || !fuente || this.unica || this.juntadas || this.ladosAparato < 2) return;
+    const separa = ctx.createChannelSplitter(2);
+    const lados = [ctx.createAnalyser(), ctx.createAnalyser()];
+    lados.forEach((a, i) => {
+      a.fftSize = 2048;
+      separa.connect(a, i);
+    });
+    fuente.connect(separa);
+    const a = new Float32Array(2048);
+    const b = new Float32Array(2048);
+    let iguales = 0;
+    let distintas = 0;
+    const reloj = setInterval(() => {
+      lados[0].getFloatTimeDomainData(a);
+      lados[1].getFloatTimeDomainData(b);
+      let ea = 0;
+      let eb = 0;
+      let ed = 0;
+      for (let i = 0; i < a.length; i++) {
+        ea += a[i] * a[i];
+        eb += b[i] * b[i];
+        const d = a[i] - b[i];
+        ed += d * d;
+      }
+      // (en silencio, o con un lado callado, no se sabe: se espera)
+      const silencio = a.length * 1e-6;
+      if (ea < silencio || eb < silencio) return;
+      if (ed < 1e-3 * (ea + eb)) {
+        iguales++;
+        distintas = 0;
+      } else if (ed > 0.02 * (ea + eb)) {
+        distintas++;
+        iguales = 0;
+      }
+      if (distintas >= 8) return this.dejarDeVigilar();
+      // (no a mitad de una toma: cambiaría cómo suena lo que se graba)
+      if (iguales >= 8 && !this.grabando) {
+        this.dejarDeVigilar();
+        this.juntadas = true;
+        this.conectarFuente();
+        this.oyentes.forEach((f) => f(this.estado));
+      }
+    }, 250);
+    this.vigia = { reloj, separa };
+  }
+
+  private dejarDeVigilar() {
+    if (!this.vigia) return;
+    clearInterval(this.vigia.reloj);
+    try {
+      this.fuente?.disconnect(this.vigia.separa);
+    } catch {
+      /* ya estaba suelto */
+    }
+    this.vigia.separa.disconnect();
+    this.vigia = null;
   }
 
   /** Oírse (o no) en los cascos: lo que tocas sigue entrando, midiéndose y grabándose. */
@@ -595,7 +710,10 @@ export class Mesa {
     this.canales = [];
     this.equipos.forEach((e) => e?.cadena.parar());
     this.equipos = [null, null];
+    this.dejarDeVigilar();
     this.separador = null;
+    this.mono = null;
+    this.juntadas = false;
     this.flujo?.getTracks().forEach((p) => p.stop());
     this.flujo = null;
     this.fuente = null;

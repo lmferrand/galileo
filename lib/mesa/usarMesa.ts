@@ -9,3 +9,11 @@ export const useEstadoMesa = (): EstadoMesa =>
     () => mesa.estado,
     () => "apagada",
   );
+
+/** Cuántas entradas hay (cambia sola si los dos lados del micro traen lo mismo, o al cambiar cómo grabas) */
+export const useEntradasMesa = (): number =>
+  useSyncExternalStore(
+    (f) => mesa.alCambiar(f),
+    () => mesa.entradas,
+    () => 0,
+  );
