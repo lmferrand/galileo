@@ -13,6 +13,7 @@
 // su cabecera (tocándola: grabar en ella, su volumen, su lado, callarla) y, debajo, sus carpetas.
 // Se acerca con dos dedos, con Ctrl + rueda o con − y + (hasta 1 píxel por milisegundo, con la onda al
 // detalle) y las tomas se empujan de milisegundo en milisegundo con ◀ ▶ para que caigan a tiempo.
+// «Afinar la voz» (lib/pistas/afinarVoz) hace una toma nueva afinada en la tonalidad, en su carpeta.
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
 import { canalDePista, formatoTiempo, FRECUENCIA, grupoDeToma, MAX_VOCES, vozDe, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
@@ -21,6 +22,8 @@ import type { Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
 import { MINIMO, piezasDe, type Edicion } from "@/lib/pistas/editar";
 import { ONDA_DETALLE_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
+import { nombreAfinada, nombreTonalidad, type Modo as ModoEscala, type Tonalidad } from "@/lib/pistas/afinarVoz";
+import { leerPreferencias } from "@/lib/preferencias";
 import { IconoMarca } from "./TransporteMesa";
 
 export interface FilaPista {
@@ -58,6 +61,10 @@ interface Props {
   onIgualar: (grupo: string, si: boolean) => Promise<string | null>;
   /** Editar una toma: recortarla, cortarla o borrar un trozo (fotogramas desde su principio); el motivo si no se puede */
   onEditar: (id: string, e: Edicion) => Promise<string | null>;
+  /** La tonalidad en la que se canta en una toma (para proponerla al afinar) */
+  onTonalidad: (id: string) => Promise<Tonalidad | null>;
+  /** Afinar la voz de una toma: sale una toma nueva afinada en su carpeta, que pasa a sonar */
+  onAfinar: (id: string, tonalidad: Tonalidad, fuerza: number, progreso: (p: number) => void) => Promise<string | null>;
   /** Borrar una toma entera (se puede deshacer); el motivo si no se puede */
   onBorrar: (id: string) => Promise<string | null>;
   /** Cuántos cambios se pueden deshacer */
@@ -184,6 +191,12 @@ function tiempoFino(s: number) {
   return `${Math.floor(d / 60)}:${String(Math.floor(d % 60)).padStart(2, "0")},${Math.round((d % 1) * 10) % 10}`;
 }
 
+/** Lo fuerte que afina: de «Natural» a «Robot» */
+function textoFuerza(f: number) {
+  const p = `${Math.round(f * 100)} %`;
+  return f < 0.25 ? `Natural · ${p}` : f < 0.6 ? `Media · ${p}` : f < 0.9 ? `Fuerte · ${p}` : `Robot · ${p}`;
+}
+
 /** «+120 ms», «−1,3 s» */
 function textoMovida(ms: number) {
   const signo = ms > 0 ? "+" : "−";
@@ -264,6 +277,8 @@ export default function VistaPistas({
   marcaVale,
   onMarca,
   onEditar,
+  onTonalidad,
+  onAfinar,
   onBorrar,
   deshacer,
   onDeshacer,
@@ -512,6 +527,41 @@ export default function VistaPistas({
   /** La elegida se puede editar (no una carpeta entera ni «Lo mejor», que se hace con trozos de las demás) */
   const editable = !!tomaSel && !elegida?.carpeta && !tomaSel.trozos;
   const carpetaSel = elegida?.carpeta ? tomas.filter((t) => grupoDeToma(t) === elegida.carpeta) : [];
+  // ---- Afinar la voz de la toma elegida: la tonalidad (la que se oye, o la que elijas) y la fuerza ----
+  const [notacion] = useState(() => leerPreferencias().notacion);
+  /** El panel abierto: `sola`, la tonalidad que se oye (null mientras se escucha); `elegida`: «sola», «cromatica» o «tónica:modo» */
+  const [afinar, setAfinar] = useState<{ id: string; sola: Tonalidad | null; elegida: string; fuerza: number } | null>(null);
+  /** Afinando: lo que va (de 0 a 1) */
+  const [afinando, setAfinando] = useState<number | null>(null);
+  const abrirAfinar = (t: TomaCancion) => {
+    setAviso(null);
+    setNota(null);
+    setAfinar({ id: t.id, sola: null, elegida: "sola", fuerza: 0.5 });
+    void onTonalidad(t.id).then((ton) => setAfinar((a) => (a && a.id === t.id ? { ...a, sola: ton ?? { tonica: 0, modo: "cromatica" } } : a)));
+  };
+  const tonalidadElegida = (a: NonNullable<typeof afinar>): Tonalidad | null => {
+    if (a.elegida === "sola") return a.sola;
+    if (a.elegida === "cromatica") return { tonica: 0, modo: "cromatica" };
+    const [t, m] = a.elegida.split(":");
+    return { tonica: Number(t), modo: m as ModoEscala };
+  };
+  const hacerAfinar = async () => {
+    const a = afinar;
+    const ton = a ? tonalidadElegida(a) : null;
+    const t = a ? tomas.find((x) => x.id === a.id) : undefined;
+    if (!a || !ton || !t) return;
+    setAviso(null);
+    setNota(null);
+    setAfinando(0);
+    const motivo = await onAfinar(a.id, ton, a.fuerza, (p) => setAfinando(p));
+    setAfinando(null);
+    if (motivo) return setAviso(motivo);
+    setAfinar(null);
+    setElegida(null);
+    abrirCarpeta(grupoDeToma(t), true);
+    setNota(`«${nombreAfinada(t.nombre)}» suena ahora (${nombreTonalidad(ton, notacion)}). La original sigue en su carpeta: tócala para comparar.`);
+  };
+
   /** Lo que se mueve con ◀ ▶ al elegir una toma: su carpeta entera (para no descolocar «Lo mejor») o ella sola */
   const unidadSel = tomaSel ? tomas.filter((t) => grupoDeToma(t) === grupoDeToma(tomaSel)) : [];
 
@@ -1105,16 +1155,64 @@ export default function VistaPistas({
                 )}
               </div>
             )}
-            <div className="vp-pie-botones vp-editar">
-              <button type="button" className="boton-texto vp-borrar" disabled={editando} onClick={() => void borrarToma(tomaSel)}>
-                Borrar «{tomaSel.nombre}» entera
-              </button>
-            </div>
+            {afinar?.id === tomaSel.id ? (
+              <div className="vp-afinar">
+                <label className="vp-voz-mando">
+                  <span>Tonalidad</span>
+                  <select className="vp-voz-texto" value={afinar.elegida} disabled={afinando !== null} onChange={(e) => setAfinar({ ...afinar, elegida: e.target.value })}>
+                    <option value="sola">{afinar.sola ? `La que se oye: ${nombreTonalidad(afinar.sola, notacion)}` : "Escuchando tu voz…"}</option>
+                    <option value="cromatica">{nombreTonalidad({ tonica: 0, modo: "cromatica" }, notacion)}</option>
+                    {(["mayor", "menor"] as const).map((modo) =>
+                      Array.from({ length: 12 }, (_, tonica) => (
+                        <option key={`${tonica}:${modo}`} value={`${tonica}:${modo}`}>
+                          {nombreTonalidad({ tonica, modo }, notacion)}
+                        </option>
+                      )),
+                    )}
+                  </select>
+                </label>
+                <label className="vp-voz-mando">
+                  <span>Fuerza</span>
+                  <input
+                    type="range"
+                    className="metro-barra"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={afinar.fuerza}
+                    disabled={afinando !== null}
+                    onChange={(e) => setAfinar({ ...afinar, fuerza: Number(e.target.value) })}
+                    aria-valuetext={textoFuerza(afinar.fuerza)}
+                  />
+                  <output>{textoFuerza(afinar.fuerza)}</output>
+                </label>
+                <div className="vp-pie-botones">
+                  <button type="button" className="boton-principal" disabled={afinando !== null || !tonalidadElegida(afinar)} onClick={() => void hacerAfinar()}>
+                    {afinando !== null ? `Afinando… ${Math.round(afinando * 100)} %` : "Afinar"}
+                  </button>
+                  <button type="button" className="boton-texto" disabled={afinando !== null} onClick={() => setAfinar(null)}>
+                    Cancelar
+                  </button>
+                </div>
+                <p className="vp-ayuda">
+                  Natural corrige despacio y deja tu vibrato; Robot salta de nota al instante. Sale una toma nueva afinada en la misma carpeta y la original se queda para comparar.
+                </p>
+              </div>
+            ) : (
+              <div className="vp-pie-botones vp-editar">
+                <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirAfinar(tomaSel)}>
+                  Afinar la voz
+                </button>
+                <button type="button" className="boton-texto vp-borrar" disabled={editando} onClick={() => void borrarToma(tomaSel)}>
+                  Borrar «{tomaSel.nombre}» entera
+                </button>
+              </div>
+            )}
             {aviso ? (
               <p className="vp-aviso">{aviso}</p>
             ) : editando ? (
               <p className="vp-ayuda">Guardando el cambio…</p>
-            ) : editable ? (
+            ) : afinar?.id === tomaSel.id ? null : editable ? (
               <p className="vp-ayuda">
                 {piezaSel
                   ? "«Borrar este trozo» lo quita; si está en medio, se queda un hueco en silencio."
