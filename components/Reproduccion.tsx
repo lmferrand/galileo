@@ -12,7 +12,7 @@ import { useHorizontal } from "@/lib/horizontal";
 import { actualizarCancion, borrarTomaCancion, guardarTomaCancion, leerAudioToma, renombrarCancion } from "@/lib/pistas/almacen";
 import { crearWav, leerWav } from "@/lib/pistas/wav";
 import { afinarVoz, analizarVoz, nombreAfinada, tonalidadDe, type Analisis, type Tonalidad } from "@/lib/pistas/afinarVoz";
-import { alRitmo, nombreAlRitmo, puntosRejilla, type Rejilla } from "@/lib/pistas/alRitmo";
+import { alRitmo, esCopiaAlRitmo, nombreAlRitmo, puntosRejilla, type Rejilla } from "@/lib/pistas/alRitmo";
 import { leerPreferencias } from "@/lib/preferencias";
 import { callarSonido, comoBorrar, conCorte, fichaRecortada, MINIMO, recortarSonido, type Edicion } from "@/lib/pistas/editar";
 import { esEspacioParaTocar } from "@/lib/espacio";
@@ -981,6 +981,25 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       const motivo = await sonarToma(ficha.id, true);
       return motivo ? { motivo } : { movidas: r.movidas };
     });
+  /** Quita «Al ritmo» de toda la canción: en cada carpeta vuelve a sonar la toma de la que salió y las copias «… al ritmo» se borran */
+  const quitarAlRitmo = (): Promise<string | null> =>
+    enCola(async () => {
+      const limpio = (n: string) => n.replace(/^★\s*/, "").replace(/ al ritmo.*$/, "");
+      for (const c of tomasAhora.current.filter((t) => esCopiaAlRitmo(t.nombre))) {
+        const ahora = tomasAhora.current.find((x) => x.id === c.id);
+        if (!ahora) continue;
+        if (!ahora.aparte) {
+          const original = tomasAhora.current.find((x) => x.id !== c.id && !esCopiaAlRitmo(x.nombre) && grupoDeToma(x) === grupoDeToma(ahora) && limpio(x.nombre) === limpio(ahora.nombre));
+          if (original?.aparte) {
+            const motivo = await sonarToma(original.id, true);
+            if (motivo) return motivo;
+          }
+        }
+        const motivo = await borrarTomaAnadida(c.id);
+        if (tomasAhora.current.some((x) => x.id === c.id)) return motivo ?? "No se ha podido quitar una de las tomas «al ritmo».";
+      }
+      return null;
+    });
   /** Borra una toma entera desde la vista de pistas (se puede deshacer mientras sigas en la canción) */
   const borrarTomaEnVista = (idToma: string): Promise<string | null> =>
     enCola(async () => {
@@ -1773,6 +1792,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onDoble={puedeDoble ? () => setClick((c) => (c ? pulsoDoble(c) : c)) : undefined}
         onMitad={puedeMitad ? () => setClick((c) => (c ? pulsoMitad(c) : c)) : undefined}
         onAlRitmo={alRitmoToma}
+        onQuitarAlRitmo={quitarAlRitmo}
         onBorrar={borrarTomaEnVista}
         deshacer={cuantosDeshacer}
         onDeshacer={deshacerEdicion}

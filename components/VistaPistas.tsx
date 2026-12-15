@@ -23,7 +23,7 @@ import { usePasoAtras } from "@/lib/atras";
 import { MINIMO, piezasDe, type Edicion } from "@/lib/pistas/editar";
 import { ONDA_DETALLE_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
 import { nombreAfinada, nombreTonalidad, type Modo as ModoEscala, type Tonalidad } from "@/lib/pistas/afinarVoz";
-import { nombreAlRitmo, REJILLAS, type Rejilla } from "@/lib/pistas/alRitmo";
+import { esCopiaAlRitmo, nombreAlRitmo, REJILLAS, type Rejilla } from "@/lib/pistas/alRitmo";
 import { leerPreferencias } from "@/lib/preferencias";
 import { IconoMarca } from "./TransporteMesa";
 
@@ -75,6 +75,8 @@ interface Props {
   onMitad?: () => void;
   /** Llevar la voz de una toma al ritmo de la base: sale una toma nueva en su carpeta, que pasa a sonar. `movidas`: cuántas sílabas */
   onAlRitmo: (id: string, rejilla: Rejilla, fuerza: number, progreso: (p: number) => void) => Promise<{ motivo?: string; movidas?: number }>;
+  /** Quitar «Al ritmo» de toda la canción: vuelven a sonar las tomas de las que salieron y las copias se borran; el motivo si no se puede */
+  onQuitarAlRitmo: () => Promise<string | null>;
   /** Borrar una toma entera (se puede deshacer); el motivo si no se puede */
   onBorrar: (id: string) => Promise<string | null>;
   /** Cuántos cambios se pueden deshacer */
@@ -301,6 +303,7 @@ export default function VistaPistas({
   onDoble,
   onMitad,
   onAlRitmo,
+  onQuitarAlRitmo,
   onBorrar,
   deshacer,
   onDeshacer,
@@ -589,13 +592,6 @@ export default function VistaPistas({
   const [ritmo, setRitmo] = useState<{ id: string; div: Rejilla; fuerza: number } | null>(null);
   /** Moviendo las sílabas: lo que va (de 0 a 1) */
   const [moviendo, setMoviendo] = useState<number | null>(null);
-  const abrirRitmo = (t: TomaCancion) => {
-    setAviso(null);
-    setNota(null);
-    setAfinar(null);
-    setRitmo({ id: t.id, div: 2, fuerza: 0.8 });
-    if (!pulso && buscandoPulso === "sin") onBuscarPulso();
-  };
   const hacerRitmo = async () => {
     const r = ritmo;
     const t = r ? tomas.find((x) => x.id === r.id) : undefined;
@@ -614,6 +610,18 @@ export default function VistaPistas({
     setNota(
       `«${nombreAlRitmo(t.nombre)}» suena ahora: ${res.movidas} ${res.movidas === 1 ? "sílaba llevada" : "sílabas llevadas"} a las ${rejilla} (${Math.round(r.fuerza * 100)} %). La original sigue en su carpeta: tócala para comparar.`,
     );
+  };
+  // Quitar «Al ritmo» de toda la canción (vuelven las originales)
+  const copiasRitmo = tomas.filter((t) => esCopiaAlRitmo(t.nombre)).length;
+  const [quitandoRitmo, setQuitandoRitmo] = useState(false);
+  const quitarRitmo = async () => {
+    setAviso(null);
+    setNota(null);
+    setQuitandoRitmo(true);
+    const motivo = await onQuitarAlRitmo();
+    setQuitandoRitmo(false);
+    if (motivo) setAviso(motivo);
+    else setNota("Listo: vuelven a sonar tus tomas originales, sin «Al ritmo».");
   };
   // Las líneas del pulso que se ven: el 1 de cada compás más marcado; con «Al ritmo» abierto, también la rejilla
   const lineasPulso: { k: string; s: number; como: "uno" | "golpe" | "sub" }[] = [];
@@ -1346,9 +1354,6 @@ export default function VistaPistas({
                 <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirAfinar(tomaSel)}>
                   Afinar la voz
                 </button>
-                <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirRitmo(tomaSel)}>
-                  Al ritmo
-                </button>
                 <button type="button" className="boton-texto vp-borrar" disabled={editando} onClick={() => void borrarToma(tomaSel)}>
                   Borrar «{tomaSel.nombre}» entera
                 </button>
@@ -1460,6 +1465,13 @@ export default function VistaPistas({
                         ? "Arrastra una toma para que entre antes o después. Toca una para verla; toca la regla o una pista para ir ahí. Acerca con dos dedos (o Ctrl + rueda) para encajarla al milisegundo."
                         : "Graba en la Mesa con REC: tus tomas salen aquí, cada una en su sitio. Toca la regla o una pista para ir ahí."}
             </p>
+            {copiasRitmo > 0 && !componiendo && (
+              <div className="vp-pie-botones">
+                <button type="button" className="boton-principal" disabled={quitandoRitmo} onClick={() => void quitarRitmo()}>
+                  {quitandoRitmo ? "Volviendo a las originales…" : `Quitar «Al ritmo» y volver a las originales (${copiasRitmo})`}
+                </button>
+              </div>
+            )}
             {tomas.length > 0 && !componiendo && empujar(tomas, "Todas tus tomas")}
             {aviso && <p className="vp-aviso">{aviso}</p>}
           </>

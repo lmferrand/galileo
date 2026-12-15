@@ -30,6 +30,9 @@ export const REJILLAS: { div: Rejilla; nombre: string }[] = [
 /** El nombre de la toma llevada al ritmo: «Toma 3 al ritmo» (si ya lo estaba, no se repite) */
 export const nombreAlRitmo = (nombre: string) => `${nombre.replace(/^★\s*/, "").replace(/( al ritmo)+$/, "")} al ritmo`;
 
+/** Es una copia hecha con «Al ritmo» (o esa copia afinada después) */
+export const esCopiaAlRitmo = (nombre: string) => / al ritmo( afinada)*$/.test(nombre);
+
 /** Los puntos de la rejilla (segundos de la canción): cada golpe partido en `div`, y 8 golpes más antes y después al paso de los del borde */
 export function puntosRejilla(golpes: number[], div: number): number[] {
   const g = golpes.filter(Number.isFinite);
