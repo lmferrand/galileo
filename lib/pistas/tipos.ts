@@ -35,6 +35,15 @@ export interface TomaCancion {
   aparte?: boolean;
   /** Compartida en el proyecto de la canción (tuya) o llegada de otro músico (lib/proyectos/tomas) */
   proyecto?: { id: string; autor: string; autorNombre: string; creada: number };
+  /** «Lo mejor» de su carpeta: hecha con estos trozos de las demás tomas (lib/pistas/comp) */
+  trozos?: Trozo[];
+}
+
+/** Un trozo de una toma (fotogramas de la canción, donde está esa toma): de `desde` a `hasta` */
+export interface Trozo {
+  toma: string;
+  desde: number;
+  hasta: number;
 }
 
 /** Cuántas tomas caben guardadas en una canción (las que suenan y las apartadas) */

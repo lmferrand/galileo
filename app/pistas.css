@@ -3343,6 +3343,33 @@ button.sala-fila:focus-visible {
   outline: 2px solid var(--laton-claro);
   outline-offset: 1px;
 }
+/* «Lo mejor»: las tomas de las que sale, más apagadas, con lo que se ha cogido de cada una iluminado */
+.vp-bloque.fuente {
+  opacity: 0.5;
+}
+.vp-bloque.lo-mejor {
+  border-color: var(--laton-claro);
+  background: color-mix(in oklab, var(--laton) 48%, var(--superficie));
+}
+.vp-cogido,
+.vp-barrido {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 6px;
+  pointer-events: none;
+}
+.vp-cogido {
+  background: color-mix(in oklab, var(--laton) 28%, transparent);
+  box-shadow: inset 0 0 0 2px var(--laton-claro);
+}
+.vp-barrido {
+  background: color-mix(in oklab, var(--laton-claro) 30%, transparent);
+  border: 2px dashed var(--laton-claro);
+}
+.vp-dentro.lo-mejor span {
+  font-weight: 800;
+}
 /* La línea que avanza con la canción */
 .vp-linea {
   position: absolute;

@@ -11,11 +11,12 @@ import type { PistasMesa } from "./ConsolaMesa";
 import { useHorizontal } from "@/lib/horizontal";
 import { actualizarCancion, borrarTomaCancion, guardarTomaCancion, renombrarCancion } from "@/lib/pistas/almacen";
 import { crearWav } from "@/lib/pistas/wav";
+import { componer, corridaDe, fichaLoMejor, ponerTrozo, TROZO_MINIMO as TROZO_MINIMO_TOMA } from "@/lib/pistas/comp";
 import { gananciaDeToma, guardarTomaGrabada, idNuevo, leerTomasDeCancion, MAX_TOMAS_CANCION, queSuenan, sonidoDeToma, tomaDeSonido } from "@/lib/pistas/tomas";
 import { Reproductor } from "@/lib/pistas/reproductor";
 import { sinLimpiarBajo } from "@/lib/pistas/importar";
 import { describirMezcla, guardarArchivo, mezclarCancion, nombreArchivo } from "@/lib/pistas/exportar";
-import { conArticuloDePista, formatoTiempo, FRECUENCIA, grupoDeToma, nombreDePista, PISTAS, pistaVacia, type Cancion, type Pista, type TomaCancion } from "@/lib/pistas/tipos";
+import { conArticuloDePista, formatoTiempo, FRECUENCIA, grupoDeToma, nombreDePista, PISTAS, pistaVacia, type Cancion, type Pista, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
 import { tomaA, type Toma } from "@/lib/mesa/toma";
 import { ondaDe, ondaFina } from "@/lib/pistas/onda";
 import VistaPistas from "./VistaPistas";
@@ -211,6 +212,15 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const [verFilas, setVerFilas] = useState(false);
   const [ondasPistas, setOndasPistas] = useState<Float32Array[] | null>(null);
   const ondasTomas = useRef(new Map<string, Float32Array>());
+  /** El sonido de las tomas de las que sale «Lo mejor» (para componerlo deprisa mientras pasas el dedo) */
+  const fuentesTomas = useRef(new Map<string, Int16Array>());
+  /** «Lo mejor» se compone de uno en uno (si pasas el dedo dos veces seguidas, la segunda espera) */
+  const colaLoMejor = useRef<Promise<unknown>>(Promise.resolve());
+  // (el sonido de las tomas ocupa: al cambiar de canción, fuera el de la otra)
+  useEffect(() => {
+    const fuentes = fuentesTomas.current;
+    return () => fuentes.clear();
+  }, [cancion.id]);
   // Un «Solo» en una entrada de la Mesa: las pistas sin «Solo» se callan
   const [soloFuera, setSoloFuera] = useState(false);
   // Otra canción sin desmontar (elegida en la placa de la Mesa): la Mesa se queda montada y lo de la
@@ -499,12 +509,20 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   /** Lleva la toma a otro sitio (fotograma de la canción): arrastrándola en la vista de pistas */
   /** Lleva tomas a otro sitio (arrastrándolas en la vista de pistas): una, o una carpeta entera. Apunta cuánto se han movido desde donde se grabaron. */
   const sitioTomas = (cambios: { id: string; desde: number }[]) => {
+    // (lo que se mueve cada una: «Lo mejor» corre sus trozos lo mismo que las tomas de las que salen)
+    const paso = new Map(cambios.map((c) => [c.id, Math.max(0, Math.round(c.desde)) - (tomasAhora.current.find((t) => t.id === c.id)?.desde ?? 0)]));
     const lista = tomasAhora.current.map((t) => {
       const c = cambios.find((x) => x.id === t.id);
       if (!c) return t;
       const original = t.desde - Math.round(((t.movida ?? 0) / 1000) * FRECUENCIA);
       const desde = Math.max(0, Math.round(c.desde));
-      return { ...t, desde, movida: Math.round(((desde - original) / FRECUENCIA) * 1000) };
+      const corre = t.trozos?.map((z) => paso.get(z.toma)).find((v) => v !== undefined) ?? 0;
+      return {
+        ...t,
+        desde,
+        movida: Math.round(((desde - original) / FRECUENCIA) * 1000),
+        ...(t.trozos && corre ? { trozos: t.trozos.map((z) => ({ ...z, desde: z.desde + corre, hasta: z.hasta + corre })) } : {}),
+      };
     });
     ponerTomas(lista);
     for (const c of cambios) {
@@ -577,6 +595,66 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     ponerTomas(lista);
     apuntarFichas(lista);
     return null;
+  };
+  /**
+   * «Lo mejor» de una carpeta: ese trozo de esa toma pasa a sonar (encima de lo que había elegido; la
+   * primera vez, encima de la toma que sonaba). Se compone su sonido, se guarda como una toma más de la
+   * carpeta y suena en lugar de las demás. Devuelve el motivo si no se puede.
+   */
+  const componerTrozo = (grupo: string, nuevo: Trozo): Promise<string | null> => {
+    const hacer = async (): Promise<string | null> => {
+      const id = cancion.id;
+      const g = tomasAhora.current.filter((t) => grupoDeToma(t) === grupo);
+      const fuente = g.find((t) => t.id === nuevo.toma && !t.trozos);
+      if (!fuente) return null;
+      const trozo = { toma: fuente.id, desde: Math.max(Math.round(nuevo.desde), fuente.desde), hasta: Math.min(Math.round(nuevo.hasta), fuente.desde + fuente.frames) };
+      if (trozo.hasta - trozo.desde < TROZO_MINIMO_TOMA) return null;
+      const antes = g.find((t) => t.trozos);
+      const buena = g.find((t) => !t.aparte && !t.trozos);
+      const trozos = ponerTrozo(antes?.trozos ?? (buena ? [{ toma: buena.id, desde: buena.desde, hasta: buena.desde + buena.frames }] : []), trozo);
+      // (sin «Lo mejor» todavía y con la toma entera: que suene esa, sin más)
+      if (!antes && trozos.length === 1 && trozos[0].desde <= fuente.desde && trozos[0].hasta >= fuente.desde + fuente.frames) return fuente.aparte ? sonarToma(fuente.id, true) : null;
+      if (!g.some((t) => !t.aparte) && queSuenan(tomasAhora.current).length >= MAX_TOMAS_CANCION)
+        return `Ya suenan ${MAX_TOMAS_CANCION} tomas en esta canción: borra o calla alguna para que suene otra.`;
+      const fuentes = new Map<string, { datos: Int16Array; desde: number }>();
+      try {
+        for (const z of trozos) {
+          if (fuentes.has(z.toma)) continue;
+          const t = g.find((x) => x.id === z.toma);
+          if (!t) continue;
+          const clave = `${id}:${t.id}`;
+          let datos = fuentesTomas.current.get(clave);
+          if (!datos) {
+            datos = await sonidoDeToma(id, t);
+            fuentesTomas.current.set(clave, datos);
+          }
+          fuentes.set(t.id, { datos, desde: t.desde });
+        }
+      } catch (e) {
+        return (e as Error).message || "No se ha podido leer esa toma.";
+      }
+      if (idVivo.current !== id) return null;
+      const { datos, desde } = componer(trozos, fuentes);
+      if (datos.length < 2) return null;
+      soltarFichas();
+      const ficha = fichaLoMejor(idNuevo(), grupo, Math.max(0, desde + (antes ? corridaDe(antes) : 0)), datos.length >> 1, trozos, antes);
+      const apartar = (t: TomaCancion) => grupoDeToma(t) === grupo && !t.aparte;
+      try {
+        await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), MAX_TOMAS_CANCION, (lista) => lista.filter((t) => t.id !== antes?.id).map((t) => (apartar(t) ? { ...t, aparte: true } : t)));
+      } catch (e) {
+        const m = (e as Error).message || "";
+        return /quota|QuotaExceeded/i.test(m) ? "No cabe en el aparato: borra tomas o canciones que no uses." : m || "No se ha podido guardar «Lo mejor».";
+      }
+      if (antes) await borrarTomaCancion(id, antes.id).catch(() => undefined);
+      if (idVivo.current !== id) return null;
+      for (const t of tomasAhora.current) if (apartar(t)) rep.current?.quitarToma(t.id);
+      rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
+      ponerTomas([...tomasAhora.current.filter((t) => t.id !== antes?.id).map((t) => (apartar(t) ? { ...t, aparte: true } : t)), ficha]);
+      return null;
+    };
+    const vez = colaLoMejor.current.then(hacer, hacer);
+    colaLoMejor.current = vez;
+    return vez;
   };
   /** Mientras grabas otra toma de una parte: calla las de esa parte (`null`: que vuelvan a sonar) */
   const callarTomas = (ids: string[] | null) => {
@@ -1256,6 +1334,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onSitio={sitioTomas}
         onSilencioToma={silencioToma}
         onElegir={(idToma) => sonarToma(idToma, true)}
+        onTrozo={componerTrozo}
         onCerrar={() => setVerFilas(false)}
       />
     ) : null;

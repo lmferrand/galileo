@@ -3,11 +3,13 @@
 // La vista de pistas, como en un estudio: cada pista de la canción en una fila con su onda, tus tomas
 // como bloques en su sitio y la línea que avanza con la canción. Las tomas de una misma parte van en
 // una carpeta (como las carpetas de tomas de Logic): cerrada, se ve la que suena (★); al tocarla se
-// abre y sale cada toma en su fila, y la que tocas pasa a ser la que suena. Arrastrar una toma (o la
-// carpeta entera) la hace entrar antes o después. Tocar la regla o una pista lleva la canción ahí.
+// abre y sale cada toma en su fila, y la que tocas pasa a ser la que suena. Pasando el dedo por un
+// trozo de una toma, ese trozo pasa a sonar de ella: «Lo mejor» de cada toma (lib/pistas/comp).
+// Arrastrar una carpeta (o una toma suelta) la hace entrar antes o después. Tocar la regla o una pista
+// lleva la canción ahí.
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
-import { formatoTiempo, FRECUENCIA, grupoDeToma, type TomaCancion } from "@/lib/pistas/tipos";
+import { formatoTiempo, FRECUENCIA, grupoDeToma, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
 import type { Marca } from "@/lib/pistas/ajustesCancion";
 import type { Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
@@ -39,6 +41,8 @@ interface Props {
   onSilencioToma: (id: string) => void;
   /** Una apartada pasa a ser la que suena en su carpeta; el motivo si no se puede */
   onElegir: (id: string) => Promise<string | null>;
+  /** Ese trozo de esa toma pasa a sonar en «Lo mejor» de su carpeta; el motivo si no se puede */
+  onTrozo: (grupo: string, trozo: Trozo) => Promise<string | null>;
   onCerrar: () => void;
 }
 
@@ -97,17 +101,25 @@ interface Arrastre {
   carpeta: string | null;
   ids: string[];
   desde0: number[];
+  /** El grupo de la toma (para «Lo mejor») */
+  grupo: string;
+  /** mover: se lleva a otro sitio; barrer: se elige ese trozo («Lo mejor»); fijo: solo se toca */
+  modo: Modo;
   x0: number;
+  /** Dónde estaba el principio de la canción en la pantalla al empezar */
+  lienzoX: number;
   movido: boolean;
   /** Qué hace si no se arrastra: abrir la carpeta, que suene esa toma o ver sus mandos */
   toque: Toque;
 }
 type Toque = "carpeta" | "dentro" | "suelta";
+type Modo = "mover" | "barrer" | "fijo";
 /** Un bloque: `ts`, lo que se mueve con él (la carpeta entera o él solo) */
 interface ComoBloque {
   ts: TomaCancion[];
   carpeta: string | null;
   toque: Toque;
+  modo: Modo;
   clase?: string;
   rotulo: string;
   cuenta?: number;
@@ -125,9 +137,11 @@ interface FilaTomas {
   /** Una toma dentro de una carpeta abierta */
   dentro?: boolean;
   aparte?: boolean;
+  /** Lo que se ha cogido de ella para «Lo mejor» (se ilumina) */
+  cogido?: Trozo[];
 }
 
-export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlternar, onIr, pistas, tomas, partes, ondaToma, onSitio, onSilencioToma, onElegir, onCerrar }: Props) {
+export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlternar, onIr, pistas, tomas, partes, ondaToma, onSitio, onSilencioToma, onElegir, onTrozo, onCerrar }: Props) {
   // (por encima de todo lo de la Mesa: se puede abrir encima de ella)
   usePasoAtras(true, 7, onCerrar);
   const carriles = useRef<HTMLDivElement>(null);
@@ -227,33 +241,55 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
   const [elegida, setElegida] = useState<{ id: string; carpeta: string | null } | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [movida, setMovida] = useState<{ ids: string[]; dx: number; minimo: number } | null>(null);
+  /** El trozo que vas eligiendo con el dedo (fotogramas de la canción) */
+  const [barrido, setBarrido] = useState<{ toma: string; de: number; a: number } | null>(null);
+  const [componiendo, setComponiendo] = useState(false);
+  const [nota, setNota] = useState<string | null>(null);
   const tomaSel = elegida ? (tomas.find((t) => t.id === elegida.id) ?? null) : null;
   const carpetaSel = elegida?.carpeta ? tomas.filter((t) => grupoDeToma(t) === elegida.carpeta) : [];
 
   // ---- Arrastrar: a la izquierda entra antes; a la derecha, después. Sin mover el dedo, es tocar ----
-  const empezar = (e: EventoPuntero<HTMLDivElement>, a: Omit<Arrastre, "x0" | "movido">) => {
+  const empezar = (e: EventoPuntero<HTMLDivElement>, a: Omit<Arrastre, "x0" | "movido" | "lienzoX">) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    arrastre.current = { ...a, x0: e.clientX, movido: false };
+    const lienzoX = e.currentTarget.parentElement?.getBoundingClientRect().left ?? 0;
+    arrastre.current = { ...a, x0: e.clientX, lienzoX, movido: false };
   };
+  /** El fotograma de la canción bajo el dedo */
+  const fotogramaEn = (a: Arrastre, x: number) => (pxs > 0 ? Math.max(0, ((x - a.lienzoX) / pxs) * FRECUENCIA) : 0);
   const mover = (e: EventoPuntero<HTMLDivElement>) => {
     const a = arrastre.current;
     if (!a) return;
     const dx = e.clientX - a.x0;
-    if (!a.movido && Math.abs(dx) < UMBRAL) return;
+    if (a.modo === "fijo" || (!a.movido && Math.abs(dx) < UMBRAL)) return;
     if (!a.movido) {
       a.movido = true;
-      setElegida({ id: a.id, carpeta: a.carpeta });
       setAviso(null);
+      setNota(null);
+      if (a.modo === "mover") setElegida({ id: a.id, carpeta: a.carpeta });
     }
-    setMovida({ ids: a.ids, dx, minimo: Math.min(...a.desde0) });
+    if (a.modo === "barrer") setBarrido({ toma: a.id, de: fotogramaEn(a, a.x0), a: fotogramaEn(a, e.clientX) });
+    else setMovida({ ids: a.ids, dx, minimo: Math.min(...a.desde0) });
   };
   const soltar = (e: EventoPuntero<HTMLDivElement>) => {
     const a = arrastre.current;
     arrastre.current = null;
     setMovida(null);
+    setBarrido(null);
     if (!a) return;
     if (!a.movido) return tocar(a.toque, a.id, a.carpeta);
+    if (a.modo === "barrer") {
+      const de = fotogramaEn(a, a.x0);
+      const hasta = fotogramaEn(a, e.clientX);
+      setElegida(null);
+      setComponiendo(true);
+      void onTrozo(a.grupo, { toma: a.id, desde: Math.min(de, hasta), hasta: Math.max(de, hasta) }).then((motivo) => {
+        setComponiendo(false);
+        if (motivo) setAviso(motivo);
+        else setNota("Suena «Lo mejor»: lo iluminado de cada toma. Pasa el dedo por otro trozo para cambiarlo.");
+      });
+      return;
+    }
     // (todas lo mismo; ninguna antes del principio de la canción)
     const paso = pxs > 0 ? Math.max(-Math.min(...a.desde0), Math.round(((e.clientX - a.x0) / pxs) * FRECUENCIA)) : 0;
     if (paso) onSitio(a.ids.map((id, k) => ({ id, desde: a.desde0[k] + paso })));
@@ -262,6 +298,7 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
   const cancelar = () => {
     arrastre.current = null;
     setMovida(null);
+    setBarrido(null);
   };
   /** Dónde empieza una toma ahora (mientras se arrastra, donde va el dedo) */
   const desdeDe = (t: TomaCancion) => (movida?.ids.includes(t.id) && pxs > 0 ? t.desde + Math.max(-movida.minimo, (movida.dx / pxs) * FRECUENCIA) : t.desde);
@@ -276,6 +313,7 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
   /** Tocar una toma de una carpeta abierta: pasa a ser la que suena (si ya suena, se ven sus mandos) */
   const elegirToma = async (t: TomaCancion) => {
     setAviso(null);
+    setNota(null);
     if (t.aparte) {
       const motivo = await onElegir(t.id);
       if (motivo) return setAviso(motivo);
@@ -286,6 +324,7 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
   /** Tocar (sin arrastrar) una carpeta, una toma de una carpeta abierta o una toma suelta */
   const tocar = (toque: Toque, id: string, carpeta: string | null) => {
     setAviso(null);
+    setNota(null);
     if (toque === "carpeta" && carpeta) {
       const g = tomas.filter((t) => grupoDeToma(t) === carpeta);
       if (!abiertos.has(carpeta) && g.length) verTrozo(Math.min(...g.map((t) => t.desde)) / FRECUENCIA, Math.max(...g.map((t) => t.desde + t.frames)) / FRECUENCIA);
@@ -307,7 +346,7 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
       key={t.id}
       className={`vp-bloque${o.clase ?? ""}${t.aparte ? " aparte" : ""}${t.silencio ? " callada" : ""}${elegida?.id === t.id && elegida.carpeta === o.carpeta ? " elegida" : ""}${movida?.ids.includes(t.id) ? " moviendo" : ""}`}
       style={{ left: (desdeDe(t) / FRECUENCIA) * pxs, width: Math.max(4, (t.frames / FRECUENCIA) * pxs) }}
-      onPointerDown={(e) => empezar(e, { id: t.id, carpeta: o.carpeta, ids: o.ts.map((x) => x.id), desde0: o.ts.map((x) => x.desde), toque: o.toque })}
+      onPointerDown={(e) => empezar(e, { id: t.id, carpeta: o.carpeta, grupo: grupoDeToma(t), modo: o.modo, ids: o.ts.map((x) => x.id), desde0: o.ts.map((x) => x.desde), toque: o.toque })}
       onPointerMove={mover}
       onPointerUp={soltar}
       onPointerCancel={cancelar}
@@ -319,7 +358,7 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           tocar(o.toque, t.id, o.carpeta);
-        } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        } else if (o.modo === "mover" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
           const d = (e.key === "ArrowLeft" ? -1 : 1) * Math.round(FRECUENCIA / 100);
           const p = Math.max(-Math.min(...o.ts.map((x) => x.desde)), d);
           if (p) onSitio(o.ts.map((x) => ({ id: x.id, desde: x.desde + p })));
@@ -355,6 +394,7 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
           ts: [buena],
           carpeta: null,
           toque: "suelta",
+          modo: "mover",
           rotulo: buena.nombre,
           etiqueta: `${buena.nombre}, desde ${formatoTiempo(buena.desde / FRECUENCIA)}: arrástrala para moverla`,
         },
@@ -381,6 +421,7 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
         ts: g,
         carpeta: clave,
         toque: "carpeta",
+        modo: "mover",
         clase: " carpeta",
         rotulo: buena.aparte ? buena.nombre : `★ ${buena.nombre}`,
         cuenta: g.length,
@@ -388,20 +429,25 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
         abierta,
       },
     });
-    if (abierta)
-      for (const t of g) {
+    if (abierta) {
+      // Dentro: «Lo mejor» (si lo hay) y cada toma, con lo que se ha cogido de ella iluminado
+      const loMejor = g.find((t) => t.trozos);
+      for (const t of loMejor ? [loMejor, ...g.filter((x) => x !== loMejor)] : g) {
         const suena = !t.aparte;
+        const cogido = loMejor && t !== loMejor ? (loMejor.trozos ?? []).filter((z) => z.toma === t.id) : undefined;
+        const estado = suena ? "suena" : cogido?.length ? "en lo mejor" : "elegir";
         filasTomas.push({
           clave: `t:${t.id}`,
           dentro: true,
           aparte: t.aparte,
+          cogido,
           nombre: (
-            <button type="button" className={`vp-nombre vp-dentro${suena ? " suena" : ""}`} onClick={() => void elegirToma(t)} aria-pressed={suena}>
+            <button type="button" className={`vp-nombre vp-dentro${suena ? " suena" : ""}${t.trozos ? " lo-mejor" : ""}`} onClick={() => void elegirToma(t)} aria-pressed={suena}>
               <span>
                 {suena ? "★ " : ""}
                 {t.nombre}
               </span>
-              <small>{suena ? "suena" : "elegir"}</small>
+              <small>{estado}</small>
             </button>
           ),
           toma: t,
@@ -409,11 +455,16 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
             ts: [t],
             carpeta: null,
             toque: "dentro",
+            modo: t.trozos ? "fijo" : "barrer",
+            clase: t.trozos ? " lo-mejor" : loMejor ? " fuente" : "",
             rotulo: t.nombre,
-            etiqueta: suena ? `${t.nombre}, la que suena: arrástrala para moverla` : `${t.nombre}: tócala para que suene; arrástrala para moverla`,
+            etiqueta: t.trozos
+              ? `${t.nombre}, hecha con trozos de las demás tomas${suena ? ", la que suena" : ": tócala para que suene"}`
+              : `${t.nombre}: tócala para que suene entera; pasa el dedo por un trozo para quedarte con ese trozo`,
           },
         });
       }
+    }
   }
 
   // Lo que dice el pie de la elegida (o de la carpeta entera)
@@ -488,6 +539,16 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
             {filasTomas.map((f) => (
               <div key={f.clave} className={`vp-carril vp-carril-tomas${f.dentro ? " en-carpeta" : ""}${f.aparte ? " aparte" : ""}`}>
                 {bloque(f.toma, f.como)}
+                {f.cogido?.map((z) => (
+                  <div key={z.desde} className="vp-cogido" style={{ left: (z.desde / FRECUENCIA) * pxs, width: Math.max(2, ((z.hasta - z.desde) / FRECUENCIA) * pxs) }} aria-hidden="true" />
+                ))}
+                {barrido?.toma === f.toma.id && f.dentro && (
+                  <div
+                    className="vp-barrido"
+                    style={{ left: (Math.min(barrido.de, barrido.a) / FRECUENCIA) * pxs, width: Math.max(2, (Math.abs(barrido.a - barrido.de) / FRECUENCIA) * pxs) }}
+                    aria-hidden="true"
+                  />
+                )}
               </div>
             ))}
             <div className="vp-linea" ref={linea} aria-hidden="true" />
@@ -546,11 +607,17 @@ export default function VistaPistas({ nombre, duracion, posicion, tocando, onAlt
         ) : (
           <>
             <p className="vp-ayuda">
-              {grupos.some((g) => g.length > 1)
-                ? "Toca una carpeta de tomas para abrirla y toca la toma que quieras que suene. Arrastra para que entre antes o después."
-                : tomas.length
-                  ? "Arrastra una toma para que entre antes o después. Toca una para verla; toca la regla o una pista para ir ahí."
-                  : "Graba en la Mesa con REC: tus tomas salen aquí, cada una en su sitio. Toca la regla o una pista para ir ahí."}
+              {componiendo
+                ? "Componiendo «Lo mejor»…"
+                : nota
+                  ? nota
+                  : grupos.some((g) => g.length > 1 && abiertos.has(grupoDeToma(g[0])))
+                    ? "Pasa el dedo por un trozo de una toma para quedarte con ese trozo. Tócala para que suene entera."
+                    : grupos.some((g) => g.length > 1)
+                      ? "Toca una carpeta de tomas para abrirla y toca la toma que quieras que suene. Arrastra para que entre antes o después."
+                      : tomas.length
+                        ? "Arrastra una toma para que entre antes o después. Toca una para verla; toca la regla o una pista para ir ahí."
+                        : "Graba en la Mesa con REC: tus tomas salen aquí, cada una en su sitio. Toca la regla o una pista para ir ahí."}
             </p>
             {aviso && <p className="vp-aviso">{aviso}</p>}
           </>
