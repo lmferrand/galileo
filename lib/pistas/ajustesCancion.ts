@@ -2,6 +2,8 @@
 // velocidad, el tono, las marcas de sus partes (intro, estrofa…) y su tempo para el click. Así, al
 // volver a abrirla (o en el repertorio de un concierto), suena como la dejaste.
 
+import { MAX_VOCES } from "./tipos";
+
 export interface Marca {
   /** Segundo de la canción */
   segundo: number;
@@ -24,6 +26,21 @@ export interface ClickCancion {
   mano?: boolean;
 }
 
+/** Una voz de la canción (Voz 1 a Voz 4): sus tomas suenan con su volumen, a su lado, o calladas */
+export interface VozCancion {
+  nombre: string;
+  /** De 0 a 1,5 (1 = como se grabó) */
+  volumen: number;
+  /** De −1 (izquierda) a 1 (derecha) */
+  pan: number;
+  silencio: boolean;
+}
+
+export const vozNueva = (i: number): VozCancion => ({ nombre: `Voz ${i + 1}`, volumen: 1, pan: 0, silencio: false });
+
+/** Lo que el reproductor necesita de cada voz (las cuatro): cuánto suena y a qué lado */
+export const mezclaVoces = (voces: VozCancion[]) => Array.from({ length: MAX_VOCES }, (_, i) => ({ g: voces[i] ? (voces[i].silencio ? 0 : voces[i].volumen) : 1, p: voces[i]?.pan ?? 0 }));
+
 export interface AjustesCancion {
   volumen: number[];
   silencio: boolean[];
@@ -34,6 +51,9 @@ export interface AjustesCancion {
   click: ClickCancion | null;
   /** La marca de inicio (⚑, en segundos): el espacio toca desde ella y, al parar, vuelve; null = sin marca */
   inicio: number | null;
+  /** Las voces de la canción (al menos una): REC graba en `vozRec` */
+  voces: VozCancion[];
+  vozRec: number;
 }
 
 export const NOMBRES_PARTES = ["Intro", "Estrofa", "Estribillo", "Puente", "Solo", "Final"];
@@ -41,7 +61,17 @@ export const NOMBRES_PARTES = ["Intro", "Estrofa", "Estribillo", "Puente", "Solo
 const clave = (id: string) => `clavija:cancion:${id}`;
 
 export function ajustesPorDefecto(n: number): AjustesCancion {
-  return { volumen: Array.from({ length: n }, () => 1), silencio: Array.from({ length: n }, () => false), velocidad: 1, tono: 0, marcas: [], click: null, inicio: null };
+  return {
+    volumen: Array.from({ length: n }, () => 1),
+    silencio: Array.from({ length: n }, () => false),
+    velocidad: 1,
+    tono: 0,
+    marcas: [],
+    click: null,
+    inicio: null,
+    voces: [vozNueva(0)],
+    vozRec: 0,
+  };
 }
 
 export function leerAjustesCancion(id: string, n: number): AjustesCancion {
@@ -63,10 +93,28 @@ export function leerAjustesCancion(id: string, n: number): AjustesCancion {
         : [],
       click: leerClick(p.click),
       inicio: typeof p.inicio === "number" && Number.isFinite(p.inicio) && p.inicio >= 0 ? p.inicio : null,
+      ...leerVoces(p.voces, p.vozRec),
     };
   } catch {
     return base;
   }
+}
+
+function leerVoces(v: unknown, rec: unknown): { voces: VozCancion[]; vozRec: number } {
+  const lista = Array.isArray(v) ? v.slice(0, MAX_VOCES) : [];
+  const voces = lista.map((x, i) => {
+    const o = (x && typeof x === "object" ? x : {}) as Partial<VozCancion>;
+    const numero = (n: unknown, min: number, max: number, def: number) => (typeof n === "number" && Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def);
+    return {
+      nombre: typeof o.nombre === "string" && o.nombre.trim() ? o.nombre.slice(0, 20) : `Voz ${i + 1}`,
+      volumen: numero(o.volumen, 0, 1.5, 1),
+      pan: numero(o.pan, -1, 1, 0),
+      silencio: o.silencio === true,
+    };
+  });
+  if (!voces.length) voces.push(vozNueva(0));
+  const r = typeof rec === "number" && Number.isFinite(rec) ? Math.floor(rec) : 0;
+  return { voces, vozRec: Math.max(0, Math.min(voces.length - 1, r)) };
 }
 
 /** El pulso al doble: un golpe más en medio de cada dos (el 1 sigue cayendo en los mismos sitios). */

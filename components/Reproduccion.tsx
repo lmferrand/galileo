@@ -18,7 +18,21 @@ import { gananciaDeToma, guardarTomaGrabada, idNuevo, leerTomasDeCancion, MAX_TO
 import { Reproductor } from "@/lib/pistas/reproductor";
 import { sinLimpiarBajo } from "@/lib/pistas/importar";
 import { describirMezcla, guardarArchivo, mezclarCancion, nombreArchivo } from "@/lib/pistas/exportar";
-import { conArticuloDePista, formatoTiempo, FRECUENCIA, grupoDeToma, nombreDePista, PISTAS, pistaVacia, type Cancion, type Pista, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
+import {
+  conArticuloDePista,
+  formatoTiempo,
+  FRECUENCIA,
+  grupoDeToma,
+  MAX_VOCES,
+  nombreDePista,
+  PISTAS,
+  pistaVacia,
+  vozDe,
+  type Cancion,
+  type Pista,
+  type TomaCancion,
+  type Trozo,
+} from "@/lib/pistas/tipos";
 import { tomaA, type Toma } from "@/lib/mesa/toma";
 import { ondaDe, ondaFina } from "@/lib/pistas/onda";
 import VistaPistas from "./VistaPistas";
@@ -35,8 +49,11 @@ import {
   pulsoAnticuado,
   pulsoDoble,
   pulsoMitad,
+  mezclaVoces,
+  vozNueva,
   type ClickCancion,
   type Marca,
+  type VozCancion,
 } from "@/lib/pistas/ajustesCancion";
 import { VERSION_PULSO } from "@/lib/pistas/pulso";
 import { Posicion, usePosicion } from "@/lib/pistas/posicion";
@@ -181,6 +198,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const [marcas, setMarcas] = useState<Marca[]>(inicial.marcas);
   /** La marca de inicio (⚑): el espacio toca desde ella y, al parar, la línea vuelve a ella */
   const [inicio, setInicio] = useState<number | null>(inicial.inicio);
+  /** Las voces (Voz 1 a 4): cada una con sus tomas y sus carpetas; REC graba en `vozRec` */
+  const [voces, setVoces] = useState<VozCancion[]>(inicial.voces);
+  const [vozRec, setVozRec] = useState(inicial.vozRec);
   const [click, setClick] = useState<ClickCancion | null>(inicial.click);
   const [oirClick, setOirClick] = useState(false);
   const [buscandoPulso, setBuscandoPulso] = useState<"no" | "buscando" | "sin">("no");
@@ -266,6 +286,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setTono(a.tono);
     setMarcas(a.marcas);
     setInicio(a.inicio);
+    setVoces(a.voces);
+    setVozRec(a.vozRec);
     setClick(a.click);
     setBuscandoPulso("no");
     setDesde(null);
@@ -368,7 +390,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         // (de las apartadas en su grupo, solo la ficha: suenan al elegirlas)
         const guardadas = await leerTomasDeCancion(cancion.id).catch(() => null);
         if (!vivo) return;
-        if (guardadas?.suenan.length) r.ponerTomas(guardadas.suenan.map(({ ficha, datos: d }) => ({ id: ficha.id, datos: d, desde: ficha.desde, ganancia: gananciaDeToma(ficha) })));
+        if (guardadas?.suenan.length) r.ponerTomas(guardadas.suenan.map(({ ficha, datos: d }) => ({ id: ficha.id, datos: d, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha) })));
         tomasAhora.current = guardadas?.fichas ?? [];
         setTomasCancion(tomasAhora.current);
         setCargando(false);
@@ -453,8 +475,31 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
 
   // Se guarda lo de esta canción (para la próxima vez y para el repertorio)
   useEffect(() => {
-    guardarAjustesCancion(cancion.id, { volumen, silencio, velocidad, tono, marcas, click, inicio });
-  }, [cancion.id, volumen, silencio, velocidad, tono, marcas, click, inicio]);
+    guardarAjustesCancion(cancion.id, { volumen, silencio, velocidad, tono, marcas, click, inicio, voces, vozRec });
+  }, [cancion.id, volumen, silencio, velocidad, tono, marcas, click, inicio, voces, vozRec]);
+
+  // Las voces de la canción: las apuntadas y las de sus tomas (aunque este aparato no las tuviera)
+  const nVoces = Math.min(MAX_VOCES, Math.max(voces.length, ...tomasCancion.map((t) => vozDe(t) + 1)));
+  const vocesTodas = nVoces > voces.length ? [...voces, ...Array.from({ length: nVoces - voces.length }, (_, i) => vozNueva(voces.length + i))] : voces;
+  // Cuánto suena cada voz y a qué lado: al reproductor (y al guardar la mezcla)
+  const sonidoVoces = JSON.stringify(mezclaVoces(vocesTodas));
+  useEffect(() => {
+    if (!cargando) rep.current?.ponerVoces(JSON.parse(sonidoVoces));
+  }, [sonidoVoces, cargando]);
+  /** REC graba en esa voz (si es la siguiente a la última, se añade) */
+  const elegirVozRec = (i: number) => {
+    const v = Math.max(0, Math.min(MAX_VOCES - 1, Math.floor(i)));
+    if (v >= vocesTodas.length) setVoces([...vocesTodas, ...Array.from({ length: v + 1 - vocesTodas.length }, (_, k) => vozNueva(vocesTodas.length + k))]);
+    else if (vocesTodas !== voces) setVoces(vocesTodas);
+    setVozRec(v);
+  };
+  const cambiarVoz = (i: number, cambio: Partial<VozCancion>) => setVoces(vocesTodas.map((v, k) => (k === i ? { ...v, ...cambio } : v)));
+  /** Solo la última, sin tomas (la Voz 1 se queda siempre) */
+  const quitarVoz = (i: number) => {
+    if (i < 1 || i !== vocesTodas.length - 1 || tomasCancion.some((t) => vozDe(t) === i)) return;
+    setVoces(vocesTodas.slice(0, i));
+    if (vozRec >= i) setVozRec(i - 1);
+  };
 
   // ---- El click: el pulso sale de la batería (los golpes y el compás) y del bajo (el 1) ----
   // La canción que hay ahora: si se cambia mientras se busca el pulso de otra, ese ya no vale
@@ -580,10 +625,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     soltarFichas();
     try {
       const yo = cosasProyecto?.yo;
-      const { ficha, datos, apartadas, enTrozo } = await guardarTomaGrabada(id, toma, tomasAhora.current, { capa, grupo, mia: (t) => !t.proyecto || t.proyecto.autor === yo });
+      const { ficha, datos, apartadas, enTrozo } = await guardarTomaGrabada(id, toma, tomasAhora.current, { capa, grupo, voz: vozRec, mia: (t) => !t.proyecto || t.proyecto.autor === yo });
       if (idVivo.current !== id) return { enGrupo: false, grupo: grupoDeToma(ficha), enTrozo: false, aviso: null };
       for (const a of apartadas) rep.current?.quitarToma(a);
-      if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
+      if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha) });
       ponerTomas([...tomasAhora.current.map((t) => (apartadas.includes(t.id) ? { ...t, aparte: true } : t)), ficha]);
       // Solo un trozo: «Lo mejor» con ella en lo que grabaste (si no se puede, se queda guardada aparte en su carpeta)
       const motivo = enTrozo && ficha.grupo ? await entrarEnTrozo(ficha.grupo, ficha) : null;
@@ -620,7 +665,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     const elegida = lista.find((x) => x.id === idToma);
     if (!elegida) return null;
     for (const a of apartadas) rep.current?.quitarToma(a);
-    rep.current?.ponerToma({ id: idToma, datos, desde: elegida.desde, ganancia: gananciaDeToma(elegida) });
+    rep.current?.ponerToma({ id: idToma, datos, desde: elegida.desde, ganancia: gananciaDeToma(elegida), voz: vozDe(elegida) });
     soltarFichas();
     ponerTomas(lista);
     apuntarFichas(lista);
@@ -670,6 +715,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     soltarFichas();
     const ficha: TomaCancion = {
       ...fichaLoMejor(idNuevo(), grupo, Math.max(0, desde + (antes ? corridaDe(antes) : 0)), datos.length >> 1, trozos, antes),
+      // (en la voz de su carpeta)
+      ...(g.length && vozDe(g[0]) > 0 ? { voz: vozDe(g[0]) } : {}),
       igualado: igualar,
       ...(sonar ? {} : { aparte: antes?.aparte }),
     };
@@ -684,7 +731,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     if (antes) await borrarTomaCancion(id, antes.id).catch(() => undefined);
     if (idVivo.current !== id) return null;
     for (const t of tomasAhora.current) if (apartar(t) || t.id === antes?.id) rep.current?.quitarToma(t.id);
-    if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
+    if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha) });
     ponerTomas([...tomasAhora.current.filter((t) => t.id !== antes?.id).map((t) => (apartar(t) ? { ...t, aparte: true } : t)), ficha]);
     return null;
   };
@@ -760,7 +807,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     await guardarTomaCancion(id, ficha, audio);
     if (idVivo.current !== id) return;
     rep.current?.quitarToma(ficha.id);
-    if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
+    if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha) });
     // (si se había borrado, vuelve a la lista)
     const ya = tomasAhora.current.some((t) => t.id === ficha.id);
     const lista = ya ? tomasAhora.current.map((t) => (t.id === ficha.id ? ficha : t)) : [...tomasAhora.current, ficha];
@@ -1195,7 +1242,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         soltarFichas();
         await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), MAX_TOMAS_CANCION);
         if (idVivo.current !== id) return;
-        rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha) });
+        rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha) });
         ponerTomas([...tomasAhora.current, ficha]);
       } catch {
         /* esa no ha llegado: se prueba otra vez la próxima vez que se lea el proyecto */
@@ -1376,7 +1423,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const prepararMezcla = async () => {
     setGuardado({ estado: "preparando" });
     try {
-      const { blob, formato: salio, aviso } = await mezclarCancion(cancion, efectivas, undefined, leerFormato(), (hecho) => setGuardado({ estado: "preparando", pct: Math.round(hecho * 100) }));
+      const {
+        blob,
+        formato: salio,
+        aviso,
+      } = await mezclarCancion(cancion, efectivas, undefined, leerFormato(), (hecho) => setGuardado({ estado: "preparando", pct: Math.round(hecho * 100) }), mezclaVoces(vocesTodas));
       const archivo = nombreArchivo({ ...cancion, nombre }, efectivas, salio);
       if (esMovil()) {
         // En el móvil el menú de compartir necesita un toque nuevo.
@@ -1466,6 +1517,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     tomas: {
       lista: tomasCancion,
       tope: MAX_TOMAS_CANCION,
+      voces: vocesTodas,
+      vozRec,
+      onVozRec: elegirVozRec,
       grabar: grabarToma,
       elegir: (idToma: string) => sonarToma(idToma, true),
       tambien: (idToma: string) => sonarToma(idToma, false),
@@ -1490,7 +1544,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       proyecto: conSala && cosasProyecto ? { yo: cosasProyecto.yo, dueno: cosasProyecto.dueno, compartir: compartirTomaAnadida, sinSitio } : undefined,
     },
     mezclaConToma: async (toma: Toma, formato: Formato, alProgreso?: (hecho: number) => void) => {
-      const a = await mezclarCancion(cancion, efectivas, { muestras: tomaA(toma, FRECUENCIA), desde: (toma.desde ?? 0) * FRECUENCIA }, formato, alProgreso);
+      const a = await mezclarCancion(cancion, efectivas, { muestras: tomaA(toma, FRECUENCIA), desde: (toma.desde ?? 0) * FRECUENCIA }, formato, alProgreso, mezclaVoces(vocesTodas));
       return { ...a, nombre: nombreArchivo({ ...cancion, nombre }, efectivas, a.formato).replace(/\.(\w+)$/, " + mi toma.$1") };
     },
     aplicar: (i, a) => rep.current?.aplicarPista(i, a),
@@ -1571,6 +1625,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         inicio={inicio}
         marcaVale={marcaVale}
         onMarca={pulsarMarca}
+        voces={vocesTodas}
+        vozRec={vozRec}
+        onVozRec={elegirVozRec}
+        onVoz={cambiarVoz}
+        onQuitarVoz={quitarVoz}
         onEditar={editarToma}
         onBorrar={borrarTomaEnVista}
         deshacer={cuantosDeshacer}

@@ -1893,6 +1893,7 @@ html.con-mesa body::before {
 }
 /* La tecla del metrónomo (MetronomoMesa): un metrónomo de pirámide con su tempo debajo */
 .en-cinta .gm-tecla-metro,
+.en-cinta .gm-tecla-voz,
 .gm-sin-cancion .gm-tecla-metro {
   display: flex;
   flex-direction: column;
@@ -1902,6 +1903,7 @@ html.con-mesa body::before {
   padding: 0;
 }
 .en-cinta .gm-tecla-metro svg,
+.en-cinta .gm-tecla-voz svg,
 .gm-sin-cancion .gm-tecla-metro svg {
   width: 30px;
   height: 30px;
@@ -3479,4 +3481,26 @@ html.con-mesa body::before {
 /* «Tus tomas»: abrir la vista de pistas (tus tomas en carpetas) */
 .toma-filas {
   margin-bottom: 10px;
+}
+
+/* «¿En qué voz grabas?»: la que graba REC, con su punto rojo */
+.voz-opcion strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.voz-punto {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--texto-3);
+}
+.voz-opcion[aria-pressed="true"] {
+  border-color: var(--laton);
+  background: color-mix(in oklab, var(--laton) 10%, var(--superficie));
+}
+.voz-opcion[aria-pressed="true"] .voz-punto {
+  background: #e5484d;
+  border-color: #e5484d;
+  box-shadow: 0 0 6px rgba(229, 72, 77, 0.7);
 }

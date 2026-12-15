@@ -38,9 +38,9 @@ import { archivoDeToma, guardarArchivo } from "@/lib/pistas/exportar";
 import { leerFormato, type Formato } from "@/lib/pistas/formato";
 import SelectorFormato from "./SelectorFormato";
 import { esMovil } from "@/lib/pistas/aparato";
-import { formatoTiempo, FRECUENCIA, grupoDeToma, MAX_TOMAS_GUARDADAS, PISTAS } from "@/lib/pistas/tipos";
+import { formatoTiempo, FRECUENCIA, grupoDeToma, MAX_TOMAS_GUARDADAS, MAX_VOCES, PISTAS, vozDe } from "@/lib/pistas/tipos";
 import { guardarGrabarEncima, leerGrabarEncima, pisan, vueltasDeToma, type GrabarEncima } from "@/lib/pistas/tomas";
-import type { Marca } from "@/lib/pistas/ajustesCancion";
+import type { Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import { guardarAjustesMetronomo, leerAjustesMetronomo, Metronomo, type AjustesMetronomo } from "@/lib/metronomo";
 import { sonarAunqueEnSilencio } from "@/lib/sesionAudio";
 import { usePasoAtras } from "@/lib/atras";
@@ -65,6 +65,11 @@ export interface TomasDeCancion {
   lista: TomaCancion[];
   /** Cuántas pueden sonar a la vez */
   tope: number;
+  /** Las voces de la canción (Voz 1 a 4): cada una con sus tomas; REC graba en `vozRec` */
+  voces: VozCancion[];
+  vozRec: number;
+  /** Grabar en esa voz (si es la siguiente a la última, se añade) */
+  onVozRec: (i: number) => void;
   /** Las partes marcadas de la canción (para nombrar los grupos de tomas) */
   partes: Marca[];
   /** Guarda con la canción una toma grabada con ella (`capa`: suena con las demás aunque sea de la misma parte; `grupo`: a ese, sin mirar) */
@@ -639,6 +644,8 @@ export default function ConsolaMesa({
   const [transcurrido] = useState(() => new Posicion());
   const [tomas, setTomas] = useState<TomaGuardada[]>([]);
   const [verTomas, setVerTomas] = useState(false);
+  // «¿En qué voz grabas?» (Voz 1 a 4)
+  const [verVoces, setVerVoces] = useState(false);
   const [preparada, setPreparada] = useState<{ id: number | string; blob: Blob; nombre: string } | null>(null);
   // Al grabar otra vez sobre una toma tuya: otra toma de esa parte (calla la de antes) u otra capa (suenan las dos)
   const [encimaCambiado, setEncimaCambiado] = useState<GrabarEncima | null>(null);
@@ -808,7 +815,8 @@ export default function ConsolaMesa({
       const yo = p.tomas.proyecto?.yo;
       const trozo = bucle ? { desde: bucle.a * FRECUENCIA, frames: (bucle.b - bucle.a) * FRECUENCIA } : null;
       const ids = p.tomas.lista
-        .filter((x) => !x.aparte && !x.silencio && (!x.proyecto || x.proyecto.autor === yo) && (trozo ? pisan(x, trozo) > 0 : x.desde + x.frames > desde * FRECUENCIA))
+        // (solo las de la voz en que grabas: las otras voces siguen sonando, como un coro)
+        .filter((x) => !x.aparte && !x.silencio && vozDe(x) === p.tomas.vozRec && (!x.proyecto || x.proyecto.autor === yo) && (trozo ? pisan(x, trozo) > 0 : x.desde + x.frames > desde * FRECUENCIA))
         .map((x) => x.id);
       if (ids.length) {
         calladas.current = ids;
@@ -1825,6 +1833,14 @@ export default function ConsolaMesa({
     rec: { grabando: !!grabando || cuenta !== null, ocupado: estado === "abriendo" || !!pistas?.transporte.cargando, onPulsar: () => void pulsarRec() },
     toma: (tomas.length > 0 || anadidas.length > 0) && !grabando && cuenta === null ? () => setVerTomas(true) : null,
     filas: pistas?.tomas.filas && !grabando && cuenta === null ? pistas.tomas.filas : null,
+    voz: pistas
+      ? {
+          texto: `V${pistas.tomas.vozRec + 1}`,
+          nombre: pistas.tomas.voces[pistas.tomas.vozRec]?.nombre || `Voz ${pistas.tomas.vozRec + 1}`,
+          libre: !grabando && cuenta === null,
+          onAbrir: () => setVerVoces(true),
+        }
+      : null,
     metronomo: teclaMetro,
     onBucle: pistas ? () => setVerBucle(true) : undefined,
     onOrganizar: canciones ? () => setVerCarpetas(true) : undefined,
@@ -2223,6 +2239,65 @@ export default function ConsolaMesa({
               </button>
               <p className="toma-ayuda">
                 Sin interfaz, ponte cascos para oír la canción: si suena por el altavoz, el micrófono la graba también. Se recuerda en este aparato y se cambia en los efectos de cada entrada.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {verVoces && pistas && (
+        <div className="hoja-fondo" onClick={() => setVerVoces(false)}>
+          <div className="hoja" role="dialog" aria-modal="true" aria-label="En qué voz grabas" onClick={(e) => e.stopPropagation()}>
+            <div className="hoja-asa" aria-hidden="true" />
+            <header className="hoja-cabecera">
+              <h2>¿En qué voz grabas?</h2>
+              <button type="button" className="boton-texto" onClick={() => setVerVoces(false)}>
+                Listo
+              </button>
+            </header>
+            <div className="hoja-cuerpo modo-hoja">
+              {pistas.tomas.voces.map((v, i) => {
+                const n = pistas.tomas.lista.filter((t) => vozDe(t) === i).length;
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    className="modo-opcion voz-opcion"
+                    aria-pressed={i === pistas.tomas.vozRec}
+                    onClick={() => {
+                      pistas.tomas.onVozRec(i);
+                      setVerVoces(false);
+                      leer("REC", `Grabas en ${v.nombre || `Voz ${i + 1}`}`);
+                    }}
+                  >
+                    <strong>
+                      <span className="voz-punto" aria-hidden="true" />
+                      {v.nombre || `Voz ${i + 1}`}
+                    </strong>
+                    <span>
+                      {n === 0 ? "Sin tomas" : n === 1 ? "1 toma" : `${n} tomas`}
+                      {i === pistas.tomas.vozRec ? " · REC graba aquí" : ""}
+                    </span>
+                  </button>
+                );
+              })}
+              {pistas.tomas.voces.length < MAX_VOCES && (
+                <button
+                  type="button"
+                  className="boton-secundario ancho"
+                  onClick={() => {
+                    const i = pistas.tomas.voces.length;
+                    pistas.tomas.onVozRec(i);
+                    setVerVoces(false);
+                    leer("REC", `Grabas en Voz ${i + 1}`);
+                  }}
+                >
+                  ＋ Otra voz (Voz {pistas.tomas.voces.length + 1})
+                </button>
+              )}
+              <p className="toma-ayuda">
+                Cada voz tiene sus tomas, sus carpetas y su «Lo mejor». Grabar en una voz no calla a las demás: suenan juntas, como un coro. Su volumen y su lado se ponen en la vista de pistas,
+                tocando su nombre.
               </p>
             </div>
           </div>

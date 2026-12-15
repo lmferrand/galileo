@@ -33,6 +33,8 @@ export interface TomaCancion {
   grupo?: string;
   /** Guardada en su grupo sin sonar (no es «la buena»): ni se carga en el reproductor */
   aparte?: boolean;
+  /** En qué voz se grabó (0 = Voz 1, hasta MAX_VOCES): cada voz tiene sus tomas y sus carpetas; sin el dato, la Voz 1 */
+  voz?: number;
   /** Compartida en el proyecto de la canción (tuya) o llegada de otro músico (lib/proyectos/tomas) */
   proyecto?: { id: string; autor: string; autorNombre: string; creada: number };
   /** «Lo mejor» de su carpeta: hecha con estos trozos de las demás tomas (lib/pistas/comp) */
@@ -56,6 +58,10 @@ export interface Trozo {
 export const MAX_TOMAS_GUARDADAS = 40;
 /** Las tomas de la misma parte van juntas: el grupo de una (las de antes no tenían, cada una el suyo) */
 export const grupoDeToma = (t: TomaCancion) => t.grupo ?? t.id;
+/** Cuántas voces puede tener una canción (Voz 1 a Voz 4): cada una con sus tomas, como varias pistas de voz */
+export const MAX_VOCES = 4;
+/** La voz de una toma (0 = Voz 1) */
+export const vozDe = (t: Pick<TomaCancion, "voz">) => (typeof t.voz === "number" && t.voz >= 0 && t.voz < MAX_VOCES ? Math.floor(t.voz) : 0);
 
 export interface Cancion {
   id: string;

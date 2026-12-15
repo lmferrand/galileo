@@ -10,7 +10,7 @@
 
 import { tomaInt16, type Toma } from "../mesa/toma";
 import { guardarTomaCancion, leerAudioToma, leerCancion } from "./almacen";
-import { FRECUENCIA, grupoDeToma, type TomaCancion } from "./tipos";
+import { FRECUENCIA, grupoDeToma, vozDe, type TomaCancion } from "./tipos";
 import { crearWav, leerWav } from "./wav";
 
 /** Cuántas suenan a la vez (las apartadas de cada grupo no cuentan) */
@@ -98,7 +98,7 @@ export async function guardarTomaGrabada(
   id: string,
   toma: Toma,
   lista: TomaCancion[],
-  { capa, mia, grupo: aEse }: { capa: boolean; mia: (t: TomaCancion) => boolean; grupo?: string },
+  { capa, mia, grupo: aEse, voz = 0 }: { capa: boolean; mia: (t: TomaCancion) => boolean; grupo?: string; voz?: number },
 ): Promise<TomaLista & { apartadas: string[]; enTrozo: boolean }> {
   if (toma.desde === null) throw new Error("Esta toma se grabó sin canción: no se puede guardar con una.");
   const datos = tomaInt16(toma, FRECUENCIA);
@@ -106,7 +106,8 @@ export async function guardarTomaGrabada(
   const sitio = { desde: Math.max(0, Math.round(toma.desde * FRECUENCIA)), frames: datos.length >> 1 };
   // La tuya que suena y más se pisa con esta
   let pareja: TomaCancion | null = null;
-  if (!capa && !aEse) for (const t of lista) if (!t.aparte && mia(t) && pisan(t, sitio) >= PISAR_MINIMO && (!pareja || pisan(t, sitio) > pisan(pareja, sitio))) pareja = t;
+  // (solo en su voz: grabar en la Voz 2 no es otra toma de la Voz 1, suenan juntas)
+  if (!capa && !aEse) for (const t of lista) if (!t.aparte && mia(t) && vozDe(t) === voz && pisan(t, sitio) >= PISAR_MINIMO && (!pareja || pisan(t, sitio) > pisan(pareja, sitio))) pareja = t;
   const grupo = aEse ?? (pareja ? grupoDeToma(pareja) : null);
   // Lo que suena en esa carpeta: ¿lo tapa entera? (en un bucle, las vueltas se sustituyen, salvo si ya
   // suena «Lo mejor»: entonces cada vuelta entra en su trozo)
@@ -121,6 +122,7 @@ export async function guardarTomaGrabada(
     creada: Date.now(),
     ...(grupo ? { grupo } : {}),
     ...(enTrozo ? { aparte: true } : {}),
+    ...(voz > 0 ? { voz } : {}),
   };
   const apartar = (t: TomaCancion) => grupo !== null && !enTrozo && !t.aparte && grupoDeToma(t) === grupo;
   const apartadas = lista.filter(apartar).map((t) => t.id);

@@ -6,7 +6,7 @@
 
 import { leerPistasDeCancion } from "./cargar";
 import { gananciaDeToma, leerTomasDeCancion } from "./tomas";
-import { FRECUENCIA, PISTAS, type Cancion } from "./tipos";
+import { FRECUENCIA, PISTAS, vozDe, type Cancion } from "./tipos";
 import { crearWav } from "./wav";
 import { tomaInt16, wavDeToma, type Toma } from "../mesa/toma";
 import type { Formato } from "./formato";
@@ -82,7 +82,15 @@ export async function archivoDeToma(t: Toma, formato: Formato, alProgreso?: AlPr
  * `encima`: lo que grabaste en la Mesa (intercalado, −1 a 1, ya a FRECUENCIA), que se suma a la
  * canción desde el fotograma `desde`.
  */
-export async function mezclarCancion(cancion: Cancion, ganancias: number[], encima?: { muestras: Float32Array; desde: number }, formato: Formato = "wav", alProgreso?: AlProgreso): Promise<Archivo> {
+export async function mezclarCancion(
+  cancion: Cancion,
+  ganancias: number[],
+  encima?: { muestras: Float32Array; desde: number },
+  formato: Formato = "wav",
+  alProgreso?: AlProgreso,
+  /** Cuánto suena cada voz y a qué lado (como al escucharla: mezclaVoces) */
+  voces?: { g: number; p: number }[],
+): Promise<Archivo> {
   // Igual que al escucharla: los graves colados en otras pistas, al bajo
   const pistas = await leerPistasDeCancion(cancion);
   if (!pistas) throw new Error("No se han podido leer las pistas de la canción.");
@@ -96,11 +104,17 @@ export async function mezclarCancion(cancion: Cancion, ganancias: number[], enci
   }
   // Tus tomas añadidas, cada una desde su sitio
   for (const { ficha, datos } of (await leerTomasDeCancion(cancion.id).catch(() => null))?.suenan ?? []) {
-    const g = gananciaDeToma(ficha);
+    const vz = voces?.[vozDe(ficha)] ?? { g: 1, p: 0 };
+    const g = gananciaDeToma(ficha) * vz.g;
     if (g < 0.0001) continue;
+    const gl = g * (vz.p > 0 ? 1 - vz.p : 1);
+    const gr = g * (vz.p < 0 ? 1 + vz.p : 1);
     const ini = Math.max(0, ficha.desde) * 2;
     const n = Math.min(datos.length, suma.length - ini);
-    for (let i = 0; i < n; i++) suma[ini + i] += datos[i] * g;
+    for (let i = 0; i < n; i += 2) {
+      suma[ini + i] += datos[i] * gl;
+      suma[ini + i + 1] += datos[i + 1] * gr;
+    }
   }
   if (encima) {
     const ini = Math.max(0, Math.round(encima.desde)) * 2;

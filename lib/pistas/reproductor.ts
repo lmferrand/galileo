@@ -236,16 +236,21 @@ export class Reproductor {
 
   // ---------- Tus tomas añadidas a la canción (lib/pistas/tomas) ----------
   /** Todas de una vez, al abrir la canción (después de `cargar`). Se transfieren: dejan de valer fuera. */
-  ponerTomas(tomas: { id: string; datos: Int16Array; desde: number; ganancia: number }[]) {
+  ponerTomas(tomas: { id: string; datos: Int16Array; desde: number; ganancia: number; voz?: number }[]) {
     this.nodo?.port.postMessage(
-      { tipo: "tomas", lista: tomas.map((t) => ({ id: t.id, datos: t.datos, desde: t.desde, g: t.ganancia })) },
+      { tipo: "tomas", lista: tomas.map((t) => ({ id: t.id, datos: t.datos, desde: t.desde, g: t.ganancia, v: t.voz ?? 0 })) },
       tomas.map((t) => t.datos.buffer),
     );
   }
 
   /** Una toma más (se transfiere). */
-  ponerToma(t: { id: string; datos: Int16Array; desde: number; ganancia: number }) {
-    this.nodo?.port.postMessage({ tipo: "toma", id: t.id, datos: t.datos, desde: t.desde, g: t.ganancia }, [t.datos.buffer]);
+  ponerToma(t: { id: string; datos: Int16Array; desde: number; ganancia: number; voz?: number }) {
+    this.nodo?.port.postMessage({ tipo: "toma", id: t.id, datos: t.datos, desde: t.desde, g: t.ganancia, v: t.voz ?? 0 }, [t.datos.buffer]);
+  }
+
+  /** Cuánto suena cada voz (Voz 1 a 4) y a qué lado: sus tomas van con ella (lib/pistas/ajustesCancion, mezclaVoces) */
+  ponerVoces(voces: { g: number; p: number }[]) {
+    this.nodo?.port.postMessage({ tipo: "voces", lista: voces });
   }
 
   /** Su volumen (0 = callada). */

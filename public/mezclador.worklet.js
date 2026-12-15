@@ -25,6 +25,9 @@ const DEC = 4; // la búsqueda gruesa se hace con 1 de cada 4 muestras
 const FIFO = 8192;
 const MASCARA = FIFO - 1;
 
+/** La voz de una toma (0 a 3; sin dato, la 1.ª) */
+const voz = (v) => (typeof v === "number" && v >= 0 && v < 4 ? v | 0 : 0);
+
 const VENTANA = new Float32Array(N);
 for (let i = 0; i < N; i++) VENTANA[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
 
@@ -39,7 +42,9 @@ class MezcladorPistas extends AudioWorkletProcessor {
     this.salidaClick = conClick ? NS : -1;
     // La salida de las tomas: la última antes del click
     this.salidaTomas = conTomas && NS > 1 ? NS - 1 : -1;
-    this.tomas = []; // { id, datos, frames, desde, g, gObjetivo }
+    this.tomas = []; // { id, datos, frames, desde, g, gObjetivo, v }
+    // Las voces (Voz 1 a 4): cada toma suena con el volumen y el lado de la suya
+    this.voces = [0, 1, 2, 3].map(() => ({ l: 1, r: 1, lObjetivo: 1, rObjetivo: 1 }));
     this.segFifo = new Float32Array(FIFO); // el segundo de la canción de cada muestra que sale
     this.click = { activo: false, golpes: new Float64Array(0), uno: 0, compas: 4 };
     this.golpe = null; // cuántos golpes de la lista han pasado ya
@@ -105,11 +110,20 @@ class MezcladorPistas extends AudioWorkletProcessor {
         break;
       case "tomas":
         // Todas de una vez (al abrir la canción)
-        this.tomas = (m.lista || []).map((t) => ({ id: t.id, datos: t.datos, frames: t.datos.length >> 1, desde: t.desde, g: t.g, gObjetivo: t.g }));
+        this.tomas = (m.lista || []).map((t) => ({ id: t.id, datos: t.datos, frames: t.datos.length >> 1, desde: t.desde, g: t.g, gObjetivo: t.g, v: voz(t.v) }));
+        break;
+      case "voces":
+        // Cuánto suena cada voz (g) y a qué lado (p, de −1 a 1)
+        (m.lista || []).slice(0, 4).forEach((x, i) => {
+          const g = Math.max(0, Number(x.g) || 0);
+          const p = Math.max(-1, Math.min(1, Number(x.p) || 0));
+          this.voces[i].lObjetivo = g * (p > 0 ? 1 - p : 1);
+          this.voces[i].rObjetivo = g * (p < 0 ? 1 + p : 1);
+        });
         break;
       case "toma": {
         // Una más (o la misma, cambiada)
-        const nueva = { id: m.id, datos: m.datos, frames: m.datos.length >> 1, desde: m.desde, g: m.g, gObjetivo: m.g };
+        const nueva = { id: m.id, datos: m.datos, frames: m.datos.length >> 1, desde: m.desde, g: m.g, gObjetivo: m.g, v: voz(m.v) };
         this.tomas = [...this.tomas.filter((t) => t.id !== m.id), nueva];
         break;
       }
@@ -222,21 +236,23 @@ class MezcladorPistas extends AudioWorkletProcessor {
         const ts = this.tomas;
         for (let j = 0; j < ts.length; j++) {
           const t = ts[j];
-          if (t.g < 0.0001) continue;
+          const vz = this.voces[t.v];
+          if (t.g < 0.0001 || (vz.l < 0.0001 && vz.r < 0.0001)) continue;
           const dt = t.datos;
           const Ft = t.frames;
           const d0 = t.desde;
           // ¿Cae algo de ella en este trozo?
           if ((n0 + (cuantos - 1) * r) * paso - d0 < 0 || n0 * paso - d0 >= Ft - 1) continue;
-          const kt = t.g / 32768;
+          const kl = (t.g * vz.l) / 32768;
+          const kr = (t.g * vz.r) / 32768;
           for (let i = 0; i < cuantos; i++) {
             const p = (n0 + i * r) * paso - d0;
             if (p >= 0 && p < Ft - 1) {
               const q = p | 0;
               const f = p - q;
               const a = q * 2;
-              TL[i] += kt * (dt[a] + (dt[a + 2] - dt[a]) * f);
-              TR[i] += kt * (dt[a + 1] + (dt[a + 3] - dt[a + 1]) * f);
+              TL[i] += kl * (dt[a] + (dt[a + 2] - dt[a]) * f);
+              TR[i] += kr * (dt[a + 1] + (dt[a + 3] - dt[a + 1]) * f);
             }
           }
         }
@@ -344,6 +360,10 @@ class MezcladorPistas extends AudioWorkletProcessor {
   generar() {
     for (let s = 0; s < 8; s++) this.g[s] += (this.gObjetivo[s] - this.g[s]) * 0.6;
     for (let j = 0; j < this.tomas.length; j++) this.tomas[j].g += (this.tomas[j].gObjetivo - this.tomas[j].g) * 0.6;
+    for (const vz of this.voces) {
+      vz.l += (vz.lObjetivo - vz.l) * 0.6;
+      vz.r += (vz.rObjetivo - vz.r) * 0.6;
+    }
 
     if (this.bucle && this.analisis >= this.bucle.b) {
       // Vuelta al principio del trozo: el solape funde el final con el inicio.

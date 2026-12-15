@@ -204,6 +204,8 @@ interface Props {
   toma: (() => void) | null;
   /** La vista de pistas (tus tomas en carpetas, como en un estudio), encima de la Mesa */
   filas?: (() => void) | null;
+  /** En qué voz graba REC (Voz 1 a 4): la tecla la dice y abre la lista de voces */
+  voz?: { texto: string; nombre: string; libre: boolean; onAbrir: () => void } | null;
   /** Las canciones para el selector de la placa (sin ellas, mientras se leen: «Sin cinta») */
   canciones?: CancionesPlaca;
   /** La lente de la rueda dentada de la placa: organizar las carpetas */
@@ -224,7 +226,7 @@ interface Props {
   quieta?: boolean;
 }
 
-export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, toma, filas, canciones, metronomo, onOrganizar, alLeer, onBucle, alAcercarPlaca, quieta = false }: Props) {
+export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, toma, filas, voz, canciones, metronomo, onOrganizar, alLeer, onBucle, alAcercarPlaca, quieta = false }: Props) {
   // (quieta: todo lo que sigue a la canción mira una posición que no cambia)
   const t = quieta && tVivo ? { ...tVivo, posicion: PARADA } : tVivo;
   // Al ir atrás o adelante, las bobinas corren un momento
@@ -257,6 +259,17 @@ export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, 
         <rect x="8.5" y="9.9" width="13" height="4.2" rx="1.2" />
         <rect x="4.5" y="15.8" width="9" height="4.2" rx="1.2" />
       </svg>
+    </button>
+  ) : null;
+  // La voz en que graba REC: un micro con su número debajo (V1 a V4)
+  const teclaVoz: ReactNode = voz ? (
+    <button type="button" className="tecla pc-tecla gm-tecla-voz" onClick={voz.onAbrir} disabled={!voz.libre} aria-label={`Grabas en ${voz.nombre}: toca para elegir otra voz`}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="9" y="2.5" width="6" height="11" rx="3" />
+        <path d="M5.5 11a6.5 6.5 0 0 0 13 0" />
+        <path d="M12 17.5V21" />
+      </svg>
+      <span className="gm-metro-bpm">{voz.texto}</span>
     </button>
   ) : null;
   // El metrónomo: un metrónomo de pirámide con su tempo debajo, junto a las teclas de la pantalla
@@ -369,6 +382,7 @@ export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, 
               extra={
                 <>
                   {teclaMetro}
+                  {teclaVoz}
                   {teclaToma}
                   {teclaFilas}
                 </>

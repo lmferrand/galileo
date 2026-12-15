@@ -3575,3 +3575,80 @@ button.sala-fila:focus-visible {
     box-shadow: 0 0 0 2px var(--laton-claro);
   }
 }
+
+/* Las voces (Voz 1 a 4): la cabecera de cada una, con el punto rojo en la que graba REC */
+.vp-voz-hueco,
+.vp-carril-voz,
+.vp-anadir-hueco,
+.vp-carril-anadir {
+  height: 40px;
+  border-bottom: 1px solid var(--linea);
+}
+.vp-voz-hueco,
+.vp-carril-voz {
+  background: color-mix(in oklab, var(--laton) 9%, transparent);
+}
+.vp-carril-voz.rec {
+  background: color-mix(in oklab, #e5484d 7%, transparent);
+}
+.vp-voz-hueco.elegida {
+  box-shadow: inset 3px 0 0 var(--laton);
+}
+.vp-voz-hueco .vp-nombre,
+.vp-anadir-hueco .vp-nombre {
+  height: 100%;
+}
+.vp-voz span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--laton-claro);
+  font-weight: 800;
+}
+.vp-voz-punto {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--texto-3);
+}
+.vp-voz.rec .vp-voz-punto {
+  background: #e5484d;
+  border-color: #e5484d;
+  box-shadow: 0 0 6px rgba(229, 72, 77, 0.7);
+}
+.vp-voz.rec small {
+  color: #e5484d;
+}
+.vp-anadir-voz span {
+  color: var(--texto-2);
+}
+.vp-voz-mando {
+  display: grid;
+  grid-template-columns: 64px 1fr auto;
+  align-items: center;
+  gap: 10px;
+}
+.vp-voz-mando > span {
+  color: var(--texto-2);
+  font-size: 13px;
+  font-weight: 700;
+}
+.vp-voz-mando output {
+  min-width: 96px;
+  text-align: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--texto-2);
+}
+.vp-voz-texto {
+  grid-column: 2 / 4;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--linea);
+  border-radius: 8px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+}

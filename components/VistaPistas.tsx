@@ -9,11 +9,12 @@
 // Arrastrar una carpeta (o una toma suelta) la hace entrar antes o después. Tocar la regla o una pista
 // lleva la canción ahí. Una toma elegida se edita (lib/pistas/editar): sus bordes se arrastran para
 // recortarla, «✂ Cortar aquí» la parte en la línea, tocando dentro se elige un trozo y se borra; y
-// todo se puede deshacer.
+// todo se puede deshacer. Las tomas van por voces (Voz 1 a 4, como varias pistas de voz): cada voz con
+// su cabecera (tocándola: grabar en ella, su volumen, su lado, callarla) y, debajo, sus carpetas.
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
-import { formatoTiempo, FRECUENCIA, grupoDeToma, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
-import type { Marca } from "@/lib/pistas/ajustesCancion";
+import { formatoTiempo, FRECUENCIA, grupoDeToma, MAX_VOCES, vozDe, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
+import type { Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import type { Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
 import { MINIMO, piezasDe, type Edicion } from "@/lib/pistas/editar";
@@ -65,8 +66,20 @@ interface Props {
   marcaVale: boolean;
   /** ⚑: la marca donde está la línea (si ya está ahí, se quita); devuelve la que queda */
   onMarca: () => number | null;
+  /** Las voces de la canción (Voz 1 a 4): cada una con sus tomas */
+  voces: VozCancion[];
+  /** En qué voz graba REC */
+  vozRec: number;
+  /** Grabar en esa voz (si es la siguiente a la última, se añade) */
+  onVozRec: (i: number) => void;
+  onVoz: (i: number, cambio: Partial<VozCancion>) => void;
+  /** Quitar la última voz, si no tiene tomas */
+  onQuitarVoz: (i: number) => void;
   onCerrar: () => void;
 }
+
+/** «Centro», «Izquierda 40 %»… */
+const ladoDe = (p: number) => (Math.abs(p) < 0.03 ? "Centro" : `${p < 0 ? "Izquierda" : "Derecha"} ${Math.round(Math.abs(p) * 100)} %`);
 
 /** Para guardar la onda de cada versión de una toma (al editarla cambia) */
 const claveOnda = (t: TomaCancion) => `${t.id}:${t.ver ?? ""}`;
@@ -193,6 +206,11 @@ export default function VistaPistas({
   onBorrar,
   deshacer,
   onDeshacer,
+  voces,
+  vozRec,
+  onVozRec,
+  onVoz,
+  onQuitarVoz,
   onCerrar,
 }: Props) {
   // (por encima de todo lo de la Mesa: se puede abrir encima de ella)
@@ -280,7 +298,8 @@ export default function VistaPistas({
       }
     }
     for (const g of grupos) g.sort((a, b) => a.creada - b.creada);
-    grupos.sort((a, b) => Math.min(...a.map((t) => t.desde)) - Math.min(...b.map((t) => t.desde)));
+    // (por voces: primero las de la Voz 1; en cada voz, por dónde empiezan)
+    grupos.sort((a, b) => vozDe(a[0]) - vozDe(b[0]) || Math.min(...a.map((t) => t.desde)) - Math.min(...b.map((t) => t.desde)));
   }
   const [abiertos, setAbiertos] = useState<Set<string>>(() => new Set());
   const abrirCarpeta = (g: string, abrir?: boolean) =>
@@ -303,6 +322,17 @@ export default function VistaPistas({
   const [recorte, setRecorte] = useState<{ id: string; ini: number; fin: number } | null>(null);
   const [editando, setEditando] = useState(false);
   const [nota, setNota] = useState<string | null>(null);
+  // La voz de la que se ven los mandos abajo (mientras no se elija una toma: `con` es la elegida de entonces)
+  const [vozElegida, setVozElegida] = useState<{ v: number; con: typeof elegida } | null>(null);
+  const vozSel = vozElegida && vozElegida.con === elegida && vozElegida.v < voces.length ? vozElegida.v : null;
+  const elegirVoz = (v: number) => {
+    setElegida(null);
+    setAviso(null);
+    setNota(null);
+    setVozElegida({ v, con: null });
+  };
+  const tomasDeVoz = (v: number) => tomas.filter((t) => vozDe(t) === v && !t.trozos).length;
+  const nombreVoz = (v: number) => voces[v]?.nombre.trim() || `Voz ${v + 1}`;
   const tomaSel = elegida ? (tomas.find((t) => t.id === elegida.id) ?? null) : null;
   const piezaSel = pieza && tomaSel && !elegida?.carpeta && pieza.id === tomaSel.id && piezasDe(tomaSel).some((x) => x.ini === pieza.ini && x.fin === pieza.fin) ? pieza : null;
   /** La elegida se puede editar (no una carpeta entera ni «Lo mejor», que se hace con trozos de las demás) */
@@ -621,6 +651,13 @@ export default function VistaPistas({
     }
   }
 
+  // Cada voz con su cabecera (aunque no tenga tomas: para grabar en ella) y, debajo, sus carpetas
+  const filas: (FilaTomas | { clave: string; voz: number })[] = [];
+  for (let v = 0; v < voces.length; v++) {
+    filas.push({ clave: `voz:${v}`, voz: v });
+    for (const f of filasTomas) if (vozDe(f.toma) === v) filas.push(f);
+  }
+
   // Lo que dice el pie de la elegida (o de la carpeta entera)
   const lasDelPie = carpetaSel.length ? carpetaSel : tomaSel ? [tomaSel] : [];
   const movidas = lasDelPie.filter((t) => t.movida);
@@ -704,12 +741,45 @@ export default function VistaPistas({
               <span>{p.nombre}</span>
             </button>
           ))}
-          {filasTomas.length > 0 && <div className="vp-separador">Tus tomas</div>}
-          {filasTomas.map((f) => (
-            <div key={f.clave} className={`vp-nombre-hueco${f.dentro ? " en-carpeta" : ""}`}>
-              {f.nombre}
+          {filas.map((f) =>
+            "voz" in f ? (
+              <div key={f.clave} className={`vp-voz-hueco${vozSel === f.voz ? " elegida" : ""}`}>
+                <button
+                  type="button"
+                  className={`vp-nombre vp-voz${vozRec === f.voz ? " rec" : ""}${voces[f.voz].silencio ? " apagada" : ""}`}
+                  onClick={() => elegirVoz(f.voz)}
+                  aria-label={`${nombreVoz(f.voz)}${vozRec === f.voz ? ", REC graba aquí" : ""}: toca para grabar en ella, su volumen y su lado`}
+                >
+                  <span>
+                    <i className="vp-voz-punto" aria-hidden="true" />
+                    {nombreVoz(f.voz)}
+                  </span>
+                  <small>{vozRec === f.voz ? "REC graba aquí" : tomasDeVoz(f.voz) === 1 ? "1 toma" : `${tomasDeVoz(f.voz)} tomas`}</small>
+                </button>
+              </div>
+            ) : (
+              <div key={f.clave} className={`vp-nombre-hueco${f.dentro ? " en-carpeta" : ""}`}>
+                {f.nombre}
+              </div>
+            ),
+          )}
+          {voces.length < MAX_VOCES && (
+            <div className="vp-anadir-hueco">
+              <button
+                type="button"
+                className="vp-nombre vp-anadir-voz"
+                onClick={() => {
+                  const v = voces.length;
+                  onVozRec(v);
+                  setElegida(null);
+                  setNota(null);
+                  setVozElegida({ v, con: null });
+                }}
+              >
+                <span>＋ Otra voz</span>
+              </button>
             </div>
-          ))}
+          )}
         </div>
 
         <div className="vp-carriles" ref={carriles}>
@@ -731,22 +801,26 @@ export default function VistaPistas({
                 {p.onda && <Onda onda={p.onda} />}
               </div>
             ))}
-            {filasTomas.length > 0 && <div className="vp-separador" />}
-            {filasTomas.map((f) => (
-              <div key={f.clave} className={`vp-carril vp-carril-tomas${f.dentro ? " en-carpeta" : ""}${f.aparte ? " aparte" : ""}`}>
-                {bloque(f.toma, f.como)}
-                {f.cogido?.map((z) => (
-                  <div key={z.desde} className="vp-cogido" style={{ left: (z.desde / FRECUENCIA) * pxs, width: Math.max(2, ((z.hasta - z.desde) / FRECUENCIA) * pxs) }} aria-hidden="true" />
-                ))}
-                {barrido?.toma === f.toma.id && f.dentro && (
-                  <div
-                    className="vp-barrido"
-                    style={{ left: (Math.min(barrido.de, barrido.a) / FRECUENCIA) * pxs, width: Math.max(2, (Math.abs(barrido.a - barrido.de) / FRECUENCIA) * pxs) }}
-                    aria-hidden="true"
-                  />
-                )}
-              </div>
-            ))}
+            {filas.map((f) =>
+              "voz" in f ? (
+                <div key={f.clave} className={`vp-carril-voz${vozRec === f.voz ? " rec" : ""}`} aria-hidden="true" />
+              ) : (
+                <div key={f.clave} className={`vp-carril vp-carril-tomas${f.dentro ? " en-carpeta" : ""}${f.aparte ? " aparte" : ""}`}>
+                  {bloque(f.toma, f.como)}
+                  {f.cogido?.map((z) => (
+                    <div key={z.desde} className="vp-cogido" style={{ left: (z.desde / FRECUENCIA) * pxs, width: Math.max(2, ((z.hasta - z.desde) / FRECUENCIA) * pxs) }} aria-hidden="true" />
+                  ))}
+                  {barrido?.toma === f.toma.id && f.dentro && (
+                    <div
+                      className="vp-barrido"
+                      style={{ left: (Math.min(barrido.de, barrido.a) / FRECUENCIA) * pxs, width: Math.max(2, (Math.abs(barrido.a - barrido.de) / FRECUENCIA) * pxs) }}
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
+              ),
+            )}
+            {voces.length < MAX_VOCES && <div className="vp-carril-anadir" aria-hidden="true" />}
             {inicio !== null && (
               <div className={`vp-marca${marcaVale ? "" : " apagada"}`} style={{ left: inicio * pxs }} aria-hidden="true">
                 <span>⚑ {formatoTiempo(inicio)}</span>
@@ -844,6 +918,71 @@ export default function VistaPistas({
             ) : tomaSel.trozos ? (
               <p className="vp-ayuda">Para cambiar «Lo mejor», pasa el dedo por las tomas de su carpeta; toca un trozo iluminado para quitarlo.</p>
             ) : null}
+          </>
+        ) : vozSel !== null ? (
+          <>
+            <p>
+              <b>{nombreVoz(vozSel)}</b> · {tomasDeVoz(vozSel) === 1 ? "1 toma" : `${tomasDeVoz(vozSel)} tomas`}
+              {vozRec === vozSel ? " · REC graba aquí" : ""}
+            </p>
+            <div className="vp-pie-botones">
+              {vozRec !== vozSel && (
+                <button type="button" className="boton-principal" onClick={() => onVozRec(vozSel)}>
+                  ● Grabar en esta voz
+                </button>
+              )}
+              <button type="button" className="boton-secundario" aria-pressed={voces[vozSel].silencio} onClick={() => onVoz(vozSel, { silencio: !voces[vozSel].silencio })}>
+                {voces[vozSel].silencio ? "Callada" : "Suena"}
+              </button>
+              {vozSel > 0 && vozSel === voces.length - 1 && tomasDeVoz(vozSel) === 0 && !tomas.some((t) => vozDe(t) === vozSel) && (
+                <button
+                  type="button"
+                  className="boton-texto vp-borrar"
+                  onClick={() => {
+                    onQuitarVoz(vozSel);
+                    setVozElegida(null);
+                  }}
+                >
+                  Quitar esta voz
+                </button>
+              )}
+            </div>
+            <label className="vp-voz-mando">
+              <span>Nombre</span>
+              <input type="text" className="vp-voz-texto" value={voces[vozSel].nombre} maxLength={20} placeholder={`Voz ${vozSel + 1}`} onChange={(e) => onVoz(vozSel, { nombre: e.target.value })} />
+            </label>
+            <label className="vp-voz-mando">
+              <span>Volumen</span>
+              <input
+                type="range"
+                className="metro-barra"
+                min={0}
+                max={1.5}
+                step={0.01}
+                value={voces[vozSel].volumen}
+                onChange={(e) => onVoz(vozSel, { volumen: Number(e.target.value) })}
+                aria-valuetext={`${Math.round(voces[vozSel].volumen * 100)} %`}
+              />
+              <output>{Math.round(voces[vozSel].volumen * 100)} %</output>
+            </label>
+            <label className="vp-voz-mando">
+              <span>Lado</span>
+              <input
+                type="range"
+                className="metro-barra"
+                min={-1}
+                max={1}
+                step={0.05}
+                value={voces[vozSel].pan}
+                onChange={(e) => {
+                  const p = Number(e.target.value);
+                  onVoz(vozSel, { pan: Math.abs(p) < 0.03 ? 0 : p });
+                }}
+                aria-valuetext={ladoDe(voces[vozSel].pan)}
+              />
+              <output>{ladoDe(voces[vozSel].pan)}</output>
+            </label>
+            <p className="vp-ayuda">Cada voz tiene sus tomas y su «Lo mejor». Grabar en una voz no calla a las demás: suenan juntas, como un coro.</p>
           </>
         ) : (
           <>
