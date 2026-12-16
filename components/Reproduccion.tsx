@@ -201,6 +201,7 @@ function BarraTiempo({ posicion, duracion, cargando, onIr }: { posicion: Posicio
     <input
       type="range"
       className="barra-tiempo"
+      data-sin-lupa
       min={0}
       max={duracion}
       step={0.1}

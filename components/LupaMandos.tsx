@@ -5,9 +5,11 @@
 // Con un toque se queda abierta y se maneja en ella: la rueda se gira en círculo con el dedo, como una
 // de verdad, y el fader tiene un recorrido largo. − y + mueven un paso, dos toques lo dejan en su
 // valor de serie. Se cierra tocando fuera, con ✕ o con Esc.
+// También las barras deslizantes de siempre (volumen de cada pista, Corrección, voces…): con el dedo
+// van igual que los mandos (no saltan, el doble de finas) y con un toque se quedan como un fader tumbado.
 
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
-import { cerrarLupa, lupaAbierta, ponerLupaActiva, suscribir, useLupaActiva, type Lupa } from "@/lib/lupa";
+import { abrirLupa, cerrarLupa, fijarLupa, lupaAbierta, lupaActiva, ponerLupaActiva, refrescarLupa, suscribir, useLupaActiva, type Lupa } from "@/lib/lupa";
 import { ajustarMando, DOS_TOQUES_MS, type PropsMando } from "./MandosMesa";
 
 const nada = () => null;
@@ -84,7 +86,121 @@ function useDosToques(p: PropsMando) {
 
 export default function LupaMandos() {
   const l = useSyncExternalStore(suscribir, lupaAbierta, nada);
+  useEffect(() => vigilarDeslizadores(), []);
   return l ? <Ventana key={l.id} l={l} /> : null;
+}
+
+/** Las barras deslizantes (input range) que no quieren lupa llevan data-sin-lupa */
+const esDeslizador = (t: EventTarget | null): t is HTMLInputElement => t instanceof HTMLInputElement && t.type === "range" && !t.disabled && !t.closest("[data-sin-lupa], .lupa");
+
+const ids = new WeakMap<HTMLInputElement, string>();
+let siguiente = 0;
+const idDe = (el: HTMLInputElement) => {
+  let id = ids.get(el);
+  if (!id) ids.set(el, (id = `barra-${++siguiente}`));
+  return id;
+};
+
+/** Su nombre: aria-label o el texto de su etiqueta */
+function nombreDe(el: HTMLInputElement) {
+  // (en una etiqueta con nombre largo y corto, el largo: el primero)
+  let span = el.closest("label")?.querySelector("span");
+  while (span?.firstElementChild instanceof HTMLSpanElement) span = span.firstElementChild;
+  const etiqueta = el.getAttribute("aria-label") ?? span?.textContent ?? el.labels?.[0]?.textContent;
+  return etiqueta?.trim() || "Mando";
+}
+
+/** Lo que enseña: su aria-valuetext, su <output> o el número (de 0 a 1, en %) */
+function textoDe(el: HTMLInputElement, v: number) {
+  const texto = el.getAttribute("aria-valuetext") ?? el.closest("label")?.querySelector("output")?.textContent;
+  if (texto) return texto;
+  if (Number(el.min || 0) === 0 && Number(el.max || 100) <= 2) return `${Math.round(v * 100)} %`;
+  const decimales = Math.min(3, (el.step.split(".")[1] ?? "").length);
+  return v.toFixed(decimales).replace(".", ",");
+}
+
+/** Mueve la barra como si la moviera el dedo: React se entera por su evento «input» */
+function ponerValor(el: HTMLInputElement, v: number) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(el, String(v));
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function mandoDe(el: HTMLInputElement, inicial: number): PropsMando {
+  const min = Number(el.min || 0);
+  const max = Number(el.max || 100);
+  const paso = el.step === "any" || !el.step ? (max - min) / 100 : Number(el.step);
+  const valor = Number(el.value);
+  return {
+    nombre: nombreDe(el),
+    valor,
+    min,
+    max,
+    paso,
+    // Dos toques: como estaba al abrir la lupa
+    porDefecto: inicial,
+    ver: () => textoDe(el, valor),
+    onCambio: (v) => {
+      if (!el.isConnected || el.disabled) {
+        cerrarLupa(idDe(el));
+        return;
+      }
+      ponerValor(el, v);
+      refrescar(el, inicial);
+    },
+  };
+}
+
+/** Tras el cambio (cuando ya se ha pintado su texto nuevo), la lupa lo enseña */
+const refrescar = (el: HTMLInputElement, inicial: number) => setTimeout(() => refrescarLupa(idDe(el), mandoDe(el, inicial)), 0);
+
+/** Con el dedo en una barra deslizante, como en los mandos: no salta a donde se toca, arrastrando va
+ * el doble de fino (desde donde estaba) y con un toque la lupa se queda */
+function vigilarDeslizadores() {
+  let toque: { el: HTMLInputElement; x: number; y: number; id: number; inicial: number; ancho: number; movido: boolean } | null = null;
+  // Que la barra no se mueva sola con el dedo (en Chrome salta a donde se toca): la mueve esto
+  const alTocar = (e: TouchEvent) => {
+    if (esDeslizador(e.target) && lupaActiva()) e.preventDefault();
+  };
+  const alPoner = (e: globalThis.PointerEvent) => {
+    if (e.pointerType === "mouse" || !esDeslizador(e.target) || !lupaActiva()) return;
+    const el = e.target;
+    const r = el.getBoundingClientRect();
+    const inicial = Number(el.value);
+    toque = { el, x: e.clientX, y: e.clientY, id: e.pointerId, inicial, ancho: Math.max(40, r.width), movido: false };
+    // Centrada donde está el dedo (las barras son largas)
+    abrirLupa({ id: idDe(el), p: mandoDe(el, inicial), forma: "fader-x", color: "plata", caja: { x: e.clientX - 20, y: r.top, w: 40, h: r.height }, fija: false });
+  };
+  const alMover = (e: globalThis.PointerEvent) => {
+    const t = toque;
+    if (!t || e.pointerId !== t.id) return;
+    const dx = e.clientX - t.x;
+    if (!t.movido && Math.abs(dx) < 4) return;
+    t.movido = true;
+    const p = mandoDe(t.el, t.inicial);
+    const v = ajustarMando(p, t.inicial + (dx / t.ancho) * (p.max - p.min) * 0.5);
+    if (v !== p.valor) ponerValor(t.el, v);
+    refrescar(t.el, t.inicial);
+  };
+  const alLevantar = (e: globalThis.PointerEvent) => {
+    const t = toque;
+    if (!t || e.pointerId !== t.id) return;
+    toque = null;
+    if (e.type === "pointerup" && !t.movido) fijarLupa(idDe(t.el));
+    else cerrarLupa(idDe(t.el));
+  };
+  document.addEventListener("touchstart", alTocar, { capture: true, passive: false });
+  // (sin captura: después de que la lupa que hubiera abierta se cierre por tocar fuera)
+  document.addEventListener("pointerdown", alPoner);
+  document.addEventListener("pointermove", alMover, true);
+  document.addEventListener("pointerup", alLevantar, true);
+  document.addEventListener("pointercancel", alLevantar, true);
+  return () => {
+    document.removeEventListener("touchstart", alTocar, { capture: true });
+    document.removeEventListener("pointerdown", alPoner);
+    document.removeEventListener("pointermove", alMover, true);
+    document.removeEventListener("pointerup", alLevantar, true);
+    document.removeEventListener("pointercancel", alLevantar, true);
+  };
 }
 
 function Ventana({ l }: { l: Lupa }) {
@@ -97,7 +213,7 @@ function Ventana({ l }: { l: Lupa }) {
     if (!l.fija) return;
     const cerrar = () => cerrarLupa();
     const fuera = (e: Event) => {
-      if (!caja.current?.contains(e.target as Node)) cerrarLupa();
+      if (!caja.current?.contains(e.target as Node)) cerrarLupa(l.id);
     };
     const tecla = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") cerrarLupa();
@@ -110,7 +226,7 @@ function Ventana({ l }: { l: Lupa }) {
       window.removeEventListener("keydown", tecla);
       window.removeEventListener("resize", cerrar);
     };
-  }, [l.fija]);
+  }, [l.fija, l.id]);
 
   return (
     <div ref={caja} className={`lupa lupa-de-${l.forma}${l.fija ? " fija" : ""}`} style={sitio} role="group" aria-label={`${p.nombre}, en grande`}>
