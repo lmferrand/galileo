@@ -6,11 +6,11 @@
 // carga el codificador de internet: sin conexión no se puede y el archivo sale en WAV.
 
 import { leerPistasDeCancion } from "./cargar";
-import { leerCancion } from "./almacen";
+import { leerCancion, leerSonidoUnido } from "./almacen";
 import { clipsDeCancion, largoConClips, sumarClips } from "./clips";
 import { gananciaDeToma, leerTomasDeCancion } from "./tomas";
 import { FRECUENCIA, PISTAS, vozDe, type Cancion } from "./tipos";
-import { crearWav } from "./wav";
+import { crearWav, leerWav } from "./wav";
 import { tomaInt16, wavDeToma, type Toma } from "../mesa/toma";
 import type { Formato } from "./formato";
 import { Canal } from "../mesa/mesa";
@@ -122,6 +122,15 @@ export async function mezclarCancion(
   const guardada = await leerCancion(cancion.id).catch(() => null);
   const clips = clipsDeCancion({ frames: cancion.frames, vacias: cancion.vacias, clipsPistas: guardada?.clipsPistas ?? cancion.clipsPistas });
   const clipsDe = (s: number) => clips.filter((c) => c.pista === s);
+  // (los sonidos unidos, detrás de las pistas: el clip con fuente PISTAS.length + i lee del i-ésimo)
+  const sonidos: (Int16Array | null)[] = [...pistas];
+  const unidas = guardada?.fuentesClips ?? [];
+  for (let i = 0; i < unidas.length; i++) {
+    const clave = unidas[i];
+    if (!clave || !clips.some((c) => c.fuente === PISTAS.length + i)) continue;
+    const blob = await leerSonidoUnido(cancion.id, clave).catch(() => null);
+    sonidos[PISTAS.length + i] = blob ? await leerWav(blob) : null;
+  }
   const mesaGuardada = leerAjustesMesa();
   const ajustes = leerAjustesPistas(PISTAS.length).map((a) => paraPista(conMaestros(a, mesaGuardada.maestros)));
   const canalDe = (v: number) => {
@@ -166,7 +175,7 @@ export async function mezclarCancion(
   for (let s = 0; s < IDS.length; s++) {
     const g = ganancias[s] ?? 0;
     if (g < 0.0001 || porCanal[s] || !clipsDe(s).length) continue;
-    sumarClips(L, R, clipsDe(s), pistas, g);
+    sumarClips(L, R, clipsDe(s), sonidos, g);
   }
   for (const t of tomas) if (!(t.canal >= 0 && porCanal[t.canal])) sumar(L, R, t.desde, t.datos, t.gl, t.gr);
   if (encima) {
@@ -186,7 +195,7 @@ export async function mezclarCancion(
       if (!porCanal[s]) continue;
       if (clipsDe(s).length) {
         const b = ctx.createBuffer(2, frames, FRECUENCIA);
-        sumarClips(b.getChannelData(0), b.getChannelData(1), clipsDe(s), pistas, ganancias[s]);
+        sumarClips(b.getChannelData(0), b.getChannelData(1), clipsDe(s), sonidos, ganancias[s]);
         fuentes.push({ canal: s, buffer: b, desde: 0 });
       }
       for (const t of tomas) {

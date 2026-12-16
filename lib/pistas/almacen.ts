@@ -6,7 +6,7 @@
 // lo que ya no usa ninguna toma se borra al volver a abrir la canción (limpiarAudiosSueltos), así deshacer
 // siempre encuentra lo de antes.
 
-import { fuenteDeToma, MAX_TOMAS_GUARDADAS, type Cancion, type Pista, type TomaCancion } from "./tipos";
+import { fuenteDeToma, MAX_TOMAS_GUARDADAS, PISTAS, type Cancion, type Pista, type TomaCancion } from "./tipos";
 
 const BD = "clavija-pistas";
 const VERSION = 1;
@@ -101,6 +101,39 @@ export async function leerCancion(id: string): Promise<Cancion | null> {
 }
 
 const claveToma = (id: string, toma: string) => `${id}:toma:${toma}`;
+const claveClip = (id: string, clave: string) => `${id}:clip:${clave}`;
+
+/**
+ * Un sonido unido de las pistas (al unir clips de pistas distintas): su audio y su sitio en la lista de la
+ * canción (Cancion.fuentesClips), de una vez. Devuelve su número de fuente (PISTAS.length + su sitio).
+ */
+export async function guardarSonidoUnido(id: string, clave: string, audio: Blob): Promise<number> {
+  const db = await abrir();
+  const tx = db.transaction(["canciones", "audios"], "readwrite");
+  const store = tx.objectStore("canciones");
+  const pet = store.get(id);
+  let fuente = -1;
+  pet.onsuccess = () => {
+    const cancion = pet.result as Cancion | undefined;
+    if (!cancion) return tx.abort();
+    const lista = [...(cancion.fuentesClips ?? []), clave];
+    fuente = PISTAS.length + lista.length - 1;
+    tx.objectStore("audios").put(audio, claveClip(id, clave));
+    store.put({ ...cancion, fuentesClips: lista, id });
+  };
+  await hecho(tx);
+  return fuente;
+}
+
+/** El audio de un sonido unido de las pistas */
+export async function leerSonidoUnido(id: string, clave: string): Promise<Blob | null> {
+  const db = await abrir();
+  return new Promise((ok, mal) => {
+    const pet = db.transaction("audios").objectStore("audios").get(claveClip(id, clave));
+    pet.onsuccess = () => ok((pet.result as Blob | undefined) ?? null);
+    pet.onerror = () => mal(pet.error);
+  });
+}
 
 /** Añade una toma a la canción: su audio y su ficha, de una vez. Con `tope`, falla si ya hay tantas. */
 /**
@@ -177,6 +210,20 @@ export async function limpiarAudiosSueltos(id: string): Promise<number> {
         }
       }
     };
+    // Los sonidos unidos que ya no usa ningún clip: fuera (su sitio en la lista queda vacío, para que los
+    // números de los demás no cambien)
+    const lista = cancion.fuentesClips ?? [];
+    if (lista.some(Boolean)) {
+      const enUso = new Set((cancion.clipsPistas ?? []).map((c) => c.fuente - PISTAS.length).filter((i) => i >= 0));
+      const nueva = lista.map((clave, i) => (clave && !enUso.has(i) ? null : clave));
+      nueva.forEach((clave, i) => {
+        if (!clave && lista[i]) {
+          tx.objectStore("audios").delete(claveClip(id, lista[i]!));
+          borrados++;
+        }
+      });
+      if (nueva.some((c, i) => c !== lista[i])) tx.objectStore("canciones").put({ ...cancion, fuentesClips: nueva, id });
+    }
   };
   await hecho(tx);
   return borrados;

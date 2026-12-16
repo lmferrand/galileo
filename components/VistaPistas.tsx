@@ -31,12 +31,13 @@ import {
   type TomaCancion,
   type Trozo,
 } from "@/lib/pistas/tipos";
-import { clipRecortado, idClip, limitarBorde, MINIMO_CLIP, tomaRecortada } from "@/lib/pistas/clips";
+import { clipRecortado, idClip, limitarBorde, tomaRecortada } from "@/lib/pistas/clips";
 import { idNuevo } from "@/lib/pistas/tomas";
+import { aislarClips, aislarTomas, copiaDeToma, cortesIguales, juntarClips, MIN_TROZO, moverRango, partesIguales, partirClipsEn, quitarRango, type Rango } from "@/lib/pistas/rango";
 import type { ClickCancion, Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
-import { piezasDe, trozoMovido, type Edicion } from "@/lib/pistas/editar";
+import { conCorte, piezasDe, trozoMovido, type Edicion } from "@/lib/pistas/editar";
 import { ONDA_DETALLE_POR_SEGUNDO, ONDA_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
 import { nombreAfinada, nombreTonalidad, type Modo as ModoEscala, type Tonalidad } from "@/lib/pistas/afinarVoz";
 import { esCopiaAlRitmo, puntosRejilla, REJILLAS, type Rejilla } from "@/lib/pistas/alRitmo";
@@ -75,6 +76,8 @@ interface Props {
   ondasFuentes: (Ondas | null)[];
   /** Lo que dura el sonido de las pistas (fotogramas): hasta dónde se puede sacar el borde de un clip */
   framesPistas: number;
+  /** Lo que dura cada sonido unido (la fuente PISTAS.length + i de los clips) */
+  framesUnidas: number[];
   /** Un cambio de clips o tomas (mover, copiar, recortar, borrar…), de una vez y en un solo paso que se puede deshacer; el motivo si no se puede */
   onCambiar: (c: { tomas?: TomaCancion[]; clips?: ClipPista[] }) => Promise<string | null>;
   posicion: Posicion;
@@ -124,6 +127,8 @@ interface Props {
   deshacer: number;
   rehacer: number;
   onDeshacer: () => Promise<string | null>;
+  /** Une en un sonido nuevo (J) clips de una fila que no se pueden juntar sin más, o tomas sueltas de una voz */
+  onUnir: (c: { clips?: string[]; tomas?: string[] }) => Promise<string | null>;
   onRehacer: () => Promise<string | null>;
   /** La marca de inicio (⚑, en segundos): el espacio toca desde ella y, al parar, vuelve; null = sin marca */
   inicio: number | null;
@@ -565,7 +570,7 @@ interface Grupo {
   prohibido: string | null;
 }
 /** Las herramientas, como en un estudio: mover (la mano), cortar (la tijera) y elegir lo mejor de cada toma */
-type Herramienta = "mover" | "cortar" | "mejor";
+type Herramienta = "mover" | "cortar" | "rango" | "mejor";
 /** Un bloque: `ts`, lo que se mueve con él (la carpeta entera o él solo) */
 interface ComoBloque {
   ts: TomaCancion[];
@@ -599,6 +604,7 @@ export default function VistaPistas({
   clips,
   ondasFuentes,
   framesPistas,
+  framesUnidas,
   onCambiar,
   posicion,
   tocando,
@@ -631,6 +637,7 @@ export default function VistaPistas({
   onBorrar,
   deshacer,
   rehacer,
+  onUnir,
   onDeshacer,
   onRehacer,
   voces,
@@ -784,6 +791,32 @@ export default function VistaPistas({
   const sinClic = useRef(false);
   /** El rectángulo para elegir varias cosas (con el ratón, desde un sitio vacío), en la pantalla */
   const [rect, setRect] = useState<{ x0: number; y0: number; x1: number; y1: number; sumar: boolean } | null>(null);
+  /** El rango marcado (herramienta Rango, o Ctrl + arrastrar): un trozo de tiempo en unas filas */
+  const [rango, setRango] = useState<Rango | null>(null);
+  /** Moviendo el rango: cuánto (fotogramas) y si sale una copia */
+  const [rangoVista, setRangoVista] = useState<{ d: number; copia: boolean } | null>(null);
+  /** Marcando, moviendo o cambiando el rango (para desplazar la vista sola cerca de los bordes) */
+  const [marcando, setMarcando] = useState(false);
+  const gestoRango = useRef<{
+    tipo: "nuevo" | "mover" | "izq" | "der";
+    x0: number;
+    y0: number;
+    scroll0: number;
+    t0: number;
+    fila0: string;
+    antes: Rango | null;
+    copia: boolean;
+    movido: boolean;
+  } | null>(null);
+  /** Lo copiado (Ctrl + C): clips y tomas, con su sitio relativo al principio de lo copiado */
+  const portapapeles = useRef<{ clips: ClipPista[]; tomas: TomaCancion[]; filaRef: number; vozRef: number } | null>(null);
+  const [hayCopiado, setHayCopiado] = useState(false);
+  /** La última fila tocada: ahí se pega lo copiado */
+  const filaActiva = useRef<string | null>(null);
+  /** Al quitar un rango y cerrar el hueco: solo en sus filas, o en todas */
+  const [ambito, setAmbito] = useState<"filas" | "todo">("filas");
+  /** La línea de la tijera bajo el puntero (se mueve sin repintar la vista) */
+  const guiaCorte = useRef<HTMLDivElement>(null);
   /** Alt pulsada: los bloques enseñan que se copian */
   const [conAlt, setConAlt] = useState(false);
   /** Dónde está el puntero mientras arrastras (para desplazar la vista sola cerca de los bordes) */
@@ -1128,6 +1161,7 @@ export default function VistaPistas({
     if (!u) return;
     const claves = sel.includes(clave) ? sel : [clave];
     if (!sel.includes(clave)) setSel([clave]);
+    setRango(null);
     const us = claves.map((k) => unidades.get(k)).filter((x): x is Unidad => !!x);
     const minimo = Math.min(...us.map((x) => Math.min(x.clip ? x.clip.inicio : Infinity, ...x.ts.map((t) => t.desde))));
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -1257,7 +1291,7 @@ export default function VistaPistas({
   const bordeEn = (a: Arrastre, x: number, libre: boolean) => {
     const t = a.clip ? null : tomas.find((y) => y.id === a.id);
     const v = a.clip
-      ? { inicio: a.clip.inicio, lectura: a.clip.lectura, largo: a.clip.largo, total: framesPistas }
+      ? { inicio: a.clip.inicio, lectura: a.clip.lectura, largo: a.clip.largo, total: totalDe(a.clip.fuente) }
       : t
         ? { inicio: t.desde, lectura: lecturaDeToma(t), largo: t.frames, total: totalDeToma(t) }
         : null;
@@ -1270,7 +1304,15 @@ export default function VistaPistas({
     return limitarBorde(a.lado, d, v);
   };
   /** El fotograma de la canción bajo el dedo */
+  /** Lo que dura el sonido de una fuente de clips (las pistas, o un sonido unido) */
+  const totalDe = (f: number) => (f < PISTAS.length ? framesPistas : (framesUnidas[f - PISTAS.length] ?? 0));
   const fotogramaEn = (a: Arrastre, x: number) => (pxs > 0 ? Math.max(0, ((x - a.lienzoX) / pxs) * FRECUENCIA) : 0);
+  /** El fotograma de la canción bajo el puntero, con el imán (`libre`: sin él, como con Mayús) */
+  const fotogramaBajo = (x: number, libre: boolean) => {
+    const izq = carriles.current?.querySelector(".vp-lienzo")?.getBoundingClientRect().left ?? 0;
+    const f = pxs > 0 ? Math.max(0, ((x - izq) / pxs) * FRECUENCIA) : 0;
+    return Math.round(rejilla.length && !libre ? alaRejilla(f) : f);
+  };
   const mover = (e: EventoPuntero<HTMLDivElement>) => {
     const a = arrastre.current;
     if (!a) return;
@@ -1319,15 +1361,24 @@ export default function VistaPistas({
       return;
     }
     // La tijera en un clip de pista: queda partido en dos justo ahí (el de la derecha sigue leyendo donde tocaba)
+    // (si el clip está entre lo elegido, se cortan todos los elegidos que cruzan ese instante; con Alt al
+    // empezar, en trozos iguales: el primero hasta donde tocas, y los demás igual de largos)
     if (a.modo === "cortar" && a.clip) {
       const c = a.clip;
-      const en = Math.round(fotogramaEn(a, e.clientX));
+      const en = fotogramaBajo(e.clientX, e.shiftKey);
       onIr(en / FRECUENCIA);
       sinClic.current = true;
-      const k = en - c.inicio;
-      if (k < MINIMO_CLIP || c.largo - k < MINIMO_CLIP) return setAviso("Ahí no se puede cortar: está muy cerca del borde.");
-      const derecha: ClipPista = { ...c, id: idClip(), inicio: en, lectura: c.lectura + k, largo: c.largo - k };
-      void onCambiar({ clips: clips.flatMap((x) => (x.id === c.id ? [{ ...x, largo: k }, derecha] : [x])) }).then((m) => m && setAviso(m));
+      const clave = `p:${c.id}`;
+      const objetivos = new Set(sel.includes(clave) ? clips.filter((x) => sel.includes(`p:${x.id}`)).map((x) => x.id) : [c.id]);
+      if (!sel.includes(clave)) setSel([clave]);
+      let lista: ClipPista[];
+      if (a.copia) {
+        const L = en - c.inicio;
+        lista = clips.flatMap((x) => (objetivos.has(x.id) ? partesIguales(x, L, idClip) : [x]));
+      } else lista = partirClipsEn(clips, en, (x) => objetivos.has(x.id), idClip).clips;
+      const partidos = lista.length - clips.length;
+      if (!partidos) return setAviso("Ahí no hay nada que cortar: justo en un borde no se corta.");
+      void onCambiar({ clips: lista }).then((m) => (m ? setAviso(m) : setNota(`${a.copia ? "Partido en trozos iguales" : "Cortado"}: ${partidos + objetivos.size} trozos. Ctrl + Z lo deshace.`)));
       return;
     }
     // La tijera: corta la toma justo donde tocas (y la línea va ahí)
@@ -1339,9 +1390,17 @@ export default function VistaPistas({
         return setNota("Corta dentro de la carpeta, en la toma que quieras.");
       }
       if (t.trozos) return setAviso("«Lo mejor» no se corta: corta las tomas de su carpeta.");
-      const en = fotogramaEn(a, e.clientX);
+      const en = fotogramaBajo(e.clientX, e.shiftKey);
       onIr(en / FRECUENCIA);
       setElegida({ id: t.id, carpeta: null });
+      if (a.copia) {
+        // (Alt: cortes iguales, el primero donde tocas)
+        let n: TomaCancion = t;
+        for (const k of cortesIguales(t.frames, en - t.desde)) n = conCorte(n, k) ?? n;
+        if (n === t) return setAviso("Ahí no se puede cortar en trozos iguales: muy cerca del borde.");
+        void onCambiar({ tomas: tomas.map((x) => (x.id === t.id ? n : x)) }).then((m) => (m ? setAviso(m) : setNota(`Cortada en ${(n.cortes?.length ?? 0) + 1} trozos iguales.`)));
+        return;
+      }
       void editar(t.id, { tipo: "cortar", en: Math.round(en - t.desde) });
       return;
     }
@@ -1354,7 +1413,7 @@ export default function VistaPistas({
       // (como un clip: el sonido no se toca; sacando el borde otra vez, vuelve lo que había)
       if (a.clip) {
         const c = a.clip;
-        void onCambiar({ clips: clips.map((x) => (x.id === c.id ? clipRecortado(x, lado, d, framesPistas) : x)) }).then((m) => m && setAviso(m));
+        void onCambiar({ clips: clips.map((x) => (x.id === c.id ? clipRecortado(x, lado, d, totalDe(x.fuente)) : x)) }).then((m) => m && setAviso(m));
         return;
       }
       const t = tomas.find((x) => x.id === a.id);
@@ -1415,6 +1474,11 @@ export default function VistaPistas({
     setBarrido(null);
     setRecorte(null);
     setRect(null);
+    const g = gestoRango.current;
+    gestoRango.current = null;
+    if (g) setRango(g.antes);
+    setRangoVista(null);
+    setMarcando(false);
   };
   /** Un cambio en una toma (recortar, cortar, borrar un trozo) o deshacer el último */
   /** `luego`: el trozo que queda elegido si sale bien (al mover uno, sigue elegido en su sitio nuevo) */
@@ -1466,7 +1530,10 @@ export default function VistaPistas({
     }
     if ((e.target as HTMLElement).closest(".vp-bloque") || pxs <= 0) return;
     // (un clic en un sitio vacío deja de elegir lo elegido)
-    if (!(e.target as HTMLElement).closest(".vp-clip, .vp-regla")) setSel([]);
+    if (!(e.target as HTMLElement).closest(".vp-clip, .vp-regla")) {
+      setSel([]);
+      setRango(null);
+    }
     const caja = e.currentTarget.getBoundingClientRect();
     onIr(Math.max(0, Math.min(duracion, (e.clientX - caja.left) / pxs)));
   };
@@ -1558,6 +1625,7 @@ export default function VistaPistas({
             // En un asa (o una esquina de abajo), se recorta ese borde. Con la tijera, se corta donde tocas.
             // Con el Puntero: Mayús + clic elige o deja de elegir; en una toma cortada, se mueve el trozo que
             // agarras; si no, se mueve lo elegido (con Alt al empezar, se copia). Con ★, se elige lo mejor
+            if (herramienta === "rango" || (e.ctrlKey && e.pointerType === "mouse")) return;
             const lado = (e.target as HTMLElement).dataset.lado;
             const en = pxs > 0 ? ((e.clientX - e.currentTarget.getBoundingClientRect().left) / pxs) * FRECUENCIA : -1;
             const piezas = !o.carpeta && !t.trozos ? piezasDe(t) : [];
@@ -1565,19 +1633,19 @@ export default function VistaPistas({
             const trozo = agarrada ?? (!o.carpeta && piezaSel?.id === t.id && en >= piezaSel.ini && en < piezaSel.fin ? { ini: piezaSel.ini, fin: piezaSel.fin } : undefined);
             const base = { id: t.id, grupo: grupoDeToma(t), toque: o.toque };
             const enCarpeta = herramienta === "mover" && o.toque === "dentro" && !t.trozos;
-            if (lado !== "izq" && lado !== "der" && herramienta === "mover" && !trozo && e.button === 0 && (o.modo === "mover" || enCarpeta)) {
-              if (e.shiftKey) {
-                setSel((ya) => (ya.includes(clave) ? ya.filter((k) => k !== clave) : [...ya, clave]));
-                return;
-              }
-              return empezarGrupo(e, clave, { ...base, carpeta: o.carpeta });
+            const conPuntero = lado !== "izq" && lado !== "der" && herramienta === "mover" && e.button === 0 && (o.modo === "mover" || enCarpeta);
+            // (Mayús al empezar: elige o deja de elegir, también en una toma cortada)
+            if (conPuntero && e.shiftKey) {
+              setSel((ya) => (ya.includes(clave) ? ya.filter((k) => k !== clave) : [...ya, clave]));
+              return;
             }
+            if (conPuntero && !trozo) return empezarGrupo(e, clave, { ...base, carpeta: o.carpeta });
             empezar(
               e,
               lado === "izq" || lado === "der"
                 ? { ...base, carpeta: null, modo: "asa", lado, frames: t.frames, ids: [t.id], desde0: [t.desde] }
                 : herramienta === "cortar"
-                  ? { ...base, carpeta: o.carpeta, modo: "cortar", ids: [t.id], desde0: [t.desde] }
+                  ? { ...base, carpeta: o.carpeta, modo: "cortar", ids: [t.id], desde0: [t.desde], copia: e.altKey }
                   : trozo
                     ? { ...base, carpeta: null, modo: "trozo", trozo, ids: [t.id], desde0: [t.desde] }
                     : { ...base, carpeta: o.carpeta, modo: o.modo, ids: o.ts.map((x) => x.id), desde0: o.ts.map((x) => x.desde) },
@@ -1651,10 +1719,10 @@ export default function VistaPistas({
   };
 
   /** El nombre de una pista (de la que sale el sonido de un clip) */
-  const nombreFuente = (f: number) => pistas.find((p) => p.id === PISTAS[f]?.id)?.nombre ?? PISTAS[f]?.nombre ?? "Pista";
+  const nombreFuente = (f: number) => (f >= PISTAS.length ? "Unido" : (pistas.find((p) => p.id === PISTAS[f]?.id)?.nombre ?? PISTAS[f]?.nombre ?? "Pista"));
   /** Un clip de una pista en su fila: se elige, se mueve (con Alt, se copia), se recorta por sus esquinas y se corta con la tijera */
   const clipVista = (c0: ClipPista) => {
-    const c = recorte?.id === c0.id ? clipRecortado(c0, recorte.lado, recorte.d, framesPistas) : c0;
+    const c = recorte?.id === c0.id ? clipRecortado(c0, recorte.lado, recorte.d, totalDe(c0.fuente)) : c0;
     const clave = `p:${c0.id}`;
     const izq = (c.inicio / FRECUENCIA) * pxs;
     const ancho = Math.max(3, (c.largo / FRECUENCIA) * pxs);
@@ -1671,10 +1739,11 @@ export default function VistaPistas({
           aria-label={`${nombreC}, de ${tiempoFino(c.inicio / FRECUENCIA)} a ${tiempoFino((c.inicio + c.largo) / FRECUENCIA)} s: arrástralo para moverlo; con Alt, para copiarlo`}
           aria-pressed={sel.includes(clave)}
           onPointerDown={(e) => {
+            if (herramienta === "rango" || (e.ctrlKey && e.pointerType === "mouse")) return;
             const lado = (e.target as HTMLElement).dataset.lado;
             const base = { id: c0.id, carpeta: null, toque: "clip" as const, grupo: "" };
             if (lado === "izq" || lado === "der") return empezar(e, { ...base, modo: "asa", lado, ids: [], desde0: [], clip: c0 });
-            if (herramienta === "cortar") return empezar(e, { ...base, modo: "cortar", ids: [], desde0: [], clip: c0 });
+            if (herramienta === "cortar") return empezar(e, { ...base, modo: "cortar", ids: [], desde0: [], clip: c0, copia: e.altKey });
             if (e.shiftKey) {
               setSel((ya) => (ya.includes(clave) ? ya.filter((k) => k !== clave) : [...ya, clave]));
               sinClic.current = true;
@@ -1807,6 +1876,9 @@ export default function VistaPistas({
     for (const c of clips) unidades.set(`p:${c.id}`, { clave: `p:${c.id}`, ts: [], quita: [], copia: null, clip: c, nombre: nombreFuente(c.fuente), ini: c.inicio, fin: c.inicio + c.largo });
   }
   const elegidas = sel.map((k) => unidades.get(k)).filter((u): u is Unidad => !!u);
+  /** De dónde a dónde va lo elegido con el Puntero */
+  const selIni = elegidas.length ? Math.min(...elegidas.map((u) => u.ini)) : 0;
+  const selFin = elegidas.length ? Math.max(...elegidas.map((u) => u.fin)) : 0;
   /** Borra lo elegido de una vez (deja su hueco); Ctrl + Z lo devuelve */
   const borrarElegido = () => {
     if (!elegidas.length) return;
@@ -1830,6 +1902,296 @@ export default function VistaPistas({
     const d = Math.max(-minimo, Math.round((ms / 1000) * FRECUENCIA));
     if (!d) return setAviso("Ya está al principio de la canción: no puede entrar antes.");
     soltarGrupo({ clave: elegidas[0].clave, claves: elegidas.map((u) => u.clave), d, filas: 0, dy: 0, copia: false, prohibido: null });
+  };
+
+  // ---- Tijeras en la línea, rango, copiar y pegar, duplicar y unir (como en un estudio) ----
+  /** El fotograma de la canción en que está la línea */
+  const lineaAhora = () => Math.round(posicion.leer() * FRECUENCIA);
+  /** Las filas como se ven, de arriba abajo ("p:3": la pista 3; "v:1": la Voz 2) */
+  const ordenFilas = (): string[] => {
+    const claves: string[] = [];
+    carriles.current?.querySelectorAll<HTMLElement>(".vp-lienzo [data-fila]").forEach((x) => {
+      const k = x.dataset.fila;
+      if (k && !claves.includes(k)) claves.push(k);
+    });
+    return claves;
+  };
+  /** El rango de la fila `a` a la `b` (y todas las de en medio), de `t0` a `t1` */
+  const rangoEntre = (a: string, b: string, t0: number, t1: number): Rango => {
+    const orden = ordenFilas();
+    let i0 = orden.indexOf(a);
+    let i1 = orden.indexOf(b);
+    if (i0 < 0) i0 = i1;
+    if (i1 < 0) i1 = i0;
+    const claves = i0 >= 0 ? orden.slice(Math.min(i0, i1), Math.max(i0, i1) + 1) : [];
+    return {
+      ini: Math.min(t0, t1),
+      fin: Math.max(t0, t1),
+      pistas: claves.filter((k) => k[0] === "p").map((k) => Number(k.slice(2))),
+      voces: claves.filter((k) => k[0] === "v").map((k) => Number(k.slice(2))),
+    };
+  };
+  const enRango = (fila: string) => !!rango && (fila[0] === "p" ? rango.pistas.includes(Number(fila.slice(2))) : rango.voces.includes(Number(fila.slice(2))));
+  /** Empieza a marcar un rango, a moverlo (su franja de arriba) o a cambiar uno de sus bordes */
+  const empezarRango = (e: EventoPuntero<HTMLElement>, tipo: "nuevo" | "mover" | "izq" | "der") => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.getSelection()?.removeAllRanges();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    gestoRango.current = {
+      tipo,
+      x0: e.clientX,
+      y0: e.clientY,
+      scroll0: carriles.current?.scrollLeft ?? 0,
+      t0: fotogramaBajo(e.clientX, e.shiftKey),
+      fila0: filaBajo(e.clientX, e.clientY)?.dataset.fila ?? "",
+      antes: rango,
+      copia: e.altKey,
+      movido: false,
+    };
+    puntero.current = { x: e.clientX, y: e.clientY, libre: e.shiftKey };
+    setAviso(null);
+  };
+  const moverRangoGesto = (x: number, y: number, libre: boolean) => {
+    const g = gestoRango.current;
+    if (!g || (!g.movido && Math.hypot(x - g.x0, y - g.y0) < UMBRAL)) return;
+    if (!g.movido) {
+      g.movido = true;
+      setMarcando(true);
+      setNota(null);
+    }
+    if (g.tipo === "nuevo") {
+      setRango(rangoEntre(g.fila0, filaBajo(x, y)?.dataset.fila ?? g.fila0, g.t0, fotogramaBajo(x, libre)));
+      setSel([]);
+      setElegida(null);
+    } else if (g.tipo === "mover" && g.antes) {
+      let d = pxs > 0 ? ((x - g.x0 + ((carriles.current?.scrollLeft ?? 0) - g.scroll0)) / pxs) * FRECUENCIA : 0;
+      if (rejilla.length && !libre) d = alaRejilla(g.antes.ini + d) - g.antes.ini;
+      setRangoVista({ d: Math.max(-g.antes.ini, Math.round(d)), copia: g.copia });
+    } else if (g.antes) {
+      const t = fotogramaBajo(x, libre);
+      setRango(g.tipo === "izq" ? { ...g.antes, ini: Math.min(t, g.antes.fin - MIN_TROZO) } : { ...g.antes, fin: Math.max(t, g.antes.ini + MIN_TROZO) });
+    }
+  };
+  /** Lo que cambia en la canción con un resultado de rango (solo lo de las filas que toca) */
+  const cambioDe = (r: Rango, res: { clips: ClipPista[]; tomas: TomaCancion[] }) => ({ ...(r.pistas.length ? { clips: res.clips } : {}), ...(r.voces.length ? { tomas: res.tomas } : {}) });
+  const soltarRango = () => {
+    const g = gestoRango.current;
+    const v = rangoVista;
+    gestoRango.current = null;
+    puntero.current = null;
+    setRangoVista(null);
+    setMarcando(false);
+    if (!g) return;
+    if (!g.movido) {
+      // (un toque sin arrastrar, con la herramienta Rango: quita el rango; el clic lleva la línea ahí)
+      if (g.tipo === "nuevo") setRango(null);
+      return;
+    }
+    sinClic.current = true;
+    if (g.tipo === "nuevo") {
+      setRango((r) => (r && r.fin - r.ini >= MIN_TROZO * 4 && (r.pistas.length || r.voces.length) ? r : null));
+      return;
+    }
+    if (g.tipo === "mover" && g.antes && v && (v.d || v.copia)) {
+      const r = g.antes;
+      const res = moverRango(clips, tomas, r, v.d, v.copia, idClip, horaDeAhora());
+      if (typeof res === "string") return setAviso(res);
+      void onCambiar(cambioDe(r, res)).then((m) => {
+        if (m) return setAviso(m);
+        setRango({ ...r, ini: r.ini + v.d, fin: r.fin + v.d });
+        setNota(v.copia ? "Copiado lo que había en el rango. Ctrl + Z lo quita." : "Movido lo que había en el rango. Ctrl + Z lo devuelve.");
+      });
+    }
+  };
+  /** Borra lo que hay en el rango (queda el hueco) o, con `cerrar`, lo quita y corre lo de después */
+  const borrarRango = (cerrar: boolean) => {
+    if (!rango) return;
+    setAviso(null);
+    const r = cerrar && ambito === "todo" ? { ...rango, pistas: filasPistas, voces: voces.map((_, i) => i) } : rango;
+    const res = quitarRango(clips, tomas, r, cerrar, idClip);
+    if (typeof res === "string") return setAviso(res);
+    if (!res.quitados && !cerrar) return setNota("En ese rango no hay nada que borrar.");
+    void onCambiar(cambioDe(r, res)).then((m) => {
+      if (m) return setAviso(m);
+      if (cerrar) setRango(null);
+      setNota(
+        cerrar
+          ? `Quitado y hueco cerrado: lo de después entra ${tiempoMs((r.fin - r.ini) / FRECUENCIA)} antes${ambito === "todo" ? " en todas las filas" : ""}. Ctrl + Z lo devuelve.`
+          : "Borrado lo del rango: queda el hueco. Ctrl + Z lo devuelve.",
+      );
+    });
+  };
+  /** Copia lo del rango o lo elegido; devuelve cuántas cosas */
+  const copiar = (): number => {
+    let cs: ClipPista[] = [];
+    let ts: TomaCancion[] = [];
+    let base = 0;
+    if (rango) {
+      base = rango.ini;
+      const a = aislarClips(clips, rango, idClip);
+      cs = a.clips.filter((c) => a.dentro.has(c.id));
+      const b = aislarTomas(tomas, rango, idClip);
+      if (b.motivo) {
+        setAviso(b.motivo);
+        return 0;
+      }
+      ts = b.tomas.filter((t) => b.dentro.has(t.id) && !t.aparte);
+    } else if (elegidas.length) {
+      base = selIni;
+      cs = elegidas.flatMap((u) => (u.clip ? [u.clip] : []));
+      ts = elegidas.flatMap((u) => (!u.clip && u.copia ? [u.copia] : []));
+    }
+    if (!cs.length && !ts.length) return 0;
+    portapapeles.current = {
+      clips: cs.map((c) => ({ ...c, inicio: c.inicio - base })),
+      tomas: ts.map((t) => ({ ...t, desde: t.desde - base })),
+      filaRef: Math.min(...cs.map((c) => filasPistas.indexOf(c.pista)).filter((i) => i >= 0)),
+      vozRef: Math.min(...ts.map((t) => vozDe(t))),
+    };
+    setHayCopiado(true);
+    return cs.length + ts.length;
+  };
+  /** Pega lo copiado en la línea: en la fila que tocaste por última vez (si cabe), o en las suyas */
+  const pegar = () => {
+    setAviso(null);
+    const pp = portapapeles.current;
+    if (!pp) return setAviso("No hay nada copiado: elige algo o marca un rango y pulsa Ctrl + C.");
+    const p = lineaAhora();
+    const fa = filaActiva.current ?? "";
+    let off = 0;
+    let offV = 0;
+    if (fa[0] === "p" && pp.clips.length && Number.isFinite(pp.filaRef)) {
+      const o = filasPistas.indexOf(Number(fa.slice(2))) - pp.filaRef;
+      if (pp.clips.every((c) => filasPistas.indexOf(c.pista) + o >= 0 && filasPistas.indexOf(c.pista) + o < filasPistas.length)) off = o;
+    }
+    if (fa[0] === "v" && pp.tomas.length && Number.isFinite(pp.vozRef)) {
+      const o = Number(fa.slice(2)) - pp.vozRef;
+      if (pp.tomas.every((t) => vozDe(t) + o >= 0 && vozDe(t) + o < voces.length)) offV = o;
+    }
+    const ahora = horaDeAhora();
+    const nc = pp.clips.map((c) => ({ ...c, id: idClip(), inicio: Math.max(0, c.inicio + p), pista: filasPistas[filasPistas.indexOf(c.pista) + off] ?? c.pista }));
+    const nt = pp.tomas.map((t, k) => copiaDeToma(t, p, idNuevo(), ahora + k, vozDe(t) + offV));
+    void onCambiar({ ...(nc.length ? { clips: [...clips, ...nc] } : {}), ...(nt.length ? { tomas: [...tomas, ...nt] } : {}) }).then((m) => {
+      if (m) return setAviso(m);
+      setRango(null);
+      setElegida(null);
+      setSel([...nc.map((c) => `p:${c.id}`), ...nt.map((t) => `t:${t.id}`)]);
+      setNota(`Pegado en la línea (${tiempoMs(p / FRECUENCIA)}). Ctrl + Z lo quita.`);
+    });
+  };
+  /** Duplica lo del rango (o lo elegido) justo detrás, con sus huecos */
+  const duplicar = () => {
+    setAviso(null);
+    if (rango) {
+      const r = rango;
+      const largo = r.fin - r.ini;
+      const res = moverRango(clips, tomas, r, largo, true, idClip, horaDeAhora());
+      if (typeof res === "string") return setAviso(res);
+      void onCambiar(cambioDe(r, res)).then((m) => {
+        if (m) return setAviso(m);
+        setRango({ ...r, ini: r.fin, fin: r.fin + largo });
+        setNota("Duplicado justo detrás. Ctrl + Z lo quita.");
+      });
+      return;
+    }
+    if (!elegidas.length) return setAviso("Elige algo (o marca un rango) para duplicarlo.");
+    soltarGrupo({ clave: elegidas[0].clave, claves: elegidas.map((u) => u.clave), d: selFin - selIni, filas: 0, dy: 0, copia: true, prohibido: null });
+  };
+  /** Parte lo elegido justo en la línea (S) */
+  const partirEnLinea = () => {
+    setAviso(null);
+    const p = lineaAhora();
+    const ids = new Set(elegidas.flatMap((u) => (u.clip ? [u.clip.id] : [])));
+    const ts = new Set(elegidas.flatMap((u) => (!u.clip && u.clave.startsWith("t:") ? u.quita.map((t) => t.id) : [])));
+    if (!ids.size && !ts.size) return setAviso("Elige lo que quieres partir (clic; con Mayús, varios) y pon la línea donde cortarlo.");
+    const r = partirClipsEn(clips, p, (c) => ids.has(c.id), idClip);
+    let cortadas = 0;
+    const nt = tomas.map((t) => {
+      if (!ts.has(t.id) || t.trozos) return t;
+      const n = conCorte(t, p - t.desde);
+      if (n) cortadas++;
+      return n ?? t;
+    });
+    if (!r.partidos && !cortadas) return setAviso("La línea no cruza nada de lo elegido (o cae justo en un borde).");
+    void onCambiar({ ...(r.partidos ? { clips: r.clips } : {}), ...(cortadas ? { tomas: nt } : {}) }).then((m) =>
+      m ? setAviso(m) : setNota(`Cortado en la línea: ${r.partidos + cortadas} ${r.partidos + cortadas === 1 ? "corte" : "cortes"}. Ctrl + Z lo deshace.`),
+    );
+  };
+  /** Parte en los dos bordes del rango lo que los cruza (Mayús + S) */
+  const partirEnRango = () => {
+    setAviso(null);
+    if (!rango) return setAviso("Marca un rango primero (herramienta Rango, o Ctrl + arrastrar).");
+    const a = aislarClips(clips, rango, idClip);
+    const partidos = a.clips.length - clips.length;
+    const vs = new Set(rango.voces);
+    let cortadas = 0;
+    const nt = tomas.map((t) => {
+      if (!vs.has(vozDe(t)) || t.trozos || t.aparte) return t;
+      let n = t;
+      for (const b of [rango.ini, rango.fin]) {
+        const x = conCorte(n, b - n.desde);
+        if (x) {
+          n = x;
+          cortadas++;
+        }
+      }
+      return n;
+    });
+    if (!partidos && !cortadas) return setNota("Nada cruza los bordes del rango: no hay que cortar.");
+    void onCambiar({ ...(partidos ? { clips: a.clips } : {}), ...(cortadas ? { tomas: nt } : {}) }).then((m) =>
+      m ? setAviso(m) : setNota(`Cortado en los bordes del rango (${partidos + cortadas} ${partidos + cortadas === 1 ? "corte" : "cortes"}). Ctrl + Z lo deshace.`),
+    );
+  };
+  /** Une lo elegido (J): trozos seguidos de un mismo sonido, sin tocarlo; si no, en un sonido nuevo */
+  const unir = () => {
+    setAviso(null);
+    if (elegidas.length < 2) return setAviso("Elige dos o más trozos (Mayús + clic) para unirlos.");
+    const cs = elegidas.flatMap((u) => (u.clip ? [u.clip] : []));
+    if (cs.length && cs.length !== elegidas.length) return setAviso("Para unir, elige solo trozos de pistas o solo tomas.");
+    const acabar = (m: string | null, texto: string) => {
+      setEditando(false);
+      if (m) return setAviso(m);
+      setSel([]);
+      setNota(texto);
+    };
+    if (cs.length) {
+      if (new Set(cs.map((c) => c.pista)).size > 1) return setAviso("Para unir, los trozos tienen que estar en la misma fila.");
+      const junto = juntarClips(cs);
+      if (junto) {
+        const ids = new Set(cs.map((c) => c.id));
+        void onCambiar({ clips: [...clips.filter((c) => !ids.has(c.id)), junto] }).then((m) => acabar(m, "Unidos en un solo trozo: el sonido no se ha tocado. Ctrl + Z lo deshace."));
+        return;
+      }
+      setEditando(true);
+      setNota("Uniendo en un sonido nuevo…");
+      void onUnir({ clips: cs.map((c) => c.id) }).then((m) => acabar(m, "Unidos en un sonido nuevo, con sus huecos y sus fundidos. Ctrl + Z lo deshace."));
+      return;
+    }
+    if (elegidas.some((u) => u.clave.startsWith("c:"))) return setAviso("Una carpeta de tomas no se une: elige tomas sueltas.");
+    setEditando(true);
+    setNota("Uniendo tus tomas en una…");
+    void onUnir({ tomas: elegidas.flatMap((u) => u.quita.map((t) => t.id)) }).then((m) => acabar(m, "Tus tomas están unidas en una sola. Ctrl + Z lo deshace."));
+  };
+  /** La franja del rango en una fila (con su asa para moverlo y sus bordes) */
+  const primeraDelRango = rango ? (rango.pistas.length ? `p:${filasPistas.find((i) => rango.pistas.includes(i))}` : `v:${Math.min(...rango.voces)}`) : "";
+  const bandaDe = (fila: string, conTexto: boolean) => {
+    if (!rango || !enRango(fila) || pxs <= 0) return null;
+    const d = rangoVista?.d ?? 0;
+    const ancho = Math.max(2, ((rango.fin - rango.ini) / FRECUENCIA) * pxs);
+    return (
+      <div className={`vp-rango${rangoVista ? " moviendo" : ""}${rangoVista?.copia ? " copiando" : ""}`} style={{ left: ((rango.ini + d) / FRECUENCIA) * pxs, width: ancho }}>
+        <span className="vp-rango-asa" onPointerDown={(e) => empezarRango(e, "mover")} title="Arrastra para mover lo que hay en el rango (con Alt al empezar, una copia)" />
+        <span className="vp-rango-borde izq" onPointerDown={(e) => empezarRango(e, "izq")} title="Arrastra para cambiar dónde empieza el rango" />
+        <span className="vp-rango-borde der" onPointerDown={(e) => empezarRango(e, "der")} title="Arrastra para cambiar dónde acaba el rango" />
+        {conTexto && fila === primeraDelRango && (
+          <span className="vp-rango-texto">
+            {rangoVista ? `${rangoVista.copia ? "Copia " : ""}${rangoVista.d < 0 ? "−" : "+"}${tiempoMs(Math.abs(rangoVista.d) / FRECUENCIA)}` : tiempoMs((rango.fin - rango.ini) / FRECUENCIA)}
+          </span>
+        )}
+      </div>
+    );
   };
 
   // Cada voz con su cabecera (aunque no tenga tomas: para grabar en ella) y, debajo, sus carpetas
@@ -1896,13 +2258,17 @@ export default function VistaPistas({
       if (ctrl && e.altKey) return;
       const k = e.key.toLowerCase();
       if (e.key === "Escape") {
-        if (arrastre.current || rect) {
+        if (arrastre.current || rect || gestoRango.current) {
           e.preventDefault();
           e.stopPropagation();
           // (al soltar el botón llega un clic: no mueve la línea)
           sinClic.current = true;
           cancelar();
           setNota("Cancelado: todo sigue como estaba.");
+        } else if (rango) {
+          e.preventDefault();
+          e.stopPropagation();
+          setRango(null);
         } else if (sel.length) {
           e.preventDefault();
           e.stopPropagation();
@@ -1924,11 +2290,42 @@ export default function VistaPistas({
         setElegida(null);
         return;
       }
-      if (ctrl || e.altKey || arrastre.current) return;
-      if ((e.key === "Delete" || e.key === "Backspace") && sel.length) {
+      if (ctrl && (k === "c" || k === "x" || k === "v")) {
+        e.preventDefault();
+        if (editando || arrastre.current || gestoRango.current) return;
+        if (k === "v") return pegar();
+        const n = copiar();
+        if (!n) return setAviso(rango ? "En ese rango no hay nada que copiar." : "Elige algo (o marca un rango) para copiarlo.");
+        if (k === "x") {
+          if (rango) borrarRango(false);
+          else borrarElegido();
+        }
+        setNota(k === "x" ? `Cortado (${n}). Pon la línea donde quieras y pulsa Ctrl + V para pegarlo.` : `Copiado (${n}). Pon la línea donde quieras y pulsa Ctrl + V.`);
+        return;
+      }
+      if (ctrl || e.altKey || arrastre.current || gestoRango.current) return;
+      if (editando && /^[sdj]$/.test(k)) return;
+      if ((e.key === "Delete" || e.key === "Backspace") && rango) {
+        e.preventDefault();
+        borrarRango(e.shiftKey);
+      } else if ((e.key === "Delete" || e.key === "Backspace") && e.shiftKey) {
+        e.preventDefault();
+        setAviso("Para quitar y cerrar el hueco, marca antes un rango (herramienta Rango, o Ctrl + arrastrar).");
+      } else if ((e.key === "Delete" || e.key === "Backspace") && sel.length) {
         e.preventDefault();
         borrarElegido();
-      } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && sel.length) {
+      } else if (k === "s") {
+        e.preventDefault();
+        if (e.shiftKey) partirEnRango();
+        else partirEnLinea();
+      } else if (k === "d") {
+        e.preventDefault();
+        duplicar();
+      } else if (k === "j") {
+        e.preventDefault();
+        unir();
+      } else if (e.key === "3") setHerramienta("rango");
+      else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && sel.length) {
         e.preventDefault();
         empujarElegido((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 10));
       } else if (e.key === "1") setHerramienta("mover");
@@ -1949,11 +2346,12 @@ export default function VistaPistas({
   }, []);
 
   // Arrastrando cerca de un borde de la vista, la vista se desplaza sola (y lo arrastrado sigue al puntero)
-  const arrastrando = !!grupo || !!recorte;
+  const arrastrando = !!grupo || !!recorte || marcando;
   const alDesplazar = useRef<() => void>(() => undefined);
   useEffect(() => {
     alDesplazar.current = () => {
       const p = puntero.current;
+      if (p && gestoRango.current) return moverRangoGesto(p.x, p.y, p.libre);
       const a = arrastre.current;
       if (!p || !a) return;
       if (a.modo === "grupo") {
@@ -1982,9 +2380,6 @@ export default function VistaPistas({
     return () => cancelAnimationFrame(id);
   }, [arrastrando]);
 
-  /** Lo que dice el pie de lo elegido con el Puntero: de dónde a dónde va */
-  const selIni = elegidas.length ? Math.min(...elegidas.map((u) => u.ini)) : 0;
-  const selFin = elegidas.length ? Math.max(...elegidas.map((u) => u.fin)) : 0;
   const verSeleccion = elegidas.length > 1 || (elegidas.length === 1 && !!elegidas[0].clip);
 
   return (
@@ -2107,7 +2502,8 @@ export default function VistaPistas({
           {(
             [
               { h: "mover", icono: "✋", nombre: "Mover", ayuda: "Arrastra tomas, carpetas y trozos cortados" },
-              { h: "cortar", icono: "✂", nombre: "Cortar", ayuda: "Toca una toma donde quieras cortarla" },
+              { h: "cortar", icono: "✂", nombre: "Cortar", ayuda: "Toca donde quieras cortar (con Alt, en trozos iguales). Tecla 2" },
+              { h: "rango", icono: "⇹", nombre: "Rango", ayuda: "Arrastra para marcar un trozo de tiempo en una o varias filas (o Ctrl + arrastrar con cualquier herramienta). Tecla 3" },
               { h: "mejor", icono: "★", nombre: "Lo mejor", ayuda: "En una carpeta abierta, pasa el dedo por los trozos buenos de cada toma" },
             ] as const
           ).map((x) => (
@@ -2123,8 +2519,10 @@ export default function VistaPistas({
                   x.h === "mover"
                     ? "✋ Mover: arrastra una toma o una carpeta; en una toma cortada, arrastra un trozo y su principio se pega al imán."
                     : x.h === "cortar"
-                      ? "✂ Cortar: toca una toma justo donde empieza o acaba lo que quieras mover. Luego, con ✋, arrastra el trozo."
-                      : "★ Lo mejor: abre una carpeta y pasa el dedo por los trozos buenos de cada toma; toca uno iluminado para quitarlo.",
+                      ? "✂ Cortar: toca justo donde quieras cortar (si lo tocado está elegido, se cortan todos los elegidos). Con Alt, en trozos iguales."
+                      : x.h === "rango"
+                        ? "⇹ Rango: arrastra sobre una o varias filas para marcar un trozo de tiempo. Luego: Supr lo borra, Mayús + Supr cierra el hueco, arrastra su franja para moverlo (con Alt, copiarlo)."
+                        : "★ Lo mejor: abre una carpeta y pasa el dedo por los trozos buenos de cada toma; toca uno iluminado para quitarlo.",
                 );
               }}
             >
@@ -2305,6 +2703,10 @@ export default function VistaPistas({
                 sinClic.current = false;
               }}
               onPointerDown={(e) => {
+                const fila = filaBajo(e.clientX, e.clientY)?.dataset.fila;
+                if (fila) filaActiva.current = fila;
+                // Con la herramienta Rango (o Ctrl + arrastrar con el ratón): marcar un trozo de tiempo
+                if (e.button === 0 && fila && !(e.target as HTMLElement).closest(".vp-regla") && (herramienta === "rango" || (e.ctrlKey && e.pointerType === "mouse"))) return empezarRango(e, "nuevo");
                 // Con el ratón, desde un sitio vacío: un rectángulo para elegir varias cosas (con Mayús, además)
                 if (e.pointerType !== "mouse" || e.button !== 0 || (e.target as HTMLElement).closest(".vp-bloque, .vp-clip, .vp-regla")) return;
                 // (sin esto, el navegador puede ponerse a arrastrar texto elegido y cancelar el rectángulo)
@@ -2314,10 +2716,32 @@ export default function VistaPistas({
                 setRect({ x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY, sumar: e.shiftKey });
               }}
               onPointerMove={(e) => {
+                if (gestoRango.current) {
+                  puntero.current = { x: e.clientX, y: e.clientY, libre: e.shiftKey };
+                  moverRangoGesto(e.clientX, e.clientY, e.shiftKey);
+                }
                 if (rect) setRect({ ...rect, x1: e.clientX, y1: e.clientY });
+                // La tijera enseña dónde cortaría (con el imán; con Mayús, sin él)
+                const guia = guiaCorte.current;
+                if (guia) {
+                  const ver = herramienta === "cortar" && e.pointerType === "mouse" && !(e.target as HTMLElement).closest(".vp-regla") && pxs > 0;
+                  guia.style.display = ver ? "" : "none";
+                  if (ver) {
+                    const f = fotogramaBajo(e.clientX, e.shiftKey);
+                    guia.style.left = `${(f / FRECUENCIA) * pxs}px`;
+                    guia.firstElementChild!.textContent = tiempoMs(f / FRECUENCIA);
+                  }
+                }
               }}
-              onPointerCancel={() => setRect(null)}
+              onPointerLeave={() => {
+                if (guiaCorte.current) guiaCorte.current.style.display = "none";
+              }}
+              onPointerCancel={() => {
+                setRect(null);
+                if (gestoRango.current) cancelar();
+              }}
               onPointerUp={(e) => {
+                if (gestoRango.current) return soltarRango();
                 if (!rect) return;
                 const r = { ...rect, x1: e.clientX, y1: e.clientY };
                 setRect(null);
@@ -2355,12 +2779,15 @@ export default function VistaPistas({
                 return (
                   <div key={p.id} className={`vp-carril${p.apagada ? " apagada" : ""}`} data-fila={`p:${i}`} style={{ "--color": COLOR_TIPO[tipoDePista(p.id, p.nombre)] } as CSSProperties}>
                     {clips.filter((c) => c.pista === i).map((c) => clipVista(c))}
+                    {bandaDe(`p:${i}`, true)}
                   </div>
                 );
               })}
               {filas.map((f) =>
                 "voz" in f ? (
-                  <div key={f.clave} className={`vp-carril-voz${vozRec === f.voz ? " rec" : ""}`} data-fila={`v:${f.voz}`} style={{ "--color": colorVoz(f.voz) } as CSSProperties} aria-hidden="true" />
+                  <div key={f.clave} className={`vp-carril-voz${vozRec === f.voz ? " rec" : ""}`} data-fila={`v:${f.voz}`} style={{ "--color": colorVoz(f.voz) } as CSSProperties}>
+                    {bandaDe(`v:${f.voz}`, true)}
+                  </div>
                 ) : (
                   <div
                     key={f.clave}
@@ -2369,6 +2796,7 @@ export default function VistaPistas({
                     style={{ "--color": colorVoz(vozDe(f.toma)) } as CSSProperties}
                   >
                     {bloque(f.toma, f.como)}
+                    {bandaDe(`v:${vozDe(f.toma)}`, false)}
                     {f.cogido?.map((z) => (
                       <div key={z.desde} className="vp-cogido" style={{ left: (z.desde / FRECUENCIA) * pxs, width: Math.max(2, ((z.hasta - z.desde) / FRECUENCIA) * pxs) }} aria-hidden="true" />
                     ))}
@@ -2391,6 +2819,9 @@ export default function VistaPistas({
                   <span>⚑ {formatoTiempo(inicio)}</span>
                 </div>
               )}
+              <div className="vp-guia-corte" ref={guiaCorte} style={{ display: "none" }} aria-hidden="true">
+                <span />
+              </div>
               <div className="vp-linea" ref={linea} aria-hidden="true" />
             </div>
           </div>
@@ -2432,23 +2863,83 @@ export default function VistaPistas({
       )}
 
       <footer className="vp-pie" aria-live="polite">
-        {verSeleccion ? (
+        {rango && !marcando ? (
+          <>
+            <p>
+              <b>Rango</b> · {[...rango.pistas.map((i) => nombreFuente(i)), ...rango.voces.map((v) => nombreVoz(v))].join(", ")} · de {tiempoMs(rango.ini / FRECUENCIA)} a{" "}
+              {tiempoMs(rango.fin / FRECUENCIA)} · dura {tiempoMs((rango.fin - rango.ini) / FRECUENCIA)}
+            </p>
+            <div className="vp-pie-botones compacto">
+              <button type="button" className="boton-secundario" onClick={() => borrarRango(false)} disabled={editando}>
+                Borrar<span className="vp-atajo"> (Supr)</span>
+              </button>
+              <button type="button" className="boton-secundario" onClick={() => borrarRango(true)} disabled={editando}>
+                Quitar y cerrar hueco<span className="vp-atajo"> (Mayús + Supr)</span>
+              </button>
+              <label className="vp-ambito">
+                <span>en</span>
+                <select value={ambito} onChange={(e) => setAmbito(e.target.value as "filas" | "todo")}>
+                  <option value="filas">estas filas</option>
+                  <option value="todo">todas las filas</option>
+                </select>
+              </label>
+              <button type="button" className="boton-secundario" onClick={() => copiar() && setNota("Copiado. Pon la línea donde quieras y pulsa Ctrl + V (o «Pegar»).")}>
+                Copiar<span className="vp-atajo"> (Ctrl + C)</span>
+              </button>
+              <button type="button" className="boton-secundario" onClick={duplicar} disabled={editando}>
+                Duplicar detrás<span className="vp-atajo"> (D)</span>
+              </button>
+              <button type="button" className="boton-secundario" onClick={partirEnRango} disabled={editando}>
+                Cortar en sus bordes<span className="vp-atajo"> (Mayús + S)</span>
+              </button>
+              {hayCopiado && (
+                <button type="button" className="boton-secundario" onClick={pegar} disabled={editando}>
+                  Pegar en la línea<span className="vp-atajo"> (Ctrl + V)</span>
+                </button>
+              )}
+              <button type="button" className="boton-secundario" onClick={() => setRango(null)}>
+                Quitar el rango<span className="vp-atajo"> (Esc)</span>
+              </button>
+            </div>
+            <p className="vp-ayuda">{nota ?? "Arrastra su franja de arriba para moverlo (con Alt al empezar, una copia); sus bordes cambian dónde empieza y acaba. Con Mayús, sin imán."}</p>
+            {aviso && <p className="vp-aviso">{aviso}</p>}
+          </>
+        ) : verSeleccion ? (
           <>
             <p>
               <b>{elegidas.length > 1 ? `${elegidas.length} elegidos` : elegidas[0].nombre}</b> · inicio {tiempoMs(selIni / FRECUENCIA)} · final {tiempoMs(selFin / FRECUENCIA)} · dura{" "}
               {tiempoMs((selFin - selIni) / FRECUENCIA)}
             </p>
-            <div className="vp-pie-botones">
+            <div className="vp-pie-botones compacto">
               <button type="button" className="boton-secundario" onClick={borrarElegido}>
-                Borrar (Supr)
+                Borrar<span className="vp-atajo"> (Supr)</span>
               </button>
+              <button type="button" className="boton-secundario" onClick={partirEnLinea} disabled={editando}>
+                Cortar en la línea<span className="vp-atajo"> (S)</span>
+              </button>
+              <button type="button" className="boton-secundario" onClick={duplicar} disabled={editando}>
+                Duplicar detrás<span className="vp-atajo"> (D)</span>
+              </button>
+              {elegidas.length > 1 && (
+                <button type="button" className="boton-secundario" onClick={unir} disabled={editando}>
+                  Unir<span className="vp-atajo"> (J)</span>
+                </button>
+              )}
+              <button type="button" className="boton-secundario" onClick={() => copiar() && setNota("Copiado. Pon la línea donde quieras y pulsa Ctrl + V (o «Pegar»).")}>
+                Copiar<span className="vp-atajo"> (Ctrl + C)</span>
+              </button>
+              {hayCopiado && (
+                <button type="button" className="boton-secundario" onClick={pegar} disabled={editando}>
+                  Pegar en la línea<span className="vp-atajo"> (Ctrl + V)</span>
+                </button>
+              )}
               <button type="button" className="boton-secundario" onClick={() => setSel([])}>
-                Dejar de elegir (Esc)
+                Dejar de elegir<span className="vp-atajo"> (Esc)</span>
               </button>
             </div>
             <p className="vp-ayuda">
               {nota ??
-                "Arrastra para moverlo, también a otra fila; con Alt, sale una copia. Las esquinas de abajo recortan o recuperan. Mayús + clic elige más; las flechas del teclado lo empujan 10 ms; Ctrl + Z deshace."}
+                "Arrastra para moverlo, también a otra fila; con Alt, sale una copia. Las esquinas de abajo recortan o recuperan. Mayús + clic elige más; las flechas lo empujan 10 ms; S corta en la línea, D duplica, J une; Ctrl + Z deshace."}
             </p>
             {aviso && <p className="vp-aviso">{aviso}</p>}
           </>

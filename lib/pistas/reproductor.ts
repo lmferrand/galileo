@@ -125,7 +125,10 @@ export class Reproductor {
           if (m.tipo === "pos") this.alCambiar({ tocando: m.tocando, segundo: m.frame / FRECUENCIA });
           else if (m.tipo === "fin") this.alCambiar({ tocando: false, segundo: this.frames / FRECUENCIA });
           else if (m.tipo === "vuelta") this.alDarVuelta();
-          else if (m.tipo === "cuenta") {
+          else if (m.tipo === "unido") {
+            this.uniendo.get(m.id)?.(m.datos as Int16Array);
+            this.uniendo.delete(m.id);
+          } else if (m.tipo === "cuenta") {
             this.esperandoCuenta?.(m.segundos || 0);
             this.esperandoCuenta = null;
           }
@@ -154,6 +157,9 @@ export class Reproductor {
   }
 
   private esperandoCuenta: ((segundos: number) => void) | null = null;
+  /** Las uniones de clips que esperan su sonido del hilo de audio */
+  private uniendo = new Map<number, (datos: Int16Array) => void>();
+  private nUnion = 0;
   /** El contexto recién creado, mientras se termina de preparar (para desbloquearlo ya) */
   private ctxNuevo: AudioContext | null = null;
   private cerrado = false;
@@ -284,8 +290,32 @@ export class Reproductor {
 
   // ---------- Los clips de las pistas (lib/pistas/clips) ----------
   /** Lo que suena en cada fila (orden de PISTAS): sus clips; null, cada pista entera en su fila */
-  ponerClips(porFila: { inicio: number; lectura: number; largo: number; fuente: number }[][] | null) {
+  ponerClips(porFila: { inicio: number; lectura: number; largo: number; fuente: number; pi?: boolean; pd?: boolean }[][] | null) {
     this.nodo?.port.postMessage({ tipo: "clips", lista: porFila });
+  }
+
+  /** Los sonidos unidos de la canción (Cancion.fuentesClips): el clip con fuente `base + i` suena del i-ésimo. Se transfieren. */
+  /** Un sonido unido más (la fuente `base + i` de los clips) */
+  ponerUnida(base: number, i: number, datos: Int16Array) {
+    this.nodo?.port.postMessage({ tipo: "unida", base, i, datos }, [datos.buffer as ArrayBuffer]);
+  }
+
+  /** Une unos clips de una fila en un sonido nuevo, tal cual suenan (lo hace el hilo de audio, que tiene las pistas) */
+  unirClips(clips: { inicio: number; lectura: number; largo: number; fuente: number; pi?: boolean; pd?: boolean }[], ini: number, frames: number): Promise<Int16Array> {
+    const nodo = this.nodo;
+    if (!nodo) return Promise.reject(new Error("Las pistas aún no están listas."));
+    const id = ++this.nUnion;
+    return new Promise((ok) => {
+      this.uniendo.set(id, ok);
+      nodo.port.postMessage({ tipo: "unir", id, clips, ini, frames });
+    });
+  }
+
+  ponerUnidas(base: number, lista: (Int16Array | null)[]) {
+    this.nodo?.port.postMessage(
+      { tipo: "unidas", base, lista },
+      lista.flatMap((d) => (d ? [d.buffer as ArrayBuffer] : [])),
+    );
   }
 
   /** Hasta dónde llega lo que suena (fotogramas): más que la canción si un clip o una toma acaba después */

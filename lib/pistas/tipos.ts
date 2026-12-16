@@ -76,7 +76,7 @@ export interface ClipPista {
   id: string;
   /** La fila en que está (índice de PISTAS): suena por el canal de esa fila */
   pista: number;
-  /** De qué pista sale su sonido (índice de PISTAS) */
+  /** De qué pista sale su sonido (índice de PISTAS; desde PISTAS.length, un sonido unido: Cancion.fuentesClips) */
   fuente: number;
   /** Fotograma de la canción en que empieza */
   inicio: number;
@@ -130,6 +130,11 @@ export interface Cancion {
   vacias?: Pista[];
   /** Los clips de sus pistas (movidos, recortados, copiados…); sin el dato, cada pista entera en su fila (lib/pistas/clips) */
   clipsPistas?: ClipPista[];
+  /**
+   * Los sonidos nuevos de las pistas (al unir clips de pistas distintas): el clip con `fuente` = PISTAS.length + i
+   * suena del i-ésimo (su clave en el aparato: lib/pistas/almacen, «<id>:clip:<clave>»); null, ya no lo usa nadie
+   */
+  fuentesClips?: (string | null)[];
 }
 
 const PISTA = Object.fromEntries(PISTAS.map((p) => [p.id, p])) as Record<Pista, (typeof PISTAS)[number]>;

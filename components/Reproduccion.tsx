@@ -9,9 +9,9 @@ import Escenario from "./Escenario";
 import EstudioMesa from "./EstudioMesa";
 import type { PistasMesa } from "./ConsolaMesa";
 import { useHorizontal } from "@/lib/horizontal";
-import { actualizarCancion, borrarTomaCancion, guardarTomaCancion, leerCancion, limpiarAudiosSueltos, renombrarCancion } from "@/lib/pistas/almacen";
-import { clipsDeCancion, largoConClips, sonDeFabrica, tomaRecortada } from "@/lib/pistas/clips";
-import { crearWav } from "@/lib/pistas/wav";
+import { actualizarCancion, borrarTomaCancion, guardarSonidoUnido, guardarTomaCancion, leerCancion, leerSonidoUnido, limpiarAudiosSueltos, renombrarCancion } from "@/lib/pistas/almacen";
+import { clipsDeCancion, clipsPorFila, idClip, largoConClips, sonDeFabrica, tomaRecortada } from "@/lib/pistas/clips";
+import { crearWav, leerWav } from "@/lib/pistas/wav";
 import { afinarVoz, analizarVoz, nombreAfinada, tonalidadDe, type Analisis, type Tonalidad } from "@/lib/pistas/afinarVoz";
 import { alturas, cambiarNotas, notasDeVoz, type NotaVoz } from "@/lib/pistas/notasVoz";
 import { esCopiaAlRitmo } from "@/lib/pistas/alRitmo";
@@ -143,7 +143,7 @@ interface Estado {
   clips: ClipPista[];
 }
 /** Los clips de cada fila (orden de PISTAS), como los quiere el reproductor */
-const porFilas = (clips: ClipPista[]) => PISTAS.map((_, s) => clips.filter((c) => c.pista === s).map(({ inicio, lectura, largo, fuente }) => ({ inicio, lectura, largo, fuente })));
+const porFilas = clipsPorFila;
 /** Lo que decide cómo suena una toma (si cambia, hay que volver a darle su sonido al reproductor) */
 const claveSonido = (t: TomaCancion) => `${fuenteDeToma(t)}|${lecturaDeToma(t)}|${t.frames}|${t.ver ?? ""}|${vozDe(t)}`;
 
@@ -258,6 +258,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // La vista de pistas (cada una en su fila, como en un estudio): la onda de cada pista y la de cada toma
   const [verFilas, setVerFilas] = useState(false);
   const [ondasPistas, setOndasPistas] = useState<Ondas[] | null>(null);
+  /** Lo que dura cada sonido unido de las pistas (al unir clips: Cancion.fuentesClips) */
+  const [framesUnidas, setFramesUnidas] = useState<number[]>([]);
   const ondasTomas = useRef(new Map<string, Ondas>());
   /** El archivo entero de cada toma (por su fuente): de él sale lo que suena de cada una (su ventana) */
   const fuentesTomas = useRef(new Map<string, Int16Array>());
@@ -327,6 +329,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setGuardado(null);
     setOnda(null);
     setOndasPistas(null);
+    setFramesUnidas([]);
     setVerFilas(false);
     setPasos({ atras: 0, adelante: 0 });
     setClipsPistas([]);
@@ -421,6 +424,25 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         const clips = clipsDeCancion({ frames: cancion.frames, vacias: cancion.vacias, clipsPistas: guardada?.clipsPistas });
         clipsAhora.current = clips;
         setClipsPistas(clips);
+        // (los sonidos unidos que usan los clips: al reproductor y a la vista, con su onda)
+        const unidas = guardada?.fuentesClips ?? [];
+        const framesU: number[] = [];
+        const ondasU: Ondas[] = [];
+        for (let i = 0; i < unidas.length; i++) {
+          const clave = unidas[i];
+          if (!clave || !clips.some((c) => c.fuente === PISTAS.length + i)) continue;
+          const blob = await leerSonidoUnido(cancion.id, clave).catch(() => null);
+          if (!vivo) return;
+          if (!blob) continue;
+          const d = await leerWav(blob);
+          framesU[i] = d.length >> 1;
+          ondasU[PISTAS.length + i] = ondasDe(d);
+          r.ponerUnida(PISTAS.length, i, d);
+        }
+        if (framesU.length) {
+          setFramesUnidas(framesU);
+          setOndasPistas((o) => (o ? Object.assign([...o], ondasU) : o));
+        }
         if (!sonDeFabrica(clips, cancion)) r.ponerClips(porFilas(clips));
         // Tus tomas añadidas: al reproductor, después de las pistas (si alguna falla, sin ella)
         // (de las apartadas en su grupo, solo la ficha: suenan al elegirlas)
@@ -977,6 +999,95 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       apuntarPaso(antes);
       if (tomas) await sincronizarTomas(tomas);
       if (cambio.clips) ponerClipsAqui(cambio.clips);
+      return null;
+    });
+
+  /**
+   * Une en un sonido nuevo (J): clips de una fila (tal cual suenan, con sus huecos; el mezclador los mezcla
+   * y queda un clip que lee de ese sonido) o tomas sueltas de una misma voz (una toma nueva con su mezcla).
+   * Un solo paso: deshacer vuelve a lo de antes, y los sonidos de antes siguen guardados.
+   */
+  const unirAqui = (c: { clips?: string[]; tomas?: string[] }): Promise<string | null> =>
+    enCola(async () => {
+      const id = cancion.id;
+      const antes = fotoEstado();
+      if (c.clips?.length) {
+        const cs = clipsAhora.current.filter((x) => c.clips!.includes(x.id));
+        const r = rep.current;
+        if (cs.length < 2 || !r) return null;
+        if (new Set(cs.map((x) => x.pista)).size > 1) return "Para unir, los trozos tienen que estar en la misma fila.";
+        const fila = cs[0].pista;
+        const ini = Math.min(...cs.map((x) => x.inicio));
+        const fin = Math.max(...cs.map((x) => x.inicio + x.largo));
+        if (fin - ini > FRECUENCIA * 60 * 20) return "Es demasiado largo para unirlo de una vez: une trozos más cortos.";
+        let datos: Int16Array;
+        let fuente: number;
+        try {
+          datos = await r.unirClips(porFilas(cs)[fila] ?? [], ini, fin - ini);
+          if (idVivo.current !== id) return null;
+          fuente = await guardarSonidoUnido(id, idNuevo(), crearWav(datos, FRECUENCIA));
+        } catch (e) {
+          return motivoDe(e, "No se ha podido unir.");
+        }
+        if (idVivo.current !== id || fuente < PISTAS.length) return null;
+        const i = fuente - PISTAS.length;
+        const largo = datos.length >> 1;
+        setFramesUnidas((f) => Object.assign([...f], { [i]: largo }));
+        setOndasPistas((o) => (o ? Object.assign([...o], { [fuente]: ondasDe(datos) }) : o));
+        r.ponerUnida(PISTAS.length, i, datos);
+        const ids = new Set(cs.map((x) => x.id));
+        apuntarPaso(antes);
+        ponerClipsAqui([...clipsAhora.current.filter((x) => !ids.has(x.id)), { id: idClip(), pista: fila, fuente, inicio: ini, lectura: 0, largo }]);
+        return null;
+      }
+      const ts = tomasAhora.current.filter((t) => c.tomas?.includes(t.id));
+      if (ts.length < 2) return null;
+      if (ts.some((t) => t.trozos || tomasAhora.current.some((o) => o.id !== t.id && grupoDeToma(o) === grupoDeToma(t)))) return "Solo se unen tomas sueltas: las de una carpeta, no.";
+      if (ts.some((t) => t.proyecto)) return "Una toma compartida en el proyecto no se une: quítala del proyecto antes.";
+      if (new Set(ts.map((t) => vozDe(t))).size > 1) return "Para unir tus tomas, tienen que ser de la misma voz.";
+      const ini = Math.min(...ts.map((t) => t.desde));
+      const n = Math.max(...ts.map((t) => t.desde + t.frames)) - ini;
+      if (n > FRECUENCIA * 60 * 20) return "Es demasiado largo para unirlo de una vez: une tomas más cortas.";
+      const suma = new Float32Array(n * 2);
+      try {
+        for (const t of ts) {
+          const g = gananciaDeToma(t);
+          if (!g) continue;
+          const d = await fuenteDe(t);
+          const o = (t.desde - ini) * 2;
+          for (let k = 0; k < d.length && o + k < suma.length; k++) suma[o + k] += d[k] * g;
+        }
+      } catch (e) {
+        return motivoDe(e, "No se ha podido leer esa toma.");
+      }
+      if (idVivo.current !== id) return null;
+      const datos = new Int16Array(suma.length);
+      for (let k = 0; k < suma.length; k++) datos[k] = Math.max(-32768, Math.min(32767, Math.round(suma[k])));
+      const base = ts.reduce((a, b) => (b.desde < a.desde ? b : a));
+      const { proyecto: _p, grupo: _g, trozos: _z, igualado: _i, movida: _m, cortes: _c, fuente: _f, lectura: _l, total: _t, ver: _v, ...resto } = base;
+      void [_p, _g, _z, _i, _m, _c, _f, _l, _t, _v];
+      const ficha: TomaCancion = {
+        ...resto,
+        id: idNuevo(),
+        nombre: `${base.nombre} unida`.slice(0, 40),
+        desde: ini,
+        frames: n,
+        volumen: 1,
+        silencio: false,
+        aparte: false,
+        creada: Math.max(...ts.map((t) => t.creada)) + 1,
+      };
+      const ids = new Set(ts.map((t) => t.id));
+      soltarFichas();
+      try {
+        await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), Infinity, (lista) => lista.filter((t) => !ids.has(t.id)));
+      } catch (e) {
+        return motivoDe(e, "No se ha podido guardar la toma unida.");
+      }
+      if (idVivo.current !== id) return null;
+      fuentesTomas.current.set(`${id}:${fuenteDeToma(ficha)}`, datos);
+      apuntarPaso(antes);
+      await sincronizarTomas([...tomasAhora.current.filter((t) => !ids.has(t.id)), ficha]);
       return null;
     });
 
@@ -1872,6 +1983,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         clips={clipsPistas}
         ondasFuentes={ondasPistas}
         framesPistas={cancion.frames}
+        framesUnidas={framesUnidas}
+        onUnir={(c) => unirAqui(c)}
         onCambiar={cambiarEstado}
         posicion={posicion}
         tocando={tocando}

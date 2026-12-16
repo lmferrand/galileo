@@ -63,6 +63,9 @@ class MezcladorPistas extends AudioWorkletProcessor {
     // toma acaba después de la canción)
     this.clips = null;
     this.largo = 0;
+    // Los sonidos unidos (al unir clips de pistas distintas): el clip con fuente >= baseUnidas lee de aquí
+    this.unidas = [];
+    this.baseUnidas = 0;
     this.paso = 1; // frames de la fuente por muestra de salida
     this.tocando = false;
     this.g = new Float32Array(8);
@@ -162,13 +165,63 @@ class MezcladorPistas extends AudioWorkletProcessor {
         // Lo que suena en cada fila: sus clips (de qué pista sale, dónde empieza, desde dónde lee y cuánto dura)
         this.clips = Array.isArray(m.lista)
           ? m.lista.map((fila) =>
-              (fila || []).map((c) => ({ inicio: Math.round(c.inicio), lectura: Math.max(0, Math.round(c.lectura)), largo: Math.max(1, Math.round(c.largo)), fuente: c.fuente | 0 })),
+              (fila || []).map((c) => ({
+                inicio: Math.round(c.inicio),
+                lectura: Math.max(0, Math.round(c.lectura)),
+                largo: Math.max(1, Math.round(c.largo)),
+                fuente: c.fuente | 0,
+                // (pegado a otro clip que sigue su sonido: ese borde sin fundido, suena seguido)
+                pi: !!c.pi,
+                pd: !!c.pd,
+              })),
             )
           : null;
         break;
       case "largo":
         this.largo = Math.max(0, Math.round(m.frames) || 0);
         break;
+      case "unidas":
+        this.baseUnidas = m.base | 0;
+        this.unidas = Array.isArray(m.lista) ? m.lista : [];
+        break;
+      case "unida":
+        // (un sonido unido más, sin volver a mandar los demás)
+        this.baseUnidas = m.base | 0;
+        this.unidas[m.i | 0] = m.datos || null;
+        break;
+      case "unir": {
+        // Une unos clips de una fila en un sonido nuevo (tal cual suenan, sin el volumen de la pista):
+        // de `ini` a `ini + frames`, con sus fundidos de borde y sus huecos
+        const n = Math.max(0, m.frames | 0);
+        const L = new Float32Array(n);
+        const R = new Float32Array(n);
+        const ps = this.pistas;
+        for (const c of m.clips || []) {
+          const d = c.fuente < this.baseUnidas || !this.baseUnidas ? ps[c.fuente] : this.unidas[c.fuente - this.baseUnidas];
+          if (!d) continue;
+          const total = d.length >> 1;
+          const entra = c.lectura > 0 && !c.pi;
+          const sale = c.lectura + c.largo < total && !c.pd;
+          const desde = Math.max(0, m.ini - c.inicio);
+          const hasta = Math.min(c.largo, total - c.lectura, m.ini + n - c.inicio);
+          for (let q = desde; q < hasta; q++) {
+            let e = 1 / 32768;
+            if (entra && q < BORDE) e *= (q + 1) / (BORDE + 1);
+            if (sale && c.largo - q <= BORDE) e *= Math.min(1, (c.largo - q) / (BORDE + 1));
+            const a = (c.lectura + q) * 2;
+            const o = c.inicio + q - m.ini;
+            L[o] += d[a] * e;
+            R[o] += d[a + 1] * e;
+          }
+        }
+        const datos = new Int16Array(n * 2);
+        for (let i = 0; i < n; i++) {
+          datos[i * 2] = Math.max(-32768, Math.min(32767, Math.round(L[i] * 32768)));
+          datos[i * 2 + 1] = Math.max(-32768, Math.min(32767, Math.round(R[i] * 32768)));
+        }
+        this.port.postMessage({ tipo: "unido", id: m.id, datos }, [datos.buffer]);
+        break;
+      }
       case "vaciar":
         this.tomas = [];
         this.pistas = [];
@@ -319,12 +372,12 @@ class MezcladorPistas extends AudioWorkletProcessor {
     const k = g / 32768;
     for (let j = 0; j < fila.length; j++) {
       const c = fila[j];
-      const d = ps[c.fuente];
+      const d = c.fuente < this.baseUnidas || !this.baseUnidas ? ps[c.fuente] : this.unidas[c.fuente - this.baseUnidas];
       if (!d) continue;
       const total = d.length >> 1;
       const fin = c.inicio + c.largo;
-      const entra = c.lectura > 0;
-      const sale = c.lectura + c.largo < total;
+      const entra = c.lectura > 0 && !c.pi;
+      const sale = c.lectura + c.largo < total && !c.pd;
       // (solo las muestras que caen dentro del clip)
       const i0 = Math.max(0, Math.ceil((c.inicio / paso - n0) / r));
       const i1 = Math.min(cuantos, Math.ceil((fin / paso - n0) / r));
@@ -394,7 +447,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
           for (let c = 0; c < fila.length; c++) {
             const x = fila[c];
             if (p < x.inicio || p >= x.inicio + x.largo) continue;
-            const d = ps[x.fuente];
+            const d = x.fuente < this.baseUnidas || !this.baseUnidas ? ps[x.fuente] : this.unidas[x.fuente - this.baseUnidas];
             const q = x.lectura + p - x.inicio;
             if (d && q < (d.length >> 1) - 1) v += g * (d[q * 2] + d[q * 2 + 1]);
           }

@@ -5801,3 +5801,159 @@ button.vp-cab-elige:focus-visible {
   user-select: none;
   -webkit-user-select: none;
 }
+
+/* ---- Tijeras y Rango (como en un estudio) ---- */
+/* La línea de la tijera: dónde cortaría, con su tiempo */
+.vp-guia-corte {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dashed #f3d68a;
+  z-index: 5;
+  pointer-events: none;
+}
+.vp-guia-corte span {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(20, 14, 6, 0.85);
+  color: #f3d68a;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* Con la herramienta Rango, todo se marca (no se agarra nada) */
+.vp-cuerpo.con-rango .vp-lienzo,
+.vp-cuerpo.con-rango .vp-clip,
+.vp-cuerpo.con-rango .vp-bloque {
+  cursor: text;
+}
+.vp-cuerpo.con-rango .vp-carriles,
+.vp-cuerpo.con-rango .vp-region.vp-clip {
+  touch-action: none;
+}
+.vp-cuerpo.con-rango .vp-esquina {
+  display: none;
+}
+/* La franja del rango en cada fila: su asa arriba (mover; con Alt, copiar) y sus bordes */
+.vp-rango {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 3;
+  background: rgba(243, 214, 138, 0.2);
+  border-left: 1px solid #f3d68a;
+  border-right: 1px solid #f3d68a;
+  box-shadow: inset 0 0 0 1px rgba(243, 214, 138, 0.25);
+  pointer-events: none;
+}
+.vp-rango.moviendo {
+  background: rgba(243, 214, 138, 0.32);
+}
+.vp-rango.copiando {
+  background: rgba(140, 200, 160, 0.3);
+  border-color: #9fd8b0;
+}
+.vp-rango-asa {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 9px;
+  background: rgba(243, 214, 138, 0.75);
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+}
+.con-alt .vp-rango-asa {
+  cursor: copy;
+}
+.vp-rango-borde {
+  position: absolute;
+  top: 9px;
+  bottom: 0;
+  width: 10px;
+  cursor: ew-resize;
+  pointer-events: auto;
+  touch-action: none;
+}
+.vp-rango-borde.izq {
+  left: -5px;
+}
+.vp-rango-borde.der {
+  right: -5px;
+}
+@media (pointer: coarse) {
+  .vp-rango-asa {
+    height: 16px;
+  }
+  .vp-rango-borde {
+    top: 16px;
+    width: 22px;
+  }
+  .vp-rango-borde.izq {
+    left: -11px;
+  }
+  .vp-rango-borde.der {
+    right: -11px;
+  }
+}
+.vp-rango-texto {
+  position: absolute;
+  top: 11px;
+  left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(20, 14, 6, 0.85);
+  color: #f3d68a;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.vp-ambito {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.vp-ambito select {
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--linea);
+  background: var(--superficie);
+  color: var(--texto);
+  font: inherit;
+}
+/* (arrastrando sobre el inspector no se elige su texto) */
+.vp-inspector {
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* Los botones del rango y de lo elegido: compactos (en el móvil, sin el atajo de teclado y con el pie a raya) */
+.vp-pie-botones.compacto {
+  gap: 6px;
+}
+.vp-pie-botones.compacto .boton-secundario {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+.vp-pie-botones.compacto .vp-ambito select {
+  min-height: 34px;
+}
+@media (pointer: coarse) {
+  .vp-atajo {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .vp-pie {
+    max-height: 38vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
