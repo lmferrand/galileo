@@ -100,6 +100,8 @@ export interface ClipPista extends Fundidos {
   ganancia?: number;
   /** Callado: no suena (ni tapa lo que tenga debajo), pero sigue ahí */
   callado?: boolean;
+  /** Su nombre (F2 o el botón derecho); sin él, el de su pista */
+  nombre?: string;
 }
 
 /** Un clip estirado: de qué sonido salió su sonido estirado y cómo */

@@ -54,6 +54,10 @@ function limpiarClip(x: ClipPista): ClipPista {
     c = { ...c };
     delete c.ganancia;
   } else if (c.ganancia !== undefined && (c.ganancia < GANANCIA_MIN || c.ganancia > GANANCIA_MAX)) c = { ...c, ganancia: Math.max(GANANCIA_MIN, Math.min(GANANCIA_MAX, c.ganancia)) };
+  if (c.nombre !== undefined && !(typeof c.nombre === "string" && c.nombre.trim())) {
+    c = { ...c };
+    delete c.nombre;
+  } else if (c.nombre !== undefined && (c.nombre.length > 40 || c.nombre !== c.nombre.trim())) c = { ...c, nombre: c.nombre.trim().slice(0, 40) };
   if (c.callado !== undefined && c.callado !== true) {
     c = { ...c };
     delete c.callado;
@@ -78,7 +82,19 @@ export function sonDeFabrica(clips: ClipPista[], c: Pick<Cancion, "frames" | "va
     clips.length === fabrica.length &&
     fabrica.every((f) =>
       clips.some(
-        (x) => x.pista === f.pista && x.fuente === f.fuente && x.inicio === 0 && x.lectura === 0 && x.largo === f.largo && !x.fe && !x.fs && !x.semilla && !x.estiro && !x.ganancia && !x.callado,
+        (x) =>
+          x.pista === f.pista &&
+          x.fuente === f.fuente &&
+          x.inicio === 0 &&
+          x.lectura === 0 &&
+          x.largo === f.largo &&
+          !x.fe &&
+          !x.fs &&
+          !x.semilla &&
+          !x.estiro &&
+          !x.ganancia &&
+          !x.callado &&
+          !x.nombre,
       ),
     )
   );

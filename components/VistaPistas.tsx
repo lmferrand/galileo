@@ -52,6 +52,10 @@ import InspectorPistas, { type CanalInspector } from "./InspectorPistas";
 import EditorNotas, { type DatosNotas } from "./EditorNotas";
 import type { NotaVoz } from "@/lib/pistas/notasVoz";
 import { leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
+import { atajosDeFabrica, choques, guardarAtajos, leerAtajos, MENU_HERRAMIENTAS, ORDENES, ordenDe, RESERVADAS, teclasDe, textoTeclas, type IdOrden, type MapaAtajos } from "@/lib/pistas/atajos";
+import { guardarArchivo } from "@/lib/pistas/exportar";
+import { leerFormato, type Formato } from "@/lib/pistas/formato";
+import { esMovil } from "@/lib/pistas/aparato";
 
 export interface FilaPista {
   id: string;
@@ -140,6 +144,10 @@ interface Props {
   onUnir: (c: { clips?: string[]; tomas?: string[] }) => Promise<string | null>;
   /** Estira un clip de pista o una toma suelta hasta `largo` fotogramas, cambiando su sonido (conservando el tono o como una cinta) */
   onEstirar: (clave: string, largo: number, tono: boolean, alProgreso: (hecho: number) => void) => Promise<string | null>;
+  /** Hace la mezcla (toda la canción o de `tramo.desde` a `tramo.hasta`, en segundos) como suena, con sus efectos */
+  onExportar: (tramo: { desde: number; hasta: number } | null, formato: Formato, alProgreso: (hecho: number) => void) => Promise<{ blob: Blob; formato: Formato; aviso?: string; nombre: string }>;
+  /** Cambia el nombre de una toma */
+  onNombreToma: (id: string, nombre: string) => void;
   onRehacer: () => Promise<string | null>;
   /** La marca de inicio (⚑, en segundos): el espacio toca desde ella y, al parar, vuelve; null = sin marca */
   inicio: number | null;
@@ -703,6 +711,52 @@ interface Grupo {
 }
 /** Las herramientas, como en un estudio: mover (la mano), cortar (la tijera) y elegir lo mejor de cada toma */
 type Herramienta = "mover" | "cortar" | "rango" | "fundido" | "bucle" | "estirar" | "mejor";
+/** Las herramientas de la barra, con su orden (para su tecla) */
+const HERRAMIENTAS: { h: Herramienta; orden: IdOrden | null; icono: string; nombre: string; ayuda: string }[] = [
+  { h: "mover", orden: "herrMover", icono: "✋", nombre: "Mover", ayuda: "Arrastra tomas, carpetas y trozos cortados" },
+  { h: "cortar", orden: "herrCortar", icono: "✂", nombre: "Cortar", ayuda: "Toca donde quieras cortar (con Alt, en trozos iguales)" },
+  { h: "rango", orden: "herrRango", icono: "⇹", nombre: "Rango", ayuda: "Arrastra para marcar un trozo de tiempo en una o varias filas (o Ctrl + arrastrar con cualquier herramienta)" },
+  { h: "fundido", orden: "herrFundido", icono: "◢", nombre: "Fundido", ayuda: "Arrastra desde un borde: fundido de entrada o de salida; junto al de al lado, fundido cruzado. Alt + clic lo quita" },
+  { h: "bucle", orden: "herrBucle", icono: "↻", nombre: "Bucle", ayuda: "Arrastra un trozo de pista hacia la derecha para que se repita (hacia la izquierda, quitas vueltas)" },
+  { h: "estirar", orden: "herrEstirar", icono: "⇔", nombre: "Estirar", ayuda: "Arrastra un trozo de pista o una toma suelta para que dure más o menos: el sonido se estira de verdad" },
+  { h: "mejor", orden: null, icono: "★", nombre: "Lo mejor", ayuda: "En una carpeta abierta, pasa el dedo por los trozos buenos de cada toma" },
+];
+/** La ayuda del ratón: gesto y lo que hace (con la mano ✋) */
+const AYUDA_RATON: [string, string][] = [
+  ["Clic en un trozo o una toma", "Elegirlo. Con Mayús, añadirlo o quitarlo de lo elegido."],
+  ["Arrastrar la mitad de arriba", "Moverlo, también a otra fila. Con Alt al empezar, sale una copia."],
+  ["Arrastrar la mitad de abajo", "Marcar un rango de tiempo (en ⚙ se quita: entonces también mueve)."],
+  ["Arrastrar en un sitio vacío", "Un rectángulo para elegir varios."],
+  ["Esquinas de abajo", "Recortar o recuperar el principio o el final. Alt en la de la derecha: estirar."],
+  ["Esquinas de arriba", "Fundido de entrada o de salida. Alt en la de la derecha: bucle."],
+  ["Doble clic en una toma", "El editor de notas."],
+  ["Botón derecho", "Un menú con lo que se puede hacer ahí."],
+  ["Clic en la regla", "Poner ahí la línea. En su franja fina de arriba, arrastrar marca el ciclo."],
+  ["Ctrl + arrastrar", "Un rango, con cualquier herramienta."],
+  ["Mayús mientras arrastras", "Sin imán, libre."],
+  ["Esc mientras arrastras", "Cancelar: todo queda como estaba."],
+  ["Rueda", "Subir y bajar. Con Mayús, a los lados. Con Ctrl o Alt, acercar o alejar donde está el ratón."],
+  ["Con los dedos", "Dos dedos: acercar o alejar. Tocar y mantener: como el botón derecho (en Android)."],
+];
+/** Lo que se cuenta abajo al coger una herramienta */
+function notaHerramienta(h: Herramienta, tono: boolean): string {
+  switch (h) {
+    case "mover":
+      return "✋ Mover: arrastra una toma o una carpeta; en una toma cortada, arrastra un trozo y su principio se pega al imán.";
+    case "cortar":
+      return "✂ Cortar: toca justo donde quieras cortar (si lo tocado está elegido, se cortan todos los elegidos). Con Alt, en trozos iguales.";
+    case "rango":
+      return "⇹ Rango: arrastra sobre una o varias filas para marcar un trozo de tiempo. Luego: Supr lo borra, Mayús + Supr cierra el hueco, arrastra su franja para moverlo (con Alt, copiarlo).";
+    case "fundido":
+      return "◢ Fundido: en la mitad izquierda de un trozo, arrastra para el fundido de entrada; en la derecha, el de salida. Junto al trozo de al lado, un fundido cruzado. Alt + clic lo quita.";
+    case "bucle":
+      return "↻ Bucle: arrastra un trozo de pista hacia la derecha y lo que se ve se repite, vuelta tras vuelta (la última puede quedar a medias). Hacia la izquierda quitas vueltas.";
+    case "estirar":
+      return `⇔ Estirar: arrastra un trozo de pista o una toma suelta para que dure más o menos (de la mitad al doble). El sonido se estira de verdad, ${tono ? "conservando el tono" : "cambiando la velocidad y el tono, como una cinta"} (se cambia en ⚙).`;
+    default:
+      return "★ Lo mejor: abre una carpeta y pasa el dedo por los trozos buenos de cada toma; toca uno iluminado para quitarlo.";
+  }
+}
 /** Un bloque: `ts`, lo que se mueve con él (la carpeta entera o él solo) */
 interface ComoBloque {
   ts: TomaCancion[];
@@ -789,6 +843,8 @@ export default function VistaPistas({
   rehacer,
   onUnir: onUnirFuera,
   onEstirar: onEstirarFuera,
+  onExportar,
+  onNombreToma,
   onDeshacer,
   onRehacer,
   voces,
@@ -1098,7 +1154,8 @@ export default function VistaPistas({
       setEscala(e);
     };
     const rueda = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
+      // (Ctrl o Alt + rueda, o el pellizco del trackpad, que llega con Ctrl: acerca o aleja donde está el ratón)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) return;
       e.preventDefault();
       const d = Math.max(-60, Math.min(60, e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY));
       zoom(vivo.current.escala * Math.exp(-d * 0.01), e.clientX - borde());
@@ -2830,7 +2887,8 @@ export default function VistaPistas({
             // En un asa (o una esquina de abajo), se recorta ese borde. Con la tijera, se corta donde tocas.
             // Con el Puntero: Mayús + clic elige o deja de elegir; en una toma cortada, se mueve el trozo que
             // agarras; si no, se mueve lo elegido (con Alt al empezar, se copia). Con ★, se elige lo mejor
-            if (herramienta === "rango" || (e.ctrlKey && e.pointerType === "mouse")) return;
+            // (el botón derecho abre el menú: ver onContextMenu de los carriles)
+            if (e.button === 2 || herramienta === "rango" || (e.ctrlKey && e.pointerType === "mouse")) return;
             // (con candado: se elige, pero no se mueve ni se edita)
             if (pararPorCandado(e, clave)) return;
             const lado = (e.target as HTMLElement).dataset.lado;
@@ -2996,7 +3054,7 @@ export default function VistaPistas({
     const izq = (c.inicio / FRECUENCIA) * pxs;
     const ancho = Math.max(3, ((al?.tipo === "estirar" ? al.largo : c.largo) / FRECUENCIA) * pxs);
     const o = ondasFuentes[c.fuente];
-    const nombreC = nombreFuente(c.estiro ? c.estiro.fuente : c.fuente);
+    const nombreC = c.nombre ?? nombreFuente(c.estiro ? c.estiro.fuente : c.fuente);
     const est = estirando?.clave === clave ? estirando : null;
     // Con bucle: cada vuelta con su onda (las que se ven) y una raya donde empieza cada una
     // (la onda, como suena: con su ganancia; y tan alta como se haya pedido)
@@ -3013,7 +3071,8 @@ export default function VistaPistas({
           aria-label={`${nombreC}, de ${tiempoFino(c.inicio / FRECUENCIA)} a ${tiempoFino((c.inicio + c.largo) / FRECUENCIA)} s: arrástralo para moverlo; con Alt, para copiarlo`}
           aria-pressed={sel.includes(clave)}
           onPointerDown={(e) => {
-            if (herramienta === "rango" || (e.ctrlKey && e.pointerType === "mouse")) return;
+            // (el botón derecho abre el menú: ver onContextMenu de los carriles)
+            if (e.button === 2 || herramienta === "rango" || (e.ctrlKey && e.pointerType === "mouse")) return;
             // (con candado: se elige, pero no se mueve ni se edita)
             if (pararPorCandado(e, clave)) return;
             const dato = (e.target as HTMLElement).dataset;
@@ -3191,7 +3250,8 @@ export default function VistaPistas({
       const ts = f.como.carpeta ? f.como.ts : f.dentro ? tomas.filter((x) => grupoDeToma(x) === grupoDeToma(f.toma)) : [f.toma];
       unidades.set(clave, { clave, ts, quita: f.como.carpeta ? f.como.ts : [f.toma], copia: f.toma, clip: null, nombre: f.toma.nombre, ...extremos(f.dentro ? [f.toma] : ts) });
     }
-    for (const c of clips) unidades.set(`p:${c.id}`, { clave: `p:${c.id}`, ts: [], quita: [], copia: null, clip: c, nombre: nombreFuente(c.fuente), ini: c.inicio, fin: c.inicio + c.largo });
+    for (const c of clips)
+      unidades.set(`p:${c.id}`, { clave: `p:${c.id}`, ts: [], quita: [], copia: null, clip: c, nombre: c.nombre ?? nombreFuente(c.fuente), ini: c.inicio, fin: c.inicio + c.largo });
   }
   const elegidas = sel.map((k) => unidades.get(k)).filter((u): u is Unidad => !!u);
   /** De dónde a dónde va lo elegido con el Puntero */
@@ -3607,134 +3667,378 @@ export default function VistaPistas({
     setPieza(null);
   };
 
-  // Las teclas (como en un estudio): Ctrl + Z deshace; Ctrl + Mayús + Z o Ctrl + Y rehacen; Supr borra lo
-  // elegido; las flechas lo empujan 10 ms (con Mayús, 1 ms); Ctrl + A lo elige todo; Esc cancela lo que
-  // arrastras o deja de elegir; 1 y 2, las herramientas. En un campo de texto (o con AltGr), nada.
+  // ---- Las órdenes: una sola lista (lib/pistas/atajos) para el teclado, el botón derecho, el menú T y la ayuda ----
+  const [atajos, setAtajos] = useState<MapaAtajos>(leerAtajos);
+  const ponerAtajos = (m: MapaAtajos) => {
+    setAtajos(m);
+    guardarAtajos(m);
+  };
+  /** El menú de herramientas (T): la tecla siguiente elige una */
+  const [menuT, setMenuT] = useState(false);
+  /** El menú del botón derecho: dónde, y si es sobre algo (un trozo, una toma) o sobre el vacío */
+  const [menuCtx, setMenuCtx] = useState<{ x: number; y: number; sobre: "algo" | "vacio"; pegable: boolean } | null>(null);
+  const [verAyuda, setVerAyuda] = useState(false);
+  /** En la ayuda: la orden a la que se le está poniendo tecla (la siguiente que pulses) */
+  const [capturando, setCapturando] = useState<IdOrden | null>(null);
+  const [avisoAtajo, setAvisoAtajo] = useState<string | null>(null);
+  /** Cambiando el nombre de un trozo o de una toma (F2) */
+  const [renombrando, setRenombrando] = useState<{ clave: string; valor: string } | null>(null);
+  // Exportar (Mayús + E): qué trozo, en qué formato y cómo va
+  const [verExportar, setVerExportar] = useState(false);
+  const [expQue, setExpQue] = useState<"todo" | "rango" | "ciclo" | "elegido">("todo");
+  const [expFormato, setExpFormato] = useState<Formato>("mp3");
+  const [expEstado, setExpEstado] = useState<{ tipo: "haciendo"; pct: number } | { tipo: "listo"; blob: Blob; nombre: string; aviso?: string } | { tipo: "hecho" | "error"; texto: string } | null>(
+    null,
+  );
+  /** Antes de encuadrar (Z): la escala y el segundo del borde izquierdo, para volver con otra Z */
+  const encuadreAntes = useRef<{ escala: number; s: number } | null>(null);
+  const hayHoja = verAyuda || verExportar || !!renombrando;
+
+  const elegirHerramienta = (h: Herramienta) => {
+    setHerramienta(h);
+    setAviso(null);
+    setNota(notaHerramienta(h, pref.tono));
+  };
+  const HERR_DE: Partial<Record<IdOrden, Herramienta>> = { herrMover: "mover", herrCortar: "cortar", herrRango: "rango", herrFundido: "fundido", herrBucle: "bucle", herrEstirar: "estirar" };
+
+  /** Esc: cancela lo que arrastras, deja el punto de volumen, quita el rango o deja de elegir (por ese orden) */
+  const cancelarAlgo = (): boolean => {
+    if (cancelarAuto()) {
+      setNota("Cancelado: la línea sigue como estaba.");
+      return true;
+    }
+    if (puntoAuto) {
+      setPuntoAuto(null);
+      return true;
+    }
+    if (arrastre.current || rect || gestoRango.current) {
+      // (al soltar el botón llega un clic: no mueve la línea)
+      sinClic.current = true;
+      cancelar();
+      setNota("Cancelado: todo sigue como estaba.");
+      return true;
+    }
+    if (rango) {
+      setRango(null);
+      return true;
+    }
+    if (sel.length) {
+      setSel([]);
+      return true;
+    }
+    return false;
+  };
+
+  /** Encuadrar (Z): lo elegido (o el rango) llena la vista; otra Z, como estaba. Sin nada elegido, toda la canción */
+  const encuadrar = () => {
+    const el = carriles.current;
+    if (!el || base <= 0 || pxs <= 0) return;
+    const antes = encuadreAntes.current;
+    const ir = (e: number, s: number) => {
+      if (Math.abs(e - ahora) < 1e-4) el.scrollLeft = Math.max(0, s * pxs);
+      else {
+        ancla.current = { s: Math.max(0, s), x: 0 };
+        setEscala(e);
+      }
+    };
+    if (antes) {
+      encuadreAntes.current = null;
+      ir(antes.escala, antes.s);
+      setNota("Como estaba antes de encuadrar.");
+      return;
+    }
+    const [ini, fin] = rango ? [rango.ini, rango.fin] : elegidas.length ? [selIni, selFin] : [0, duracion * FRECUENCIA];
+    encuadreAntes.current = { escala: ahora, s: el.scrollLeft / pxs };
+    const s0 = ini / FRECUENCIA;
+    const e = Math.max(1, Math.min(maxEscala, (el.clientWidth * 0.8) / Math.max(0.001, ((fin - ini) / FRECUENCIA) * base)));
+    ir(e, s0 - (el.clientWidth * 0.1) / (base * e));
+    setNota(`${rango ? "El rango" : elegidas.length ? "Lo elegido" : "Toda la canción"} llena la vista. Pulsa ${textoTeclas(atajos, "encuadrar") || "Encuadrar"} otra vez para volver a como estaba.`);
+  };
+
+  /** F2: cambiar el nombre de lo elegido (un trozo de pista o una toma) */
+  const empezarRenombrar = () => {
+    if (elegidas.length !== 1) return setAviso("Elige un trozo o una toma (uno solo) para cambiarle el nombre.");
+    const u = elegidas[0];
+    if (u.clip) return setRenombrando({ clave: u.clave, valor: u.clip.nombre ?? nombreFuente(u.clip.fuente) });
+    const t = u.clave.startsWith("t:") ? tomas.find((x) => x.id === u.clave.slice(2)) : tomaSel;
+    if (t && !u.clave.startsWith("c:")) return setRenombrando({ clave: `t:${t.id}`, valor: t.nombre });
+    setAviso("Una carpeta se llama como su voz: ábrela y elige una toma para cambiarle el nombre.");
+  };
+  const guardarNombre = () => {
+    const r = renombrando;
+    if (!r) return;
+    setRenombrando(null);
+    const limpio = r.valor.trim().slice(0, 40);
+    const id = r.clave.slice(2);
+    if (r.clave.startsWith("p:")) {
+      const c = clips.find((x) => x.id === id);
+      if (!c) return;
+      const nuevo: ClipPista = { ...c };
+      delete nuevo.nombre;
+      // (vacío, o el de su pista: vuelve a llamarse como su pista)
+      if (limpio && limpio !== nombreFuente(c.fuente)) nuevo.nombre = limpio;
+      if ((nuevo.nombre ?? "") === (c.nombre ?? "")) return;
+      void onCambiar({ clips: clips.map((x) => (x.id === id ? nuevo : x)) }).then((m) =>
+        m ? setAviso(m) : setNota(nuevo.nombre ? `Ahora se llama «${nuevo.nombre}». Ctrl + Z lo deshace.` : "Vuelve a llamarse como su pista."),
+      );
+      return;
+    }
+    const t = tomas.find((x) => x.id === id);
+    if (!t || !limpio || limpio === t.nombre) return;
+    const candado = bloqueo(filaDeToma(id));
+    if (candado) return setAviso(candado);
+    onNombreToma(id, limpio);
+    setNota(`Ahora se llama «${limpio}».`);
+  };
+
+  /** De dónde a dónde (segundos) va lo que se exporta, o null si es la canción entera */
+  const tramoExportar = (que: typeof expQue): { desde: number; hasta: number } | null =>
+    que === "rango" && rango
+      ? { desde: rango.ini / FRECUENCIA, hasta: rango.fin / FRECUENCIA }
+      : que === "ciclo" && ciclo.desde !== null && ciclo.hasta !== null
+        ? { desde: ciclo.desde, hasta: ciclo.hasta }
+        : que === "elegido" && elegidas.length
+          ? { desde: selIni / FRECUENCIA, hasta: selFin / FRECUENCIA }
+          : null;
+  const abrirExportar = () => {
+    setExpQue(rango ? "rango" : elegidas.length ? "elegido" : "todo");
+    setExpFormato(leerFormato());
+    setExpEstado(null);
+    setVerExportar(true);
+  };
+  const exportarAhora = async () => {
+    if (expEstado?.tipo === "haciendo") return;
+    const tramo = expQue === "todo" ? null : tramoExportar(expQue);
+    if (expQue !== "todo" && (!tramo || tramo.hasta - tramo.desde < 0.05)) return setExpEstado({ tipo: "error", texto: "Ese trozo no dura nada: marca otro." });
+    setExpEstado({ tipo: "haciendo", pct: 0 });
+    try {
+      const a = await onExportar(tramo, expFormato, (h) => setExpEstado({ tipo: "haciendo", pct: Math.round(h * 100) }));
+      // (en el móvil, el menú de compartir necesita un toque nuevo)
+      if (esMovil()) return setExpEstado({ tipo: "listo", blob: a.blob, nombre: a.nombre, aviso: a.aviso });
+      const r = await guardarArchivo(a.blob, a.nombre);
+      setExpEstado({ tipo: "hecho", texto: r === "cancelado" ? "No se ha guardado." : `${r === "descargado" ? "Descargado" : "Guardado"}: ${a.nombre}${a.aviso ? ` · ${a.aviso}` : ""}` });
+    } catch (e) {
+      setExpEstado({ tipo: "error", texto: (e as Error).message || "No se ha podido hacer la mezcla." });
+    }
+  };
+  const entregarExportado = async () => {
+    if (expEstado?.tipo !== "listo") return;
+    const { blob, nombre: n, aviso: av } = expEstado;
+    const r = await guardarArchivo(blob, n);
+    if (r !== "cancelado") setExpEstado({ tipo: "hecho", texto: `${r === "descargado" ? "Descargado" : "Guardado"}: ${n}${av ? ` · ${av}` : ""}` });
+  };
+
+  /** ¿Se puede hacer ahora? (para el menú del botón derecho: lo que no, sale apagado) */
+  const puede = (id: IdOrden): boolean => {
+    switch (id) {
+      case "partir":
+        return elegidas.length > 0;
+      case "partirRango":
+      case "quitarCerrando":
+        return !!rango;
+      case "duplicar":
+      case "copiar":
+      case "cortarCopia":
+      case "borrar":
+        return elegidas.length > 0 || !!rango;
+      case "unir":
+        return elegidas.length > 1;
+      case "pegar":
+        return !!menuCtx?.pegable;
+      case "renombrar":
+        return elegidas.length === 1 && !elegidas[0].clave.startsWith("c:");
+      case "editorNotas":
+        return !!tomaSel;
+      case "deshacer":
+        return deshacer > 0;
+      case "rehacer":
+        return rehacer > 0;
+      case "empujarIzq":
+      case "empujarDer":
+      case "finoIzq":
+      case "finoDer":
+        return sel.length > 0;
+      default:
+        return true;
+    }
+  };
+
+  /**
+   * Hace la orden `id` (llegue del teclado, del botón derecho o de la ayuda). Devuelve si ha hecho algo con
+   * ella (entonces la tecla no hace nada más: ni baja la página ni pulsa el botón que tenga el foco).
+   */
+  const ejecutar = (id: IdOrden): boolean => {
+    // (arrastrando algo, solo Esc y tocar/parar)
+    if ((arrastre.current || gestoRango.current || gestoAuto.current || rect) && id !== "cancelar" && id !== "tocar") return true;
+    const h = HERR_DE[id];
+    if (h) {
+      elegirHerramienta(h);
+      return true;
+    }
+    switch (id) {
+      case "cancelar":
+        return cancelarAlgo();
+      case "herrMenu":
+        setMenuT(true);
+        return true;
+      case "tocar":
+        onAlternar();
+        return true;
+      case "principio":
+        onIr(0);
+        return true;
+      case "tocarMarcado":
+        // (solo lo marcado: el rango, o de principio a fin de lo elegido, y para al final)
+        if (rango) onTocarTramo(rango.ini / FRECUENCIA, rango.fin / FRECUENCIA);
+        else if (elegidas.length) onTocarTramo(selIni / FRECUENCIA, selFin / FRECUENCIA);
+        else setAviso(`${textoTeclas(atajos, "tocarMarcado") || "Tocar lo marcado"} toca solo lo marcado: marca un rango o elige algo antes.`);
+        return true;
+      case "ciclo":
+        alternarCiclo();
+        return true;
+      case "partir":
+        if (!editando) partirEnLinea();
+        return true;
+      case "partirRango":
+        if (!editando) partirEnRango();
+        return true;
+      case "duplicar":
+        if (!editando) duplicar();
+        return true;
+      case "unir":
+        if (!editando) unir();
+        return true;
+      case "borrar":
+        if (verAuto && puntoAuto) borrarPuntoAuto(puntoAuto.fila, puntoAuto.t);
+        else if (rango) borrarRango(false);
+        else if (sel.length) borrarElegido();
+        else return false;
+        return true;
+      case "quitarCerrando":
+        if (rango) borrarRango(true);
+        else setAviso("Para quitar y cerrar el hueco, marca antes un rango (herramienta Rango, o Ctrl + arrastrar).");
+        return true;
+      case "copiar":
+      case "cortarCopia": {
+        if (editando) return true;
+        const n = copiar();
+        if (!n) {
+          setAviso(rango ? "En ese rango no hay nada que copiar." : "Elige algo (o marca un rango) para copiarlo.");
+          return true;
+        }
+        if (id === "cortarCopia") {
+          if (rango) borrarRango(false);
+          else borrarElegido();
+        }
+        const pegarCon = textoTeclas(atajos, "pegar") || "«Pegar» (botón derecho)";
+        setNota(id === "cortarCopia" ? `Cortado (${n}). Pon la línea donde quieras y pulsa ${pegarCon} para pegarlo.` : `Copiado (${n}). Pon la línea donde quieras y pulsa ${pegarCon}.`);
+        return true;
+      }
+      case "pegar":
+        if (!editando) pegar();
+        return true;
+      case "elegirTodo":
+        setSel([...clips.map((c) => `p:${c.id}`), ...filasTomas.filter((f) => !f.dentro).map((f) => claveDe(f.toma, f.como))]);
+        setElegida(null);
+        return true;
+      case "deshacer":
+        if (!editando && deshacer > 0) void editar(null, null);
+        return true;
+      case "rehacer":
+        if (!editando && rehacer > 0) void rehacerAhora();
+        return true;
+      case "renombrar":
+        empezarRenombrar();
+        return true;
+      case "empujarIzq":
+      case "empujarDer":
+      case "finoIzq":
+      case "finoDer":
+        if (!sel.length) return false;
+        empujarElegido((id === "empujarIzq" || id === "finoIzq" ? -1 : 1) * (id === "finoIzq" || id === "finoDer" ? 1 : 10));
+        return true;
+      case "guardar":
+        setNota("No hace falta guardar: cada cambio se guarda solo, al momento, en este aparato.");
+        return true;
+      case "iman":
+        ponerPref({ imanActivo: !pref.imanActivo });
+        setNota(pref.imanActivo ? "Imán quitado: lo que arrastras va libre." : "Imán puesto: se pega a la cuadrícula, a la línea, a las marcas y a los bordes. Con Mayús, libre.");
+        return true;
+      case "encuadrar":
+        encuadrar();
+        return true;
+      case "automatizacion":
+        alternarAuto();
+        return true;
+      case "editorNotas":
+        if (tomaSel) abrirNotas(tomaSel);
+        else setAviso("Elige una toma de voz para abrir el editor de notas (o haz doble clic en ella).");
+        return true;
+      case "exportar":
+        abrirExportar();
+        return true;
+      case "ayuda":
+        setAvisoAtajo(null);
+        setVerAyuda(true);
+        return true;
+    }
+    return false;
+  };
+
+  // Las teclas (como en un estudio), según la lista de órdenes; cada uno puede cambiarlas en la ayuda. En un
+  // campo de texto, escribiendo con acentos (composición) o con AltGr, nada: se escribe como siempre.
   const teclas = useRef<(e: KeyboardEvent) => void>(() => undefined);
   useEffect(() => {
     teclas.current = (e: KeyboardEvent) => {
       if (e.key === "Alt") setConAlt(e.type === "keydown");
-      if (e.type !== "keydown" || e.isComposing) return;
+      if (e.type !== "keydown" || e.isComposing || e.keyCode === 229) return;
+      // (poniendo una tecla a una orden, en la ayuda: la que pulses es para eso)
+      if (capturando) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === "Escape") return setCapturando(null);
+        const t = teclasDe(e);
+        // (Ctrl, Alt o Mayús solos: espera a la tecla de verdad)
+        if (!t) return;
+        if (RESERVADAS.has(t)) return setAvisoAtajo(`«${t}» la usa el navegador o Windows: elige otra.`);
+        ponerAtajos({ ...atajos, [capturando]: [t] });
+        const otra = ORDENES.find((o) => o.id !== capturando && atajos[o.id].includes(t));
+        setAvisoAtajo(otra ? `«${t}» también la tenía «${otra.nombre}»: ahora la tienen las dos y solo hace la primera de la lista. Quítasela a una.` : null);
+        setCapturando(null);
+        return;
+      }
       const objetivo = e.target;
       if (objetivo instanceof HTMLElement && (objetivo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(objetivo.tagName))) return;
       if (tomaNotas) return;
-      const ctrl = e.ctrlKey || e.metaKey;
-      if (ctrl && e.altKey) return;
-      const k = e.key.toLowerCase();
-      if (e.key === "Escape") {
-        if (cancelarAuto()) {
-          e.preventDefault();
-          e.stopPropagation();
-          setNota("Cancelado: la línea sigue como estaba.");
-          return;
-        }
-        if (puntoAuto) {
-          e.preventDefault();
-          e.stopPropagation();
-          setPuntoAuto(null);
-          return;
-        }
-        if (arrastre.current || rect || gestoRango.current) {
-          e.preventDefault();
-          e.stopPropagation();
-          // (al soltar el botón llega un clic: no mueve la línea)
-          sinClic.current = true;
-          cancelar();
-          setNota("Cancelado: todo sigue como estaba.");
-        } else if (rango) {
-          e.preventDefault();
-          e.stopPropagation();
-          setRango(null);
-        } else if (sel.length) {
-          e.preventDefault();
-          e.stopPropagation();
-          setSel([]);
-        }
-        return;
-      }
-      if (ctrl && (k === "z" || k === "y")) {
-        e.preventDefault();
-        if (editando) return;
-        if (k === "y" || e.shiftKey) {
-          if (rehacer > 0) void rehacerAhora();
-        } else if (deshacer > 0) void editar(null, null);
-        return;
-      }
-      if (ctrl && k === "a") {
-        e.preventDefault();
-        setSel([...clips.map((c) => `p:${c.id}`), ...filasTomas.filter((f) => !f.dentro).map((f) => claveDe(f.toma, f.como))]);
-        setElegida(null);
-        return;
-      }
-      if (ctrl && (k === "c" || k === "x" || k === "v")) {
-        e.preventDefault();
-        if (editando || arrastre.current || gestoRango.current) return;
-        if (k === "v") return pegar();
-        const n = copiar();
-        if (!n) return setAviso(rango ? "En ese rango no hay nada que copiar." : "Elige algo (o marca un rango) para copiarlo.");
-        if (k === "x") {
-          if (rango) borrarRango(false);
-          else borrarElegido();
-        }
-        setNota(k === "x" ? `Cortado (${n}). Pon la línea donde quieras y pulsa Ctrl + V para pegarlo.` : `Copiado (${n}). Pon la línea donde quieras y pulsa Ctrl + V.`);
-        return;
-      }
-      if (ctrl || e.altKey || arrastre.current || gestoRango.current || gestoAuto.current) return;
-      if (k === "a" && !e.shiftKey) {
-        e.preventDefault();
-        alternarAuto();
-        return;
-      }
-      if ((e.key === "Delete" || e.key === "Backspace") && verAuto && puntoAuto) {
-        e.preventDefault();
-        borrarPuntoAuto(puntoAuto.fila, puntoAuto.t);
-        return;
-      }
-      if (editando && /^[sdj]$/.test(k)) return;
-      // Mayús + Espacio: toca solo lo marcado (el rango, o de principio a fin de lo elegido) y para al final
-      if ((e.code === "Space" || e.key === " ") && e.shiftKey) {
+      // (con un menú o una ventana abierta, Esc la cierra; lo demás es para ella)
+      if (menuCtx || hayHoja) {
+        if (e.key !== "Escape") return;
         e.preventDefault();
         e.stopPropagation();
-        if (rango) onTocarTramo(rango.ini / FRECUENCIA, rango.fin / FRECUENCIA);
-        else if (elegidas.length) onTocarTramo(selIni / FRECUENCIA, selFin / FRECUENCIA);
-        else setAviso("Mayús + Espacio toca solo lo marcado: marca un rango o elige algo antes.");
+        setMenuCtx(null);
+        setVerAyuda(false);
+        setVerExportar(false);
+        setRenombrando(null);
         return;
       }
-      if ((e.key === "Delete" || e.key === "Backspace") && rango) {
+      // (después de T: esta tecla elige la herramienta)
+      if (menuT) {
         e.preventDefault();
-        borrarRango(e.shiftKey);
-      } else if ((e.key === "Delete" || e.key === "Backspace") && e.shiftKey) {
+        e.stopPropagation();
+        setMenuT(false);
+        const m = e.ctrlKey || e.altKey || e.metaKey ? undefined : MENU_HERRAMIENTAS.find((x) => x.letra === e.key.toUpperCase());
+        if (m) elegirHerramienta(m.id === "herrMejor" ? "mejor" : (HERR_DE[m.id] ?? "mover"));
+        return;
+      }
+      const t = teclasDe(e);
+      if (!t) return;
+      const id = t === "Esc" ? "cancelar" : ordenDe(atajos, t);
+      if (!id) return;
+      // (Intro o Espacio en un botón con el foco lo pulsan, como siempre; Espacio, si es tocar/parar, toca)
+      if (t === "Intro" && objetivo instanceof HTMLElement && objetivo.closest("button, a, summary, [role=button], [role=menuitem], [role=switch], [role=tab]")) return;
+      if (ejecutar(id)) {
         e.preventDefault();
-        setAviso("Para quitar y cerrar el hueco, marca antes un rango (herramienta Rango, o Ctrl + arrastrar).");
-      } else if ((e.key === "Delete" || e.key === "Backspace") && sel.length) {
-        e.preventDefault();
-        borrarElegido();
-      } else if (k === "s") {
-        e.preventDefault();
-        if (e.shiftKey) partirEnRango();
-        else partirEnLinea();
-      } else if (k === "d") {
-        e.preventDefault();
-        duplicar();
-      } else if (k === "j") {
-        e.preventDefault();
-        unir();
-      } else if (e.key === "3") setHerramienta("rango");
-      else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && sel.length) {
-        e.preventDefault();
-        empujarElegido((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 10));
-      } else if (e.key === "1") setHerramienta("mover");
-      else if (e.key === "2") setHerramienta("cortar");
-      else if (e.key === "4") setHerramienta("fundido");
-      else if (e.key === "5") setHerramienta("bucle");
-      else if (e.key === "6") setHerramienta("estirar");
-      else if (k === "g") {
-        e.preventDefault();
-        ponerPref({ imanActivo: !pref.imanActivo });
-        setNota(pref.imanActivo ? "Imán quitado (G): lo que arrastras va libre." : "Imán puesto (G): se pega a la cuadrícula, a la línea, a las marcas y a los bordes. Con Mayús, libre.");
-      } else if (k === "c") {
-        e.preventDefault();
-        alternarCiclo();
+        e.stopPropagation();
       }
     };
   });
@@ -3787,6 +4091,18 @@ export default function VistaPistas({
     return () => cancelAnimationFrame(id);
   }, [arrastrando]);
 
+  // El menú del botón derecho: lo que sale (según lo que haya debajo) y dónde cabe
+  const listaMenu = !menuCtx
+    ? []
+    : (menuCtx.sobre === "algo"
+        ? (["partir", "partirRango", "duplicar", "unir", "-", "cortarCopia", "copiar", "pegar", "borrar", "quitarCerrando", "-", "renombrar", "editorNotas", "encuadrar", "-", "exportar"] as const)
+        : (["pegar", "elegirTodo", "-", "tocar", "principio", "ciclo", "-", "deshacer", "rehacer", "-", "encuadrar", "exportar", "ayuda"] as const)
+      )
+        .filter((id) => (id !== "partirRango" && id !== "quitarCerrando") || !!rango)
+        .filter((id) => id !== "editorNotas" || !!tomaSel);
+  const altoMenu = listaMenu.reduce((n, id) => n + (id === "-" ? 9 : 34), 12);
+  const izqMenu = Math.max(6, Math.min(menuCtx?.x ?? 0, window.innerWidth - 270));
+  const arribaMenu = Math.max(6, Math.min(menuCtx?.y ?? 0, window.innerHeight - altoMenu - 6));
   const verSeleccion = elegidas.length > 1 || (elegidas.length === 1 && !!elegidas[0].clip);
 
   return (
@@ -3924,41 +4240,13 @@ export default function VistaPistas({
           <span>Inspector</span>
         </button>
         <div className="vp-rejilla" role="group" aria-label="Herramienta">
-          {(
-            [
-              { h: "mover", icono: "✋", nombre: "Mover", ayuda: "Arrastra tomas, carpetas y trozos cortados" },
-              { h: "cortar", icono: "✂", nombre: "Cortar", ayuda: "Toca donde quieras cortar (con Alt, en trozos iguales). Tecla 2" },
-              { h: "rango", icono: "⇹", nombre: "Rango", ayuda: "Arrastra para marcar un trozo de tiempo en una o varias filas (o Ctrl + arrastrar con cualquier herramienta). Tecla 3" },
-              { h: "fundido", icono: "◢", nombre: "Fundido", ayuda: "Arrastra desde un borde: fundido de entrada o de salida; junto al de al lado, fundido cruzado. Alt + clic lo quita. Tecla 4" },
-              { h: "bucle", icono: "↻", nombre: "Bucle", ayuda: "Arrastra un trozo de pista hacia la derecha para que se repita (hacia la izquierda, quitas vueltas). Tecla 5" },
-              { h: "estirar", icono: "⇔", nombre: "Estirar", ayuda: "Arrastra un trozo de pista o una toma suelta para que dure más o menos: el sonido se estira de verdad. Tecla 6" },
-              { h: "mejor", icono: "★", nombre: "Lo mejor", ayuda: "En una carpeta abierta, pasa el dedo por los trozos buenos de cada toma" },
-            ] as const
-          ).map((x) => (
+          {HERRAMIENTAS.map((x) => (
             <button
               key={x.h}
               type="button"
               aria-pressed={herramienta === x.h}
-              title={x.ayuda}
-              onClick={() => {
-                setHerramienta(x.h);
-                setAviso(null);
-                setNota(
-                  x.h === "mover"
-                    ? "✋ Mover: arrastra una toma o una carpeta; en una toma cortada, arrastra un trozo y su principio se pega al imán."
-                    : x.h === "cortar"
-                      ? "✂ Cortar: toca justo donde quieras cortar (si lo tocado está elegido, se cortan todos los elegidos). Con Alt, en trozos iguales."
-                      : x.h === "rango"
-                        ? "⇹ Rango: arrastra sobre una o varias filas para marcar un trozo de tiempo. Luego: Supr lo borra, Mayús + Supr cierra el hueco, arrastra su franja para moverlo (con Alt, copiarlo)."
-                        : x.h === "fundido"
-                          ? "◢ Fundido: en la mitad izquierda de un trozo, arrastra para el fundido de entrada; en la derecha, el de salida. Junto al trozo de al lado, un fundido cruzado. Alt + clic lo quita."
-                          : x.h === "bucle"
-                            ? "↻ Bucle: arrastra un trozo de pista hacia la derecha y lo que se ve se repite, vuelta tras vuelta (la última puede quedar a medias). Hacia la izquierda quitas vueltas."
-                            : x.h === "estirar"
-                              ? `⇔ Estirar: arrastra un trozo de pista o una toma suelta para que dure más o menos (de la mitad al doble). El sonido se estira de verdad, ${pref.tono ? "conservando el tono" : "cambiando la velocidad y el tono, como una cinta"} (se cambia en ⚙).`
-                              : "★ Lo mejor: abre una carpeta y pasa el dedo por los trozos buenos de cada toma; toca uno iluminado para quitarlo.",
-                );
-              }}
+              title={`${x.ayuda}${x.orden && textoTeclas(atajos, x.orden) ? `. Tecla ${textoTeclas(atajos, x.orden)}` : ""}`}
+              onClick={() => elegirHerramienta(x.h)}
             >
               <span aria-hidden="true">{x.icono}</span> <span className="vp-herr-nombre">{x.nombre}</span>
             </button>
@@ -4093,6 +4381,26 @@ export default function VistaPistas({
             </div>
           )}
         </div>
+        <button
+          type="button"
+          className="vp-exp-boton"
+          onClick={abrirExportar}
+          title={`Exportar la mezcla, o solo el rango, el ciclo o lo elegido${textoTeclas(atajos, "exportar") ? ` (${textoTeclas(atajos, "exportar")})` : ""}`}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14" />
+          </svg>
+          <span>Exportar</span>
+        </button>
+        <button
+          type="button"
+          className="vp-ayuda-boton"
+          aria-label="Ratón y teclado"
+          title={`Ratón y teclado: la ayuda, y cambiar las teclas${textoTeclas(atajos, "ayuda") ? ` (${textoTeclas(atajos, "ayuda")})` : ""}`}
+          onClick={() => ejecutar("ayuda")}
+        >
+          ?
+        </button>
       </div>
 
       <div className={`vp-medio${inspector ? " con-inspector" : ""}`}>
@@ -4241,6 +4549,20 @@ export default function VistaPistas({
           <div
             className="vp-carriles"
             ref={carriles}
+            onContextMenu={(e) => {
+              // El botón derecho: un menú con lo que se puede hacer con lo que hay debajo (si no estaba elegido, se elige)
+              if ((e.target as HTMLElement).closest(".vp-regla")) return;
+              e.preventDefault();
+              if (arrastre.current || gestoRango.current || gestoAuto.current) return;
+              const u = (e.target as HTMLElement).closest<HTMLElement>("[data-unidad]")?.dataset.unidad;
+              if (u && !sel.includes(u)) {
+                setSel([u]);
+                if (u.startsWith("t:")) setElegida({ id: u.slice(2), carpeta: null });
+                else if (u.startsWith("p:")) setElegida(null);
+              }
+              setMenuT(false);
+              setMenuCtx({ x: e.clientX, y: e.clientY, sobre: u || (rango && sel.length === 0) ? "algo" : "vacio", pegable: !!portapapeles.current });
+            }}
             onScroll={(e) => {
               // (los nombres de las regiones siguen a la vista sin repintar nada: ver .vp-region-nombre)
               e.currentTarget.style.setProperty("--vp-scroll", `${e.currentTarget.scrollLeft}px`);
@@ -4857,6 +5179,312 @@ export default function VistaPistas({
           </div>
         )}
       </footer>
+
+      {menuT && (
+        <div className="vp-menu-fondo" onPointerDown={() => setMenuT(false)}>
+          <div className="vp-menu vp-menu-t" role="menu" aria-label="Herramientas" onPointerDown={(e) => e.stopPropagation()}>
+            <p className="vp-menu-titulo">Herramienta: pulsa su letra</p>
+            {MENU_HERRAMIENTAS.map((m) => (
+              <button
+                key={m.letra}
+                type="button"
+                role="menuitemradio"
+                aria-checked={herramienta === (m.id === "herrMejor" ? "mejor" : HERR_DE[m.id])}
+                onClick={() => {
+                  setMenuT(false);
+                  elegirHerramienta(m.id === "herrMejor" ? "mejor" : (HERR_DE[m.id] ?? "mover"));
+                }}
+              >
+                <kbd>{m.letra}</kbd>
+                <span>{m.nombre}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {menuCtx && (
+        <div
+          className="vp-menu-fondo"
+          onPointerDown={() => setMenuCtx(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setMenuCtx(null);
+          }}
+        >
+          <div
+            className="vp-menu"
+            role="menu"
+            aria-label="Qué hacer"
+            style={{ left: izqMenu, top: arribaMenu }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              // (con las flechas, de una a otra)
+              if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+              e.preventDefault();
+              const bs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+              const i = bs.indexOf(document.activeElement as HTMLButtonElement);
+              bs[(i + (e.key === "ArrowDown" ? 1 : bs.length - 1)) % bs.length]?.focus();
+            }}
+          >
+            {listaMenu.map((id, i) =>
+              id === "-" ? (
+                <hr key={`raya${i}`} />
+              ) : (
+                <button
+                  key={id}
+                  type="button"
+                  role="menuitem"
+                  disabled={!puede(id)}
+                  onClick={() => {
+                    setMenuCtx(null);
+                    ejecutar(id);
+                  }}
+                >
+                  <span>
+                    {ORDENES.find((o) => o.id === id)?.nombre}
+                    {id === "exportar" || id === "renombrar" || id === "ayuda" ? "…" : ""}
+                  </span>
+                  {textoTeclas(atajos, id) && <kbd>{textoTeclas(atajos, id)}</kbd>}
+                </button>
+              ),
+            )}
+          </div>
+        </div>
+      )}
+
+      {renombrando && (
+        <div className="hoja-fondo" onClick={() => setRenombrando(null)}>
+          <form
+            className="hoja vp-hoja-chica"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Cambiar el nombre"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              guardarNombre();
+            }}
+          >
+            <div className="hoja-asa" aria-hidden="true" />
+            <header className="hoja-cabecera">
+              <h2>Cambiar el nombre</h2>
+            </header>
+            <div className="hoja-cuerpo vp-renombrar">
+              <label>
+                <span>{renombrando.clave.startsWith("p:") ? "Nombre del trozo (vacío: el de su pista)" : "Nombre de la toma"}</span>
+                <input
+                  autoFocus
+                  value={renombrando.valor}
+                  maxLength={40}
+                  onChange={(e) => setRenombrando({ ...renombrando, valor: e.target.value })}
+                  onKeyDown={(e) => e.key === "Escape" && setRenombrando(null)}
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+              </label>
+              <div className="vp-pie-botones">
+                <button type="submit" className="boton-principal">
+                  Guardar
+                </button>
+                <button type="button" className="boton-secundario" onClick={() => setRenombrando(null)}>
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {verExportar &&
+        (() => {
+          const haciendo = expEstado?.tipo === "haciendo";
+          const de = (t: { desde: number; hasta: number } | null) => (t ? `de ${tiempoFino(t.desde)} a ${tiempoFino(t.hasta)}` : "");
+          const opciones = [
+            { que: "todo" as const, texto: `Toda la canción (${tiempoFino(duracion)})` },
+            ...(rango ? [{ que: "rango" as const, texto: `El tiempo del rango, en todas las filas (${de(tramoExportar("rango"))})` }] : []),
+            ...(ciclo.desde !== null && ciclo.hasta !== null ? [{ que: "ciclo" as const, texto: `El ciclo (${de(tramoExportar("ciclo"))})` }] : []),
+            ...(elegidas.length ? [{ que: "elegido" as const, texto: `Lo elegido (${de(tramoExportar("elegido"))})` }] : []),
+          ];
+          return (
+            <div className="hoja-fondo" onClick={() => !haciendo && setVerExportar(false)}>
+              <div className="hoja vp-hoja-chica" role="dialog" aria-modal="true" aria-label="Exportar" onClick={(e) => e.stopPropagation()}>
+                <div className="hoja-asa" aria-hidden="true" />
+                <header className="hoja-cabecera">
+                  <h2>Exportar</h2>
+                  <button type="button" className="boton-texto" disabled={haciendo} onClick={() => setVerExportar(false)}>
+                    Listo
+                  </button>
+                </header>
+                <div className="hoja-cuerpo vp-exportar">
+                  <fieldset disabled={haciendo}>
+                    <legend>Qué</legend>
+                    {opciones.map((o) => (
+                      <label key={o.que}>
+                        <input
+                          type="radio"
+                          name="vp-exp-que"
+                          checked={expQue === o.que}
+                          onChange={() => {
+                            setExpQue(o.que);
+                            setExpEstado(null);
+                          }}
+                        />{" "}
+                        {o.texto}
+                      </label>
+                    ))}
+                  </fieldset>
+                  <fieldset disabled={haciendo}>
+                    <legend>Formato</legend>
+                    <label>
+                      <input
+                        type="radio"
+                        name="vp-exp-formato"
+                        checked={expFormato === "mp3"}
+                        onChange={() => {
+                          setExpFormato("mp3");
+                          setExpEstado(null);
+                        }}
+                      />{" "}
+                      MP3: pesa poco, para escucharlo o mandarlo
+                    </label>
+                    <label>
+                      <input
+                        type="radio"
+                        name="vp-exp-formato"
+                        checked={expFormato === "wav"}
+                        onChange={() => {
+                          setExpFormato("wav");
+                          setExpEstado(null);
+                        }}
+                      />{" "}
+                      WAV: sin perder nada, para seguir trabajándolo
+                    </label>
+                  </fieldset>
+                  <p className="vp-exportar-nota">
+                    Sale como suena aquí: el volumen, el silencio y el solo de cada fila, los recortes, los fundidos, la ganancia de cada trozo, la línea de volumen y los efectos de la Mesa, con lo
+                    que siga sonando la reverb o el eco al final.
+                  </p>
+                  {haciendo && (
+                    <div className="vp-exportar-barra" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={expEstado.pct}>
+                      <span style={{ width: `${expEstado.pct}%` }} />
+                    </div>
+                  )}
+                  {(expEstado?.tipo === "hecho" || expEstado?.tipo === "error") && <p className={expEstado.tipo === "error" ? "vp-aviso" : "vp-exportar-hecho"}>{expEstado.texto}</p>}
+                  <div className="vp-pie-botones">
+                    {expEstado?.tipo === "listo" ? (
+                      <button type="button" className="boton-principal" onClick={() => void entregarExportado()}>
+                        Guardar «{expEstado.nombre}»
+                      </button>
+                    ) : (
+                      <button type="button" className="boton-principal" disabled={haciendo} onClick={() => void exportarAhora()}>
+                        {haciendo ? `Preparando… ${expEstado.pct} %` : "Exportar"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+      {verAyuda &&
+        (() => {
+          const chocan = choques(atajos);
+          const cerrar = () => {
+            setVerAyuda(false);
+            setCapturando(null);
+          };
+          return (
+            <div className="hoja-fondo" onClick={cerrar}>
+              <div className="hoja vp-hoja-ayuda" role="dialog" aria-modal="true" aria-label="Ratón y teclado" onClick={(e) => e.stopPropagation()}>
+                <div className="hoja-asa" aria-hidden="true" />
+                <header className="hoja-cabecera">
+                  <h2>Ratón y teclado</h2>
+                  <button type="button" className="boton-texto" onClick={cerrar}>
+                    Listo
+                  </button>
+                </header>
+                <div className="hoja-cuerpo vp-guia">
+                  <h3>Con el ratón (✋ Mover)</h3>
+                  <dl className="vp-ayuda-raton">
+                    {AYUDA_RATON.map(([gesto, hace]) => (
+                      <Fragment key={gesto}>
+                        <dt>{gesto}</dt>
+                        <dd>{hace}</dd>
+                      </Fragment>
+                    ))}
+                  </dl>
+                  <h3>Con el teclado</h3>
+                  <p className="vp-ayuda-nota">Toca «Cambiar» y pulsa la tecla nueva (Esc: la deja como estaba). Se guardan en este aparato. En un campo de texto, las teclas escriben.</p>
+                  {avisoAtajo && <p className="vp-aviso">{avisoAtajo}</p>}
+                  {(["Herramientas", "Tocar", "Editar", "Ver"] as const).map((g) => (
+                    <section key={g} className="vp-atajos-grupo">
+                      <h4>{g}</h4>
+                      <ul className="vp-atajos">
+                        {ORDENES.filter((o) => o.grupo === g).map((o) => {
+                          const ts = atajos[o.id];
+                          return (
+                            <li key={o.id} className={ts.some((t) => chocan.has(t)) ? "choca" : undefined}>
+                              <span className="vp-atajo-nombre">{o.nombre}</span>
+                              <span className="vp-atajo-teclas">
+                                {capturando === o.id ? (
+                                  <em className="vp-atajo-esperando">Pulsa la tecla…</em>
+                                ) : ts.length ? (
+                                  ts.map((t) => (
+                                    <kbd key={t} title={chocan.has(t) ? `También la tiene «${ORDENES.find((x) => x.id !== o.id && atajos[x.id].includes(t))?.nombre}»` : undefined}>
+                                      {t}
+                                    </kbd>
+                                  ))
+                                ) : (
+                                  <em>sin tecla</em>
+                                )}
+                              </span>
+                              {!o.fija && (
+                                <span className="vp-atajo-botones">
+                                  <button
+                                    type="button"
+                                    className="boton-texto"
+                                    onClick={() => {
+                                      setAvisoAtajo(null);
+                                      setCapturando(capturando === o.id ? null : o.id);
+                                    }}
+                                  >
+                                    {capturando === o.id ? "Cancelar" : "Cambiar"}
+                                  </button>
+                                  {ts.length > 0 && capturando !== o.id && (
+                                    <button type="button" className="boton-texto" onClick={() => ponerAtajos({ ...atajos, [o.id]: [] })}>
+                                      Quitar
+                                    </button>
+                                  )}
+                                </span>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  ))}
+                  <p className="vp-ayuda-nota">
+                    Después de {textoTeclas(atajos, "herrMenu") || "abrir el menú de herramientas"}: {MENU_HERRAMIENTAS.map((m) => `${m.letra} ${m.nombre}`).join(", ")}.
+                  </p>
+                  <div className="vp-pie-botones">
+                    <button
+                      type="button"
+                      className="boton-secundario"
+                      onClick={() => {
+                        setCapturando(null);
+                        ponerAtajos(atajosDeFabrica());
+                        setAvisoAtajo("Vuelven las teclas de fábrica.");
+                      }}
+                    >
+                      Volver a las teclas de fábrica
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
     </div>
   );
 }

@@ -6436,3 +6436,277 @@ button.vp-cab-elige:focus-visible {
     display: none;
   }
 }
+
+/* ---- Entrega 6: atajos, menús, exportar y ayuda (vista de pistas) ---- */
+.vp-exp-boton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px 0 9px;
+  border-radius: 999px;
+  border: 1px solid #0b0705;
+  background: linear-gradient(#3d3026, #2a2019);
+  box-shadow: inset 0 1px 0 rgba(255, 236, 205, 0.12);
+  color: var(--texto);
+  font: 700 13px/1 var(--f-ui);
+  cursor: pointer;
+}
+.vp-exp-boton svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.vp-ayuda-boton {
+  min-width: 34px;
+  min-height: 34px;
+  border-radius: 999px;
+  border: 1px solid #0b0705;
+  background: linear-gradient(#3d3026, #2a2019);
+  color: #e1c07a;
+  font: 700 16px/1 var(--f-ui);
+  cursor: pointer;
+}
+.vp-exp-boton:focus-visible,
+.vp-ayuda-boton:focus-visible,
+.vp-menu button:focus-visible {
+  outline: 2px solid #e1c07a;
+  outline-offset: 2px;
+}
+
+/* El menú del botón derecho y el de herramientas (T): como una placa de latón sobre madera */
+.vp-menu-fondo {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+.vp-menu {
+  position: fixed;
+  display: grid;
+  min-width: 240px;
+  max-width: min(320px, calc(100vw - 12px));
+  max-height: calc(100vh - 12px);
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid #0b0705;
+  background: linear-gradient(#33271e, #241b14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 205, 0.1),
+    0 14px 30px rgba(0, 0, 0, 0.55);
+  font: 600 13px/1.2 var(--f-ui);
+  color: var(--texto);
+  animation: aparece 120ms ease both;
+}
+.vp-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.vp-menu button:hover:not(:disabled),
+.vp-menu button:focus-visible {
+  background: rgba(225, 192, 122, 0.16);
+}
+.vp-menu button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.vp-menu hr {
+  margin: 4px 6px;
+  border: 0;
+  border-top: 1px solid rgba(225, 192, 122, 0.18);
+}
+.vp-menu kbd,
+.vp-guia kbd {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid #0b0705;
+  border-bottom-width: 2px;
+  background: linear-gradient(#efe3c8, #d6c39b);
+  color: #2a1f14;
+  font: 700 11px/1.3 var(--f-ui);
+  white-space: nowrap;
+}
+.vp-menu-t {
+  top: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 220px;
+}
+.vp-menu-t button {
+  justify-content: flex-start;
+}
+.vp-menu-t button[aria-checked="true"] {
+  color: #e1c07a;
+}
+.vp-menu-titulo {
+  padding: 6px 10px 8px;
+  color: #e1c07a;
+  font-size: 12px;
+}
+
+/* Las ventanas de exportar, cambiar el nombre y la ayuda */
+.vp-hoja-chica {
+  max-width: 460px;
+}
+.vp-hoja-ayuda {
+  max-width: 640px;
+}
+.vp-exportar,
+.vp-renombrar {
+  display: grid;
+  gap: 14px;
+}
+.vp-exportar fieldset {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.vp-exportar legend {
+  margin-bottom: 6px;
+  font-weight: 700;
+}
+.vp-exportar label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.35;
+}
+.vp-exportar input {
+  margin-top: 3px;
+}
+.vp-exportar-nota,
+.vp-ayuda-nota {
+  color: var(--texto-2);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.vp-exportar-barra {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--linea);
+  overflow: hidden;
+}
+.vp-exportar-barra span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #b48a42, #e1c07a);
+  transition: width 200ms ease;
+}
+.vp-exportar-hecho {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.vp-renombrar label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.vp-renombrar input {
+  min-height: 42px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--linea);
+  background: var(--bg);
+  color: var(--texto);
+  font: 500 16px/1 var(--f-ui);
+}
+.vp-guia h3 {
+  margin: 14px 0 8px;
+  font-size: 15px;
+}
+.vp-guia h4 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  color: var(--texto-2);
+}
+.vp-ayuda-raton {
+  display: grid;
+  grid-template-columns: minmax(130px, 36%) 1fr;
+  gap: 6px 14px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.vp-ayuda-raton dt {
+  font-weight: 700;
+}
+.vp-ayuda-raton dd {
+  margin: 0;
+}
+.vp-atajos {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vp-atajos li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--linea);
+  font-size: 13px;
+}
+.vp-atajo-teclas {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.vp-atajo-teclas em {
+  color: var(--texto-2);
+  font-size: 12px;
+}
+.vp-atajo-esperando {
+  color: #b07a1f !important;
+  font-weight: 700;
+}
+.vp-atajo-botones {
+  display: flex;
+  gap: 2px;
+}
+.vp-atajos li.choca kbd {
+  background: linear-gradient(#f4c9bd, #e2a593);
+  border-color: #6d2416;
+}
+@media (max-width: 600px) {
+  .vp-exp-boton span {
+    display: none;
+  }
+  .vp-exp-boton {
+    padding: 0 8px;
+  }
+  .vp-ayuda-raton {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .vp-ayuda-raton dd {
+    margin-bottom: 8px;
+  }
+  .vp-atajos li {
+    grid-template-columns: 1fr auto;
+  }
+  .vp-atajo-botones {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+}

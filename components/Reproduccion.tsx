@@ -2034,6 +2034,20 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       setGuardado({ estado: "error", texto: (e as Error).message || "No se ha podido preparar la mezcla." });
     }
   };
+  /** Exportar desde la vista de pistas: toda la canción o un trozo (segundos), con sus efectos */
+  const exportarDesdeVista = async (tramo: { desde: number; hasta: number } | null, formato: Formato, alProgreso: (hecho: number) => void) => {
+    const a = await mezclarCancion(
+      cancion,
+      efectivas,
+      undefined,
+      formato,
+      alProgreso,
+      mezclaVoces(vocesTodas),
+      canalesVoces,
+      tramo ? { desde: tramo.desde * FRECUENCIA, hasta: tramo.hasta * FRECUENCIA } : undefined,
+    );
+    return { ...a, nombre: nombreArchivo({ ...cancion, nombre }, efectivas, a.formato, tramo) };
+  };
   const entregar = async () => {
     if (guardado?.estado !== "listo") return;
     const r = await guardarArchivo(guardado.blob, guardado.nombre);
@@ -2204,6 +2218,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         ciclo={{ desde, hasta, activo: repetir && trozoValido }}
         onCiclo={ponerCiclo}
         onTocarTramo={tocarTramo}
+        onExportar={exportarDesdeVista}
+        onNombreToma={nombreToma}
         onUnir={(c) => unirAqui(c)}
         onEstirar={(clave, largo, tono, alProgreso) => estirarAqui(clave, largo, tono, alProgreso)}
         onCambiar={cambiarEstado}
