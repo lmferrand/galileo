@@ -1,5 +1,6 @@
 // Las 6 pistas que saca el separador, en el orden en que se muestran.
 
+import type { Automatizacion } from "./automatizacion";
 import type { Fundidos } from "./fundidos";
 
 export type Pista = "voz" | "guitarra" | "bajo" | "bateria" | "piano" | "resto";
@@ -95,6 +96,10 @@ export interface ClipPista extends Fundidos {
   desfase?: number;
   /** Estirado: lo que había antes de estirarlo (para quitarlo o estirarlo otra vez sin perder calidad) */
   estiro?: Estiro;
+  /** Su ganancia en dB (sin el dato, 0): sube o baja solo este trozo, antes del volumen de su fila */
+  ganancia?: number;
+  /** Callado: no suena (ni tapa lo que tenga debajo), pero sigue ahí */
+  callado?: boolean;
 }
 
 /** Un clip estirado: de qué sonido salió su sonido estirado y cómo */
@@ -160,6 +165,10 @@ export interface Cancion {
   fuentesClips?: (string | null)[];
   /** Donde dos trozos de una fila se pisan: sin el dato, suena el de encima (lib/pistas/fundidos); true, suenan los dos */
   juntos?: boolean;
+  /** La automatización de volumen de cada fila (lib/pistas/automatizacion) */
+  automatizacion?: Automatizacion;
+  /** Las filas con candado ("p:0"…, "v:0"…): nada de ellas se mueve, se corta ni se cambia */
+  bloqueadas?: string[];
 }
 
 const PISTA = Object.fromEntries(PISTAS.map((p) => [p.id, p])) as Record<Pista, (typeof PISTAS)[number]>;

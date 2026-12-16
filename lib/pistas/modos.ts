@@ -20,7 +20,11 @@ export const MODOS_ARRASTRE: { id: ModoArrastre; nombre: string; ayuda: string }
   { id: "solapar", nombre: "Solapar", ayuda: "Lo que sueltas se queda encima de lo que pisa: al sonar, manda el de encima. No se recorta nada." },
   { id: "sin", nombre: "Sin solapar", ayuda: "Lo que queda debajo pierde lo pisado: se recorta o se parte alrededor." },
   { id: "cruzado", nombre: "Fundido cruzado", ayuda: "Donde se pisan, los dos se cruzan con un fundido de igual potencia." },
-  { id: "hueco", nombre: "Cerrar hueco", ayuda: "Al mover o borrar, lo de detrás se corre para no dejar hueco; al pegar o duplicar, se corre para hacer sitio." },
+  {
+    id: "hueco",
+    nombre: "Cerrar hueco",
+    ayuda: "Al mover o borrar, lo de detrás se corre para no dejar hueco; al pegar o duplicar, se corre para hacer sitio. La línea de volumen de esas filas se corre con ello.",
+  },
 ];
 
 /** Lo que cuenta de un trozo para ver si pisa a otro: su fila y dónde está (fotogramas de la canción) */

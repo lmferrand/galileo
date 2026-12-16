@@ -255,6 +255,8 @@ export function juntarClips(cs: ClipPista[]): ClipPista | null {
   if (cs.length < 2) return null;
   // (los que tienen bucle no: se unen mezclando, como los de sonidos distintos)
   if (cs.some((c) => c.semilla)) return null;
+  // (ni los de ganancia distinta o callados: se unen mezclando, con su ganancia dentro)
+  if (cs.some((c) => c.callado || (c.ganancia ?? 0) !== (cs[0].ganancia ?? 0))) return null;
   const o = [...cs].sort((a, b) => a.inicio - b.inicio);
   const desfase = o[0].inicio - o[0].lectura;
   let fin = o[0].inicio + o[0].largo;

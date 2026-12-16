@@ -42,8 +42,22 @@ function clipValido(x: ClipPista): boolean {
 }
 
 /** Un clip guardado, con su bucle y su estirado en orden (lo que no tenga sentido, fuera) */
+/** La ganancia de un trozo: de −60 a +12 dB */
+export const GANANCIA_MIN = -60;
+export const GANANCIA_MAX = 12;
+/** Por cuánto suena un trozo (su ganancia; 0 si está callado) */
+export const gananciaDeClip = (c: Pick<ClipPista, "ganancia" | "callado">) => (c.callado ? 0 : Math.pow(10, (c.ganancia ?? 0) / 20));
+
 function limpiarClip(x: ClipPista): ClipPista {
   let c = x;
+  if (c.ganancia !== undefined && !(Number.isFinite(c.ganancia) && c.ganancia !== 0)) {
+    c = { ...c };
+    delete c.ganancia;
+  } else if (c.ganancia !== undefined && (c.ganancia < GANANCIA_MIN || c.ganancia > GANANCIA_MAX)) c = { ...c, ganancia: Math.max(GANANCIA_MIN, Math.min(GANANCIA_MAX, c.ganancia)) };
+  if (c.callado !== undefined && c.callado !== true) {
+    c = { ...c };
+    delete c.callado;
+  }
   if (c.semilla !== undefined && !(Number.isFinite(c.semilla) && c.semilla >= MINIMO_CLIP)) {
     c = { ...c };
     delete c.semilla;
@@ -62,7 +76,11 @@ export function sonDeFabrica(clips: ClipPista[], c: Pick<Cancion, "frames" | "va
   const fabrica = clipsDeCancion({ frames: c.frames, vacias: c.vacias });
   return (
     clips.length === fabrica.length &&
-    fabrica.every((f) => clips.some((x) => x.pista === f.pista && x.fuente === f.fuente && x.inicio === 0 && x.lectura === 0 && x.largo === f.largo && !x.fe && !x.fs && !x.semilla && !x.estiro))
+    fabrica.every((f) =>
+      clips.some(
+        (x) => x.pista === f.pista && x.fuente === f.fuente && x.inicio === 0 && x.lectura === 0 && x.largo === f.largo && !x.fe && !x.fs && !x.semilla && !x.estiro && !x.ganancia && !x.callado,
+      ),
+    )
   );
 }
 
@@ -180,9 +198,24 @@ export function sigueDespues(c: Pick<ClipPista, "inicio" | "lectura" | "largo" |
 /** Los clips de cada fila (orden de PISTAS), como los quiere el mezclador: con sus bordes pegados marcados */
 export function clipsPorFila(clips: ClipPista[]) {
   return PISTAS.map((_, s) => {
-    const fila = clips.filter((c) => c.pista === s);
+    // (los callados no suenan ni tapan lo de debajo: como si no estuvieran)
+    const fila = clips.filter((c) => c.pista === s && !c.callado);
     const p = pegados(fila);
-    return fila.map(({ inicio, lectura, largo, fuente, fe, fs, ce, cs, semilla, desfase }, i) => ({ inicio, lectura, largo, fuente, pi: p[i].izq, pd: p[i].der, fe, fs, ce, cs, semilla, desfase }));
+    return fila.map(({ inicio, lectura, largo, fuente, fe, fs, ce, cs, semilla, desfase, ganancia }, i) => ({
+      inicio,
+      lectura,
+      largo,
+      fuente,
+      pi: p[i].izq,
+      pd: p[i].der,
+      fe,
+      fs,
+      ce,
+      cs,
+      semilla,
+      desfase,
+      g: gananciaDeClip({ ganancia }),
+    }));
   });
 }
 
@@ -192,7 +225,18 @@ export function clipsPorFila(clips: ClipPista[]) {
  * cortados llevan su fundido corto, como al escucharlos (public/mezclador.worklet.js); los pegados a otro
  * clip que sigue su sonido, no.
  */
-export function sumarClips(L: Float32Array, R: Float32Array, clips: ClipPista[], fuentes: (Int16Array | null | undefined)[], g: number, juntos = false) {
+export function sumarClips(
+  L: Float32Array,
+  R: Float32Array,
+  todos: ClipPista[],
+  fuentes: (Int16Array | null | undefined)[],
+  g: number,
+  juntos = false,
+  /** La automatización de volumen de la fila (lib/pistas/automatizacion), si tiene */
+  auto: { en(p: number): number } | null = null,
+) {
+  // (los callados no suenan ni tapan lo de debajo)
+  const clips = todos.filter((c) => !c.callado);
   const p = pegados(clips);
   // (con sus fundidos; donde se pisan, suena el de encima: lib/pistas/fundidos)
   const encima = encimaDe(clips, juntos);
@@ -201,14 +245,17 @@ export function sumarClips(L: Float32Array, R: Float32Array, clips: ClipPista[],
     if (!d) return;
     const total = d.length >> 1;
     const pieza = { ...c, datos: d, entra: primeroQueLee(c) > 0 && !p[j].izq, sale: sigueDespues(c, total) && !p[j].der };
+    const gc = g * gananciaDeClip(c);
     sumarPieza(
       L,
       R,
       pieza,
       encima[j].map((k) => clips[k]),
-      g,
-      g,
+      gc,
+      gc,
       BORDE_CLIP,
+      0,
+      auto,
     );
   });
 }

@@ -118,6 +118,24 @@ function bordesDe(c, total) {
   return { entra: primero > 0 && !c.pi && !c.fe, sale: ultimo + 1 < total && !c.pd && !c.fs };
 }
 /** El bucle de un clip, en orden (sin bucle: semilla 0) */
+// La automatización de volumen de cada fila (lib/pistas/automatizacion): puntos { t, v, c } ordenados; entre
+// dos, el volumen pasa de uno a otro con su curva. Va sobre el fader de la fila.
+function formaAuto(x, c) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  if (!c || Math.abs(c) < 0.001) return x;
+  const k = 1 + 4 * Math.abs(c);
+  return c > 0 ? Math.pow(x, k) : 1 - Math.pow(1 - x, k);
+}
+function limpiarAuto(ps) {
+  if (!Array.isArray(ps) || !ps.length) return null;
+  const r = ps
+    .filter((p) => p && Number.isFinite(p.t) && Number.isFinite(p.v))
+    .map((p) => ({ t: Math.max(0, Math.round(p.t)), v: Math.max(0, Math.min(2, p.v)), c: Number.isFinite(p.c) ? Math.max(-1, Math.min(1, p.c)) : 0 }))
+    .sort((a, b) => a.t - b.t);
+  return r.length ? r : null;
+}
+
 function conBucle(c, largo) {
   const S = Math.round(+c.semilla || 0);
   if (!(S > 0)) return { semilla: 0, desfase: 0 };
@@ -183,6 +201,12 @@ class MezcladorPistas extends AudioWorkletProcessor {
     this.fHay = 0;
     this.trozoL = varias(N);
     this.trozoR = varias(N);
+    // La automatización de volumen de cada fila (pistas) y de cada voz: null, sin puntos
+    this.autoFila = [];
+    this.autoVoz = [null, null, null, null];
+    this.envFila = new Float32Array(N);
+    this.envVoz = [0, 1, 2, 3].map(() => new Float32Array(N));
+    this.hayEnvVoz = [false, false, false, false];
     this.ref = new Float32Array(HS);
     this.region = new Float32Array(2 * DELTA + HS + 2 * DEC);
     this.bloques = 0;
@@ -297,6 +321,8 @@ class MezcladorPistas extends AudioWorkletProcessor {
                   // (pegado a otro clip que sigue su sonido: ese borde sin fundido, suena seguido)
                   pi: !!c.pi,
                   pd: !!c.pd,
+                  // (su ganancia: la del trozo, aparte del volumen de la fila)
+                  g: Number.isFinite(c.g) ? Math.max(0, Math.min(8, c.g)) : 1,
                   ...conFundidos(c, largo),
                   ...conBucle(c, largo),
                 };
@@ -308,6 +334,11 @@ class MezcladorPistas extends AudioWorkletProcessor {
         break;
       case "largo":
         this.largo = Math.max(0, Math.round(m.frames) || 0);
+        break;
+      case "auto":
+        // La automatización de volumen: la de cada fila de pistas y la de cada voz
+        this.autoFila = Array.isArray(m.filas) ? m.filas.map(limpiarAuto) : [];
+        this.autoVoz = [0, 1, 2, 3].map((v) => (Array.isArray(m.voces) ? limpiarAuto(m.voces[v]) : null));
         break;
       case "unidas":
         this.baseUnidas = m.base | 0;
@@ -325,7 +356,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
         const L = new Float32Array(n);
         const R = new Float32Array(n);
         const ps = this.pistas;
-        const lista = (m.clips || []).map((c) => ({ ...c, ...conFundidos(c, c.largo), ...conBucle(c, c.largo) }));
+        const lista = (m.clips || []).map((c) => ({ ...c, g: Number.isFinite(c.g) ? Math.max(0, Math.min(8, c.g)) : 1, ...conFundidos(c, c.largo), ...conBucle(c, c.largo) }));
         ponerEncima(lista, this.juntos);
         for (const c of lista) {
           const d = c.fuente < this.baseUnidas || !this.baseUnidas ? ps[c.fuente] : this.unidas[c.fuente - this.baseUnidas];
@@ -335,7 +366,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
           const desde = Math.max(0, m.ini - c.inicio);
           const hasta = Math.min(c.largo, c.semilla ? Infinity : total - c.lectura, m.ini + n - c.inicio);
           for (let q = desde; q < hasta; q++) {
-            let e = 1 / 32768;
+            let e = c.g / 32768;
             if (entra && q < BORDE) e *= (q + 1) / (BORDE + 1);
             if (sale && c.largo - q <= BORDE) e *= Math.min(1, (c.largo - q) / (BORDE + 1));
             if (c.fe || c.fs) e *= propiaF(c, c.inicio + q);
@@ -449,11 +480,41 @@ class MezcladorPistas extends AudioWorkletProcessor {
   }
 
   /** Cada pista (con su volumen) en [n0, n0+cuantos) de la señal de salida, en su trozo. */
+  /** El volumen de una automatización en cada muestra de este trozo */
+  llenarAuto(ps, n0, cuantos, salida) {
+    const paso = this.paso;
+    const r = this.r;
+    const n = ps.length;
+    let i = 0;
+    for (let k = 0; k < cuantos; k++) {
+      const p = (n0 + k * r) * paso;
+      if (p <= ps[0].t) {
+        salida[k] = ps[0].v;
+        continue;
+      }
+      if (p >= ps[n - 1].t) {
+        salida[k] = ps[n - 1].v;
+        continue;
+      }
+      if (ps[i].t > p) i = 0;
+      while (i < n - 2 && ps[i + 1].t <= p) i++;
+      const a = ps[i];
+      const b = ps[i + 1];
+      salida[k] = a.v + (b.v - a.v) * formaAuto((p - a.t) / (b.t - a.t), a.c);
+    }
+  }
+
   leer(n0, cuantos) {
     const ps = this.pistas;
     const paso = this.paso;
     const r = this.r;
     const F = this.frames;
+    // (la automatización de cada voz en este trozo, para sus tomas)
+    for (let v = 0; v < 4; v++) {
+      const a = this.autoVoz[v];
+      this.hayEnvVoz[v] = !!a;
+      if (a) this.llenarAuto(a, n0, cuantos, this.envVoz[v]);
+    }
     for (let s = 0; s < this.ns; s++) {
       const TL = this.trozoL[s];
       const TR = this.trozoR[s];
@@ -480,6 +541,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
         TL.fill(0, 0, cuantos);
         TR.fill(0, 0, cuantos);
         this.sumarClips(TL, TR, n0, cuantos, fila, g);
+        this.conAuto(s, TL, TR, n0, cuantos);
         if (conVoces) this.sumarTomas(TL, TR, n0, cuantos, s, g);
         continue;
       }
@@ -502,7 +564,20 @@ class MezcladorPistas extends AudioWorkletProcessor {
           TR[i] = 0;
         }
       }
+      this.conAuto(s, TL, TR, n0, cuantos);
       if (conVoces) this.sumarTomas(TL, TR, n0, cuantos, s, g);
+    }
+  }
+
+  /** Lo de la fila `s` (sin sus voces), por su automatización de volumen, si tiene */
+  conAuto(s, TL, TR, n0, cuantos) {
+    const a = this.autoFila[s];
+    if (!a) return;
+    const env = this.envFila;
+    this.llenarAuto(a, n0, cuantos, env);
+    for (let i = 0; i < cuantos; i++) {
+      TL[i] *= env[i];
+      TR[i] *= env[i];
     }
   }
 
@@ -553,7 +628,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
         const q = pf | 0;
         const f = pf - q;
         const a = q * 2;
-        let e = k;
+        let e = k * c.g;
         if (entra && dentro < BORDE) e *= (dentro + 1) / (BORDE + 1);
         if (sale && fin - p <= BORDE) e *= Math.min(1, (fin - p) / (BORDE + 1));
         if (conF) e *= propiaF(c, p);
@@ -624,6 +699,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
       const conF = (t.fe > 0 && pA < d0 + t.fe) || (t.fs > 0 && pB >= d0 + Ft - t.fs);
       const kl = (k * t.g * vz.l) / 32768;
       const kr = (k * t.g * vz.r) / 32768;
+      const env = this.hayEnvVoz[t.v] ? this.envVoz[t.v] : null;
       for (let i = 0; i < cuantos; i++) {
         const p = (n0 + i * r) * paso - d0;
         if (p >= 0 && p < Ft - 1) {
@@ -633,6 +709,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
           let e = 1;
           if (conF) e *= propiaF(t, p + d0);
           for (let o = 0; o < sobre.length; o++) e *= dejaF(t, sobre[o], p + d0);
+          if (env) e *= env[i];
           TL[i] += kl * e * (dt[a] + (dt[a + 2] - dt[a]) * f);
           TR[i] += kr * e * (dt[a + 1] + (dt[a + 3] - dt[a + 1]) * f);
         }

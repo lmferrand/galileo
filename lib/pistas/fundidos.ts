@@ -220,7 +220,18 @@ export interface PiezaConSonido extends Pieza {
  * Suma a L y R un trozo, por gl y gr, con sus fundidos, sus bordes cortados y lo que le tapan los que van
  * encima. `borde`: lo que dura el fundido corto de un borde cortado. L[0] es el fotograma `desde` de la canción.
  */
-export function sumarPieza(L: Float32Array, R: Float32Array, c: PiezaConSonido, encima: Pieza[], gl: number, gr: number, borde: number, desde = 0) {
+export function sumarPieza(
+  L: Float32Array,
+  R: Float32Array,
+  c: PiezaConSonido,
+  encima: Pieza[],
+  gl: number,
+  gr: number,
+  borde: number,
+  desde = 0,
+  /** La automatización de volumen de su fila (lib/pistas/automatizacion): por cuánto suena en cada fotograma */
+  auto: { en(p: number): number } | null = null,
+) {
   const d = c.datos;
   if (!d) return;
   const total = d.length >> 1;
@@ -239,6 +250,7 @@ export function sumarPieza(L: Float32Array, R: Float32Array, c: PiezaConSonido, 
     if (sale && c.largo - q <= borde) e = Math.min(e, (c.largo - q) / (borde + 1));
     if (fe || fs) e *= propia(c, p);
     for (let j = 0; j < encima.length && e > 0; j++) e *= deja(c, encima[j], p);
+    if (auto) e *= auto.en(p);
     if (e <= 0) continue;
     if (S) {
       // (con bucle: la vuelta en que va y, cerca de una unión, el cruce con el sonido de antes de lo que se repite)

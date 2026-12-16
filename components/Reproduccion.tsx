@@ -24,6 +24,7 @@ import { esEspacioParaTocar } from "@/lib/espacio";
 import { componer, corridaDe, fichaLoMejor, ponerTrozo, TROZO_MINIMO as TROZO_MINIMO_TOMA } from "@/lib/pistas/comp";
 import { gananciaDeToma, guardarTomaGrabada, idNuevo, leerTomasDeCancion, MAX_TOMAS_CANCION, queSuenan, sonidoDeToma, sonidoEntero, tomaDeSonido, ventanaDe } from "@/lib/pistas/tomas";
 import { Reproductor } from "@/lib/pistas/reproductor";
+import { limpiarAutomatizacion, type Automatizacion } from "@/lib/pistas/automatizacion";
 import { sinLimpiarBajo } from "@/lib/pistas/importar";
 import { describirMezcla, guardarArchivo, mezclarCancion, nombreArchivo } from "@/lib/pistas/exportar";
 import {
@@ -143,7 +144,16 @@ const esMovil = () => typeof navigator !== "undefined" && /iPhone|iPad|Android/i
 interface Estado {
   tomas: TomaCancion[];
   clips: ClipPista[];
+  auto: Automatizacion;
+  /** Un paso de volumen de las tomas (desde el editor): al deshacerlo, vuelve su volumen y su silencio */
+  volumenes?: boolean;
 }
+/** La automatización, al reproductor: la de cada fila de pistas y la de cada voz */
+const mandarAuto = (r: Reproductor | null | undefined, a: Automatizacion) =>
+  r?.ponerAuto(
+    PISTAS.map((_, s) => a[`p:${s}`] ?? null),
+    Array.from({ length: MAX_VOCES }, (_, v) => a[`v:${v}`] ?? null),
+  );
 /** Los clips de cada fila (orden de PISTAS), como los quiere el reproductor */
 const porFilas = clipsPorFila;
 /** Lo que decide cómo suena una toma (si cambia, hay que volver a darle su sonido al reproductor) */
@@ -277,6 +287,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const [clipsPistas, setClipsPistas] = useState<ClipPista[]>([]);
   /** Donde dos trozos de una fila se pisan: false, suena el de encima; true, suenan los dos (Cancion.juntos) */
   const [juntos, setJuntos] = useState(false);
+  /** La automatización de volumen de cada fila (Cancion.automatizacion) */
+  const autoAhora = useRef<Automatizacion>({});
+  const [auto, setAuto] = useState<Automatizacion>({});
+  /** Las filas con candado (Cancion.bloqueadas): nada de ellas cambia */
+  const [bloqueadas, setBloqueadas] = useState<string[]>([]);
   /** El historial de la vista de pistas (como en un estudio): cada gesto, un paso; deshacer y rehacer */
   const historial = useRef<{ atras: Estado[]; adelante: Estado[] }>({ atras: [], adelante: [] });
   const [pasos, setPasos] = useState({ atras: 0, adelante: 0 });
@@ -341,6 +356,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setPasos({ atras: 0, adelante: 0 });
     setClipsPistas([]);
     setJuntos(false);
+    setAuto({});
+    setBloqueadas([]);
   }
   const cerrarMesa = useCallback(() => {
     setVerMesa(false);
@@ -392,6 +409,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     posicion.poner(0);
     tomasAhora.current = [];
     clipsAhora.current = [];
+    autoAhora.current = {};
     entrenador.current = { ...entrenador.current, activo: false, n: 0 };
     let vivo = true;
     // El entrenador: cada tantas vueltas del trozo, un 5 % más rápido, hasta la velocidad de la canción
@@ -454,6 +472,12 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         // (donde se pisan dos trozos: lo que diga la canción; sin dato, suena el de encima)
         setJuntos(!!guardada?.juntos);
         r.solape(!!guardada?.juntos);
+        // (la automatización de volumen y los candados, como se dejaron)
+        const au = limpiarAutomatizacion(guardada?.automatizacion);
+        autoAhora.current = au;
+        setAuto(au);
+        mandarAuto(r, au);
+        setBloqueadas(Array.isArray(guardada?.bloqueadas) ? guardada.bloqueadas.filter((k) => typeof k === "string") : []);
         if (!sonDeFabrica(clips, cancion)) r.ponerClips(porFilas(clips));
         // Tus tomas añadidas: al reproductor, después de las pistas (si alguna falla, sin ella)
         // (de las apartadas en su grupo, solo la ficha: suenan al elegirlas)
@@ -883,7 +907,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   };
 
   // ---- El historial de la vista de pistas: cada gesto, un paso (deshacer y rehacer, como en un estudio) ----
-  const fotoEstado = (): Estado => ({ tomas: tomasAhora.current, clips: clipsAhora.current });
+  const fotoEstado = (): Estado => ({ tomas: tomasAhora.current, clips: clipsAhora.current, auto: autoAhora.current });
   const contarPasos = () => setPasos({ atras: historial.current.atras.length, adelante: historial.current.adelante.length });
   /** Apunta cómo estaba todo antes de un cambio (lo que se podía rehacer se olvida) */
   const apuntarPaso = (antes: Estado = fotoEstado()) => {
@@ -896,7 +920,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     async (...a: A): Promise<string | null> => {
       const antes = fotoEstado();
       const motivo = await hacer(...a);
-      if (tomasAhora.current !== antes.tomas || clipsAhora.current !== antes.clips) apuntarPaso(antes);
+      if (tomasAhora.current !== antes.tomas || clipsAhora.current !== antes.clips || autoAhora.current !== antes.auto) apuntarPaso(antes);
       return motivo;
     };
   /** Los clips de las pistas: en la vista, en lo que suena y guardados con la canción */
@@ -906,6 +930,19 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     const fabrica = sonDeFabrica(clips, cancion);
     rep.current?.ponerClips(fabrica ? null : porFilas(clips));
     void actualizarCancion(cancion.id, { clipsPistas: fabrica ? undefined : clips }).catch(() => undefined);
+  };
+  /** La automatización de volumen: en la vista, en lo que suena y guardada con la canción */
+  const ponerAutoAqui = (a: Automatizacion) => {
+    autoAhora.current = a;
+    setAuto(a);
+    mandarAuto(rep.current, a);
+    void actualizarCancion(cancion.id, { automatizacion: Object.keys(a).length ? a : undefined }).catch(() => undefined);
+  };
+  /** Pone o quita el candado de una fila (no es un paso: se guarda con la canción) */
+  const bloquearFila = (fila: string, si: boolean) => {
+    const n = si ? [...new Set([...bloqueadas, fila])] : bloqueadas.filter((k) => k !== fila);
+    setBloqueadas(n);
+    void actualizarCancion(cancion.id, { bloqueadas: n.length ? n : undefined }).catch(() => undefined);
   };
   /**
    * Pone esta lista de tomas: en la vista, guardada, y en el reproductor solo lo que cambia (las que se
@@ -947,6 +984,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     const ahora = new Map(tomasAhora.current.map((t) => [t.id, t]));
     const tomas = e.tomas.map((t) => {
       const y = ahora.get(t.id);
+      // (si el paso fue de volumen, vuelve el de entonces)
+      if (y && e.volumenes) return { ...t, nombre: y.nombre, proyecto: y.proyecto };
       if (y) return { ...t, volumen: y.volumen, silencio: y.silencio, nombre: y.nombre, proyecto: y.proyecto };
       // (una que se quitó del proyecto vuelve solo a este aparato)
       const { proyecto: _fuera, ...resto } = t;
@@ -955,13 +994,14 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     });
     await sincronizarTomas(tomas);
     if (e.clips !== clipsAhora.current) ponerClipsAqui(e.clips);
+    if (e.auto !== autoAhora.current) ponerAutoAqui(e.auto);
   };
   const deshacerPaso = (): Promise<string | null> =>
     enCola(async () => {
       const h = historial.current;
       const e = h.atras[h.atras.length - 1];
       if (!e) return null;
-      historial.current = { atras: h.atras.slice(0, -1), adelante: [...h.adelante, fotoEstado()] };
+      historial.current = { atras: h.atras.slice(0, -1), adelante: [...h.adelante, { ...fotoEstado(), volumenes: e.volumenes }] };
       contarPasos();
       await restaurar(e);
       return null;
@@ -971,7 +1011,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       const h = historial.current;
       const e = h.adelante[h.adelante.length - 1];
       if (!e) return null;
-      historial.current = { atras: [...h.atras, fotoEstado()], adelante: h.adelante.slice(0, -1) };
+      historial.current = { atras: [...h.atras, { ...fotoEstado(), volumenes: e.volumenes }], adelante: h.adelante.slice(0, -1) };
       contarPasos();
       await restaurar(e);
       return null;
@@ -980,7 +1020,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
    * Un cambio de la vista de pistas (mover, copiar, recortar, borrar clips y tomas…): las fichas y los
    * clips nuevos, de una vez y en un solo paso. Si se quita una toma compartida, se quita del proyecto.
    */
-  const cambiarEstado = (cambio: { tomas?: TomaCancion[]; clips?: ClipPista[] }): Promise<string | null> =>
+  const cambiarEstado = (cambio: { tomas?: TomaCancion[]; clips?: ClipPista[]; auto?: Automatizacion; volumenes?: boolean }): Promise<string | null> =>
     enCola(async () => {
       const antes = fotoEstado();
       let tomas = cambio.tomas;
@@ -1008,9 +1048,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
           tomas = tomas.map((t) => (nuevas.has(t.id) ? { ...t, aparte: false } : t));
         }
       }
-      apuntarPaso(antes);
+      apuntarPaso(cambio.volumenes ? { ...antes, volumenes: true } : antes);
       if (tomas) await sincronizarTomas(tomas);
       if (cambio.clips) ponerClipsAqui(cambio.clips);
+      if (cambio.auto) ponerAutoAqui(cambio.auto);
       return null;
     });
 
@@ -2166,6 +2207,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onUnir={(c) => unirAqui(c)}
         onEstirar={(clave, largo, tono, alProgreso) => estirarAqui(clave, largo, tono, alProgreso)}
         onCambiar={cambiarEstado}
+        auto={auto}
+        bloqueadas={bloqueadas}
+        onBloquear={bloquearFila}
         posicion={posicion}
         tocando={tocando}
         onAlternar={alternar}

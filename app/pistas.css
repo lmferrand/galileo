@@ -5323,7 +5323,8 @@ button.vp-cab-elige:focus-visible {
     top: 0;
     bottom: 0;
     right: 0;
-    z-index: 6;
+    /* (encima de los trozos y de la línea de volumen) */
+    z-index: 12;
     width: min(252px, 70vw);
     border-right: 0;
     border-left: 1px solid #0b0705;
@@ -6250,4 +6251,188 @@ button.vp-cab-elige:focus-visible {
 .vp.con-alt .vp-region .vp-esquina.der,
 .vp.con-alt .vp-bloque .vp-esquina.der {
   cursor: col-resize;
+}
+
+/* ---- Entrega 5: candado, ganancia del trozo y automatización de volumen ---- */
+.vp-ms.candado {
+  display: inline-grid;
+  place-items: center;
+}
+.vp-ms.candado[aria-pressed="true"] {
+  background: linear-gradient(#d9b56a, #a37a33);
+  color: #241706;
+  box-shadow: 0 0 7px rgba(220, 175, 90, 0.5);
+}
+.vp-carril.con-candado,
+.vp-carril-voz.con-candado {
+  background-image: repeating-linear-gradient(135deg, rgba(255, 220, 160, 0.05) 0 6px, transparent 6px 12px);
+}
+.vp-region.con-candado {
+  cursor: not-allowed;
+}
+.vp-region.callada {
+  opacity: 0.38;
+  filter: grayscale(0.7);
+}
+.vp-ganancia {
+  align-items: center;
+}
+.vp-alto-onda {
+  width: auto;
+  min-width: 34px;
+  padding: 0 8px;
+  font-weight: 700;
+}
+/* El botón «Volumen» (automatización, tecla A) */
+.vp-auto-boton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid #0b0705;
+  background: linear-gradient(#3d3026, #2a2019);
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.vp-auto-boton[aria-pressed="true"] {
+  background: linear-gradient(#f0c96a, #c4902e);
+  color: #21170c;
+  box-shadow: 0 0 8px rgba(240, 190, 90, 0.45);
+}
+.vp-auto-boton:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 2px;
+}
+/* Con la automatización a la vista, los trozos se apagan un poco y no se tocan */
+.vp.ver-auto .vp-region,
+.vp.ver-auto .vp-carril-tomas {
+  opacity: 0.6;
+}
+.vp.ver-auto .vp-carril-tomas {
+  pointer-events: none;
+}
+/* (la línea de cada voz va dentro de su fila) */
+.vp-carril-voz {
+  position: relative;
+}
+.vp.ver-auto .vp-carril-voz,
+.vp.ver-auto .vp-cab-voz {
+  height: 72px;
+}
+.vp-auto {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  cursor: crosshair;
+  touch-action: pan-x pan-y;
+  background: linear-gradient(rgba(20, 12, 6, 0.28), rgba(20, 12, 6, 0.12));
+}
+.vp-auto.con-candado {
+  cursor: not-allowed;
+}
+.vp-auto-zona {
+  position: absolute;
+  inset: 6px 0;
+  pointer-events: none;
+}
+.vp-auto-zona .vp-auto-punto {
+  pointer-events: auto;
+}
+.vp-auto-linea {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.vp-auto-linea path {
+  fill: none;
+  stroke: #ffcf6b;
+  stroke-width: 2;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.7));
+}
+.vp-auto.vacia .vp-auto-linea path {
+  stroke-dasharray: 5 5;
+  opacity: 0.55;
+}
+.vp-auto-punto {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid #2a1a08;
+  background: #ffcf6b;
+  transform: translate(-50%, -50%);
+  cursor: grab;
+  touch-action: none;
+}
+.vp-auto-punto::before {
+  /* (más fácil de coger con el dedo) */
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+}
+.vp-auto-punto.elegido {
+  background: #fff1c9;
+  box-shadow: 0 0 0 3px rgba(255, 207, 107, 0.45);
+}
+.vp-auto-valor {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 5px);
+  transform: translateX(-50%);
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #1a1208;
+  border: 1px solid #5a4318;
+  color: #ffcf6b;
+  font: 700 10px/1.4 var(--f-ui);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.vp-auto-pie {
+  display: grid;
+  gap: 6px;
+}
+.vp-auto-pie p {
+  margin: 0;
+}
+@media (max-width: 700px) {
+  .vp-auto-boton .vp-herr-nombre {
+    display: none;
+  }
+  .vp-auto-punto {
+    width: 14px;
+    height: 14px;
+  }
+}
+/* En el móvil, los mandos de arriba (deshacer, rehacer, ⚑, −, + y ↕) caben en una fila */
+@media (max-width: 600px) {
+  .vp-control .vp-mandos {
+    gap: 4px;
+  }
+  .vp-control .vp-mandos > button {
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0;
+  }
+  .vp-control .vp-mandos > .vp-alto-onda {
+    width: auto;
+    padding: 0 5px;
+    font-size: 13px;
+  }
+}
+/* (en un móvil se acerca con dos dedos: − y + sobran y no caben) */
+@media (max-width: 600px) and (pointer: coarse) {
+  .vp-control .vp-mandos > [aria-label="Alejar"],
+  .vp-control .vp-mandos > [aria-label="Acercar"] {
+    display: none;
+  }
 }

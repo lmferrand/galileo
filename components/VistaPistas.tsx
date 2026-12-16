@@ -31,12 +31,13 @@ import {
   type TomaCancion,
   type Trozo,
 } from "@/lib/pistas/tipos";
-import { clipConBucle, clipRecortado, idClip, limitarBorde, MAX_BUCLE, MINIMO_CLIP, tomaRecortada, vueltasSueltas } from "@/lib/pistas/clips";
+import { clipConBucle, clipRecortado, GANANCIA_MAX, GANANCIA_MIN, gananciaDeClip, idClip, limitarBorde, MAX_BUCLE, MINIMO_CLIP, tomaRecortada, vueltasSueltas } from "@/lib/pistas/clips";
+import { aDb, AUTO_MAX, alturaDe, correrAutomatizacion, deAltura, deDb, forma, limpiarPuntos, textoDb, type Automatizacion, type PuntoAuto } from "@/lib/pistas/automatizacion";
 import { ESTIRAR_MAX, ESTIRAR_MIN } from "@/lib/pistas/estirar";
 import { idNuevo } from "@/lib/pistas/tomas";
 import { aislarClips, aislarTomas, copiaDeToma, cortesIguales, juntarClips, MIN_TROZO, moverRango, partesIguales, partirClipsEn, quitarRango, type Rango } from "@/lib/pistas/rango";
 import { CRUZADO_CORTO, cruzar, curva, vueltasDe, type Curva, type Fundidos } from "@/lib/pistas/fundidos";
-import { borrarCerrando, correrDesde, MODOS_ARRASTRE, resolverSolapes, type Ambito, type ModoArrastre } from "@/lib/pistas/modos";
+import { borrarCerrando, correrDesde, juntarTramos, MODOS_ARRASTRE, resolverSolapes, type Ambito, type ModoArrastre } from "@/lib/pistas/modos";
 import type { ClickCancion, Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
@@ -82,7 +83,12 @@ interface Props {
   /** Lo que dura cada sonido unido (la fuente PISTAS.length + i de los clips) */
   framesUnidas: number[];
   /** Un cambio de clips o tomas (mover, copiar, recortar, borrar…), de una vez y en un solo paso que se puede deshacer; el motivo si no se puede */
-  onCambiar: (c: { tomas?: TomaCancion[]; clips?: ClipPista[] }) => Promise<string | null>;
+  onCambiar: (c: Cambio) => Promise<string | null>;
+  /** La automatización de volumen de cada fila (lib/pistas/automatizacion): se cambia con onCambiar */
+  auto: Automatizacion;
+  /** Las filas con candado ("p:0"…, "v:0"…): nada de ellas cambia */
+  bloqueadas: string[];
+  onBloquear: (fila: string, si: boolean) => void;
   posicion: Posicion;
   tocando: boolean;
   onAlternar: () => void;
@@ -432,7 +438,30 @@ function caminoGuardado(onda: Float32Array, k: number): string {
  * `desde`: dónde empieza en la canción; `ini`–`fin`: lo que se ve (segundos de la canción). Un clip
  * enseña solo su ventana del sonido: desde `lectura` (segundos del sonido) y `largo` segundos.
  */
-function Onda({ ondas, pxs, desde, ini, fin, lectura = 0, largo }: { ondas: Ondas; pxs: number; desde: number; ini: number; fin: number; lectura?: number; largo?: number }) {
+function Onda({
+  ondas,
+  pxs,
+  desde,
+  ini,
+  fin,
+  lectura = 0,
+  largo,
+  k = 1,
+}: {
+  ondas: Ondas;
+  pxs: number;
+  desde: number;
+  ini: number;
+  fin: number;
+  lectura?: number;
+  largo?: number;
+  /** Cuánto más alta se ve (la altura de la onda y la ganancia del trozo): solo el dibujo */
+  k?: number;
+}) {
+  // (más alta: se mira solo la parte del medio; lo que se sale, no se ve)
+  const kk = Math.max(0.05, Math.min(16, k));
+  const y0 = (1 - 1 / kk).toFixed(4);
+  const alto = (2 / kk).toFixed(4);
   if (pxs < PX_DETALLE) {
     const o = ondas.gruesa;
     const dura = o.length / ONDA_POR_SEGUNDO;
@@ -441,7 +470,7 @@ function Onda({ ondas, pxs, desde, ini, fin, lectura = 0, largo }: { ondas: Onda
       <svg
         className="vp-onda"
         style={entera ? undefined : { left: -lectura * pxs, right: "auto", width: dura * pxs }}
-        viewBox={`0 0 ${Math.max(1, o.length)} 2`}
+        viewBox={`0 ${y0} ${Math.max(1, o.length)} ${alto}`}
         preserveAspectRatio="none"
         aria-hidden="true"
       >
@@ -464,7 +493,7 @@ function Onda({ ondas, pxs, desde, ini, fin, lectura = 0, largo }: { ondas: Onda
             key={k}
             className="vp-onda"
             style={{ left: (k * seg - lectura) * pxs, width: (puntos / ONDA_DETALLE_POR_SEGUNDO) * pxs }}
-            viewBox={`0 0 ${puntos} 2`}
+            viewBox={`0 ${y0} ${puntos} ${alto}`}
             preserveAspectRatio="none"
             aria-hidden="true"
           >
@@ -701,6 +730,19 @@ interface FilaTomas {
   cogido?: Trozo[];
 }
 
+/** El candado de una fila (cerrado o abierto) */
+function IconoCandado({ cerrado }: { cerrado: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+      <rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" />
+      <path d={cerrado ? "M5 7V5a3 3 0 0 1 6 0v2" : "M5 7V5a3 3 0 0 1 5.6-1.5"} fill="none" stroke="currentColor" strokeWidth="1.8" />
+    </svg>
+  );
+}
+
+/** Un cambio de la vista, de una vez y en un solo paso: clips, tomas y automatización */
+type Cambio = { tomas?: TomaCancion[]; clips?: ClipPista[]; auto?: Automatizacion; volumenes?: boolean };
+
 export default function VistaPistas({
   nombre,
   duracion,
@@ -713,7 +755,7 @@ export default function VistaPistas({
   ciclo,
   onCiclo,
   onTocarTramo,
-  onCambiar,
+  onCambiar: onCambiarFuera,
   posicion,
   tocando,
   onAlternar,
@@ -722,31 +764,31 @@ export default function VistaPistas({
   tomas,
   partes,
   ondaToma,
-  onSitio,
-  onSilencioToma,
-  onElegir,
-  onTrozo,
-  onQuitarTrozo,
-  onIgualar,
+  onSitio: onSitioFuera,
+  onSilencioToma: onSilencioTomaFuera,
+  onElegir: onElegirFuera,
+  onTrozo: onTrozoFuera,
+  onQuitarTrozo: onQuitarTrozoFuera,
+  onIgualar: onIgualarFuera,
   inicio,
   marcaVale,
   onMarca,
-  onEditar,
+  onEditar: onEditarFuera,
   onTonalidad,
-  onAfinar,
+  onAfinar: onAfinarFuera,
   onNotas,
-  onCambiarNotas,
+  onCambiarNotas: onCambiarNotasFuera,
   pulso,
   buscandoPulso,
   onBuscarPulso,
   onDoble,
   onMitad,
   onQuitarAlRitmo,
-  onBorrar,
+  onBorrar: onBorrarFuera,
   deshacer,
   rehacer,
-  onUnir,
-  onEstirar,
+  onUnir: onUnirFuera,
+  onEstirar: onEstirarFuera,
   onDeshacer,
   onRehacer,
   voces,
@@ -757,14 +799,110 @@ export default function VistaPistas({
   canalesVoces,
   mezcla,
   onCerrar,
+  auto,
+  bloqueadas,
+  onBloquear,
 }: Props) {
   // (por encima de todo lo de la Mesa: se puede abrir encima de ella)
   usePasoAtras(true, 7, onCerrar);
+
+  // ---- El candado: en una fila con candado no cambia nada (ni sus trozos, ni sus tomas, ni su automatización) ----
+  const nombreFila = (k: string) => {
+    const n = Number(k.slice(2));
+    if (k[0] === "v") return voces[n]?.nombre.trim() || `Voz ${n + 1}`;
+    return pistas.find((p) => PISTAS.findIndex((x) => x.id === p.id) === n)?.nombre ?? `Pista ${n + 1}`;
+  };
+  const avisoCandado = (k: string) => `«${nombreFila(k)}» tiene el candado puesto: ahí no se cambia nada. Quítalo en su cabecera y vuelve a probar.`;
+  const filaDeToma = (id: string) => {
+    const t = tomas.find((x) => x.id === id);
+    return t ? `v:${vozDe(t)}` : null;
+  };
+  const filaDeGrupo = (g: string) => {
+    const t = tomas.find((x) => grupoDeToma(x) === g);
+    return t ? `v:${vozDe(t)}` : null;
+  };
+  const filaDeClave = (clave: string): string | null => {
+    if (clave.startsWith("p:")) {
+      const c = clips.find((x) => x.id === clave.slice(2));
+      return c ? `p:${c.pista}` : null;
+    }
+    if (clave.startsWith("t:")) return filaDeToma(clave.slice(2));
+    if (clave.startsWith("c:")) return filaDeGrupo(clave.slice(2));
+    return null;
+  };
+  const conCandado = (fila: string | null) => !!fila && bloqueadas.includes(fila);
+  /** El aviso si `fila` tiene candado (si no, null) */
+  const bloqueo = (fila: string | null) => (fila && bloqueadas.includes(fila) ? avisoCandado(fila) : null);
+  /** Si un cambio toca alguna fila con candado: su aviso */
+  const tocaCandado = (c: Cambio): string | null => {
+    if (!bloqueadas.length) return null;
+    const tocadas = new Set<string>();
+    const igual = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+    if (c.clips) {
+      const antes = new Map(clips.map((x) => [x.id, x]));
+      const ids = new Set<string>();
+      for (const d of c.clips) {
+        ids.add(d.id);
+        const a = antes.get(d.id);
+        if (!a) tocadas.add(`p:${d.pista}`);
+        else if (!igual(a, d)) {
+          tocadas.add(`p:${a.pista}`);
+          tocadas.add(`p:${d.pista}`);
+        }
+      }
+      for (const a of clips) if (!ids.has(a.id)) tocadas.add(`p:${a.pista}`);
+    }
+    if (c.tomas) {
+      const antes = new Map(tomas.map((x) => [x.id, x]));
+      const ids = new Set<string>();
+      for (const d of c.tomas) {
+        ids.add(d.id);
+        const a = antes.get(d.id);
+        if (!a) tocadas.add(`v:${vozDe(d)}`);
+        else if (!igual(a, d)) {
+          tocadas.add(`v:${vozDe(a)}`);
+          tocadas.add(`v:${vozDe(d)}`);
+        }
+      }
+      for (const a of tomas) if (!ids.has(a.id)) tocadas.add(`v:${vozDe(a)}`);
+    }
+    if (c.auto) for (const k of new Set([...Object.keys(auto), ...Object.keys(c.auto)])) if (!igual(auto[k] ?? [], c.auto[k] ?? [])) tocadas.add(k);
+    const k = [...tocadas].find((f) => bloqueadas.includes(f));
+    return k ? avisoCandado(k) : null;
+  };
+  const onCambiar = (c: Cambio) => {
+    const m = tocaCandado(c);
+    return m ? Promise.resolve(m) : onCambiarFuera(c);
+  };
+  const conAviso = (m: string | null, hacer: () => Promise<string | null>) => (m ? Promise.resolve(m) : hacer());
+  const onSitio: Props["onSitio"] = (cs) => {
+    const m = cs.map((c) => bloqueo(filaDeToma(c.id))).find((x) => !!x);
+    if (m) return setAviso(m);
+    onSitioFuera(cs);
+  };
+  const onSilencioToma: Props["onSilencioToma"] = (id) => {
+    const m = bloqueo(filaDeToma(id));
+    if (m) return setAviso(m);
+    onSilencioTomaFuera(id);
+  };
+  const onElegir: Props["onElegir"] = (id) => conAviso(bloqueo(filaDeToma(id)), () => onElegirFuera(id));
+  const onTrozo: Props["onTrozo"] = (g, z) => conAviso(bloqueo(filaDeGrupo(g)), () => onTrozoFuera(g, z));
+  const onQuitarTrozo: Props["onQuitarTrozo"] = (g, z) => conAviso(bloqueo(filaDeGrupo(g)), () => onQuitarTrozoFuera(g, z));
+  const onIgualar: Props["onIgualar"] = (g, si) => conAviso(bloqueo(filaDeGrupo(g)), () => onIgualarFuera(g, si));
+  const onEditar: Props["onEditar"] = (id, e) => conAviso(bloqueo(filaDeToma(id)), () => onEditarFuera(id, e));
+  const onAfinar: Props["onAfinar"] = (id, ...r) => conAviso(bloqueo(filaDeToma(id)), () => onAfinarFuera(id, ...r));
+  const onCambiarNotas: Props["onCambiarNotas"] = (id, ...r) => conAviso(bloqueo(filaDeToma(id)), () => onCambiarNotasFuera(id, ...r));
+  const onBorrar: Props["onBorrar"] = (id) => conAviso(bloqueo(filaDeToma(id)), () => onBorrarFuera(id));
+  const onEstirar: Props["onEstirar"] = (clave, ...r) => conAviso(bloqueo(filaDeClave(clave)), () => onEstirarFuera(clave, ...r));
+  const onUnir: Props["onUnir"] = (c) =>
+    conAviso([...(c.clips ?? []).map((id) => filaDeClave(`p:${id}`)), ...(c.tomas ?? []).map(filaDeToma)].map(bloqueo).find((x) => !!x) ?? null, () => onUnirFuera(c));
   const carriles = useRef<HTMLDivElement>(null);
   const linea = useRef<HTMLDivElement>(null);
   const [ancho, setAncho] = useState(0);
   /** Cuánto se acerca: veces la canción entera en la pantalla (de 1 hasta 1 píxel por milisegundo) */
   const [escala, setEscala] = useState(1);
+  /** Cuánto más alta se ve la onda (×1, ×2, ×4): solo el dibujo, lo que suena no cambia */
+  const [altoOnda, setAltoOnda] = useState(1);
   const base = ancho > 0 ? ancho / Math.max(1, duracion) : 0;
   const maxEscala = base > 0 ? Math.max(1, PX_MAX / base) : 1;
   const ahora = Math.min(escala, maxEscala);
@@ -1195,6 +1333,298 @@ export default function VistaPistas({
   };
   /** La guía del imán: la línea a la que se ha pegado lo que arrastras (fotograma de la canción) */
   const [guia, setGuia] = useState<number | null>(null);
+
+  // ---- Automatización de volumen (A): una línea por fila con puntos; no se mueve con los trozos ----
+  const [verAuto, setVerAuto] = useState(false);
+  /** Lo que se ve mientras arrastras un punto o una curva (aún sin guardar) */
+  const [autoVivo, setAutoVivo] = useState<{ fila: string; ps: PuntoAuto[]; i: number | null } | null>(null);
+  /** El punto elegido (Supr lo quita) */
+  const [puntoAuto, setPuntoAuto] = useState<{ fila: string; t: number } | null>(null);
+  const gestoAuto = useRef<{
+    fila: string;
+    id: number;
+    modo: "punto" | "curva";
+    /** Los puntos al empezar (con el nuevo, si se acaba de poner) */
+    base: PuntoAuto[];
+    ps: PuntoAuto[];
+    i: number;
+    x0: number;
+    y0: number;
+    /** Dónde se agarró el punto (para que no salte) */
+    dx: number;
+    dy: number;
+    c0: number;
+    izq: number;
+    arriba: number;
+    alto: number;
+    movido: boolean;
+    creado: boolean;
+  } | null>(null);
+  /** El último toque en un punto (dos seguidos en el mismo, rápido: fuera) */
+  const toqueAuto = useRef<{ fila: string; t: number; cuando: number } | null>(null);
+  const puntosDe = (fila: string) => (autoVivo?.fila === fila ? autoVivo.ps : (auto[fila] ?? []));
+  /** Guarda la línea de una fila (un paso que se puede deshacer) */
+  const guardarAuto = (fila: string, ps: PuntoAuto[], nota: string) => {
+    const limpios = limpiarPuntos(ps);
+    const nueva: Automatizacion = { ...auto };
+    if (limpios.length) nueva[fila] = limpios;
+    else delete nueva[fila];
+    return onCambiar({ auto: nueva }).then((m) => {
+      setAutoVivo(null);
+      if (m) setAviso(m);
+      else setNota(`${nota} Ctrl + Z lo deshace.`);
+      return m;
+    });
+  };
+  const borrarPuntoAuto = (fila: string, t: number) => {
+    setPuntoAuto(null);
+    if (bloqueadas.includes(fila)) return setAviso(avisoCandado(fila));
+    void guardarAuto(
+      fila,
+      (auto[fila] ?? []).filter((p) => p.t !== t),
+      "Punto quitado.",
+    );
+  };
+  const alternarAuto = () => {
+    cancelarAuto();
+    setPuntoAuto(null);
+    setVerAuto((v) => !v);
+    setNota(
+      verAuto
+        ? "Automatización escondida: los trozos se vuelven a mover."
+        : "Automatización (A): toca una fila para poner un punto y arrástralo arriba o abajo. Doble clic o Alt + clic lo quita; Alt + arrastrar entre dos puntos curva el tramo. Mientras la ves, los trozos no se mueven.",
+    );
+  };
+  const cancelarAuto = () => {
+    if (!gestoAuto.current) return false;
+    gestoAuto.current = null;
+    setAutoVivo(null);
+    setGuia(null);
+    return true;
+  };
+  const empezarAuto = (e: EventoPuntero<HTMLDivElement>, fila: string) => {
+    if (e.button !== 0 || gestoAuto.current) return;
+    e.stopPropagation();
+    sinClic.current = true;
+    setAviso(null);
+    if (bloqueadas.includes(fila)) return setAviso(avisoCandado(fila));
+    const el = e.currentTarget;
+    const r = el.getBoundingClientRect();
+    // (la línea va de 6 px arriba a 6 px abajo, para que los puntos de los extremos se puedan coger)
+    const arriba = r.top + 6;
+    const alto = r.height - 12;
+    if (pxs <= 0 || alto <= 0) return;
+    const ps = auto[fila] ?? [];
+    const tDe = (cx: number) => Math.max(0, Math.min(duracion * FRECUENCIA, ((cx - r.left) / pxs) * FRECUENCIA));
+    const objetivo = (e.target as HTMLElement).closest<HTMLElement>("[data-punto]");
+    let i = objetivo ? Number(objetivo.dataset.punto) : -1;
+    if (i >= 0 && !ps[i]) i = -1;
+    // Alt + clic en un punto: fuera
+    if (i >= 0 && e.altKey) {
+      e.preventDefault();
+      return borrarPuntoAuto(fila, ps[i].t);
+    }
+    const comun = { fila, id: e.pointerId, x0: e.clientX, y0: e.clientY, izq: r.left, arriba, alto, movido: false };
+    if (i < 0 && e.altKey) {
+      // Alt + arrastrar entre dos puntos: curva el tramo
+      e.preventDefault();
+      const t = tDe(e.clientX);
+      let k = -1;
+      for (let j = 0; j + 1 < ps.length; j++) if (ps[j].t <= t && t < ps[j + 1].t) k = j;
+      if (k < 0) return setNota("Alt + arrastrar entre dos puntos curva ese tramo: pon antes dos puntos.");
+      gestoAuto.current = { ...comun, modo: "curva", base: ps, ps, i: k, dx: 0, dy: 0, c0: ps[k].c ?? 0, creado: false };
+    } else if (i < 0) {
+      // Un toque en la fila: un punto nuevo donde tocas (con el imán, a la cuadrícula)
+      const t0 = tDe(e.clientX);
+      const im = imantar([t0], e.shiftKey, new Set());
+      const t = Math.round(Math.max(0, t0 + im.d));
+      const v = deAltura(1 - (e.clientY - arriba) / alto);
+      const nuevos = limpiarPuntos([...ps.filter((p) => p.t !== t), { t, v }]);
+      i = nuevos.findIndex((p) => p.t === t);
+      gestoAuto.current = { ...comun, modo: "punto", base: nuevos, ps: nuevos, i, dx: 0, dy: 0, c0: 0, creado: true };
+      setAutoVivo({ fila, ps: nuevos, i });
+      setGuia(im.guia);
+    } else {
+      // Un punto: se arrastra (en su sitio entre el de antes y el de después); dos toques seguidos, fuera
+      const p = ps[i];
+      const u = toqueAuto.current;
+      if (u && u.fila === fila && u.t === p.t && e.timeStamp - u.cuando < 450) {
+        e.preventDefault();
+        toqueAuto.current = null;
+        return borrarPuntoAuto(fila, p.t);
+      }
+      const px = r.left + (p.t / FRECUENCIA) * pxs;
+      const py = arriba + (1 - alturaDe(p.v)) * alto;
+      gestoAuto.current = { ...comun, modo: "punto", base: ps, ps, i, dx: e.clientX - px, dy: e.clientY - py, c0: 0, creado: false };
+    }
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      // (ya no hay dedo)
+    }
+  };
+  const moverAuto = (e: EventoPuntero<HTMLDivElement>) => {
+    const g = gestoAuto.current;
+    if (!g || e.pointerId !== g.id) return;
+    if (!g.movido && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) < 3) return;
+    g.movido = true;
+    if (g.modo === "curva") {
+      const a = g.base[g.i];
+      const b = g.base[g.i + 1];
+      const arriba = g.y0 - e.clientY;
+      const c = Math.max(-1, Math.min(1, g.c0 + (arriba / 60) * (b.v >= a.v ? -1 : 1)));
+      const ps = g.base.map((p, j) => (j === g.i ? { ...p, c } : p));
+      g.ps = ps;
+      setAutoVivo({ fila: g.fila, ps, i: null });
+      return;
+    }
+    const antes = g.base[g.i - 1];
+    const despues = g.base[g.i + 1];
+    const t0 = ((e.clientX - g.dx - g.izq) / pxs) * FRECUENCIA;
+    const im = imantar([t0], e.shiftKey, new Set());
+    setGuia(im.guia);
+    const t = Math.round(Math.max(antes ? antes.t + 1 : 0, Math.min(despues ? despues.t - 1 : duracion * FRECUENCIA, t0 + im.d)));
+    const v = deAltura(1 - (e.clientY - g.dy - g.arriba) / g.alto);
+    const ps = g.base.map((p, j) => (j === g.i ? { ...p, t, v } : p));
+    g.ps = ps;
+    setAutoVivo({ fila: g.fila, ps, i: g.i });
+  };
+  const soltarAuto = (e: EventoPuntero<HTMLDivElement>) => {
+    const g = gestoAuto.current;
+    if (!g || e.pointerId !== g.id) return;
+    gestoAuto.current = null;
+    setGuia(null);
+    const p = g.ps[g.i];
+    if (!g.movido && !g.creado) {
+      // (un toque en un punto: se elige)
+      toqueAuto.current = { fila: g.fila, t: p.t, cuando: e.timeStamp };
+      setAutoVivo(null);
+      setPuntoAuto({ fila: g.fila, t: p.t });
+      setNota(`Punto en ${textoDb(p.v)} a los ${tiempoMs(p.t / FRECUENCIA)}. Arrástralo, o Supr (o doble clic) para quitarlo.`);
+      return;
+    }
+    if (g.modo === "punto") setPuntoAuto({ fila: g.fila, t: p.t });
+    void guardarAuto(g.fila, g.ps, g.modo === "curva" ? "Curva del tramo cambiada." : `${g.creado && !g.movido ? "Punto puesto" : "Punto"} en ${textoDb(p.v)} a los ${tiempoMs(p.t / FRECUENCIA)}.`);
+  };
+  /** El pie mientras se ve la automatización: el punto elegido (su volumen) y quitar la línea */
+  const pieAuto = () => {
+    const p = puntoAuto ? (auto[puntoAuto.fila] ?? []).find((x) => x.t === puntoAuto.t) : undefined;
+    const fila = puntoAuto?.fila ?? null;
+    const db0 = p ? Math.round(aDb(p.v) * 10) / 10 : 0;
+    const maxDb = Math.round(aDb(AUTO_MAX) * 10) / 10;
+    return (
+      <div className="vp-auto-pie">
+        <p>
+          <b>Volumen</b> · toca una fila para poner un punto y arrástralo; doble clic, Alt + clic o Supr lo quitan; Alt + arrastrar entre dos puntos curva el tramo. La línea es de la fila: no se mueve
+          con los trozos (con «Cerrar hueco», sí se corre con ellos).
+        </p>
+        {p && fila && (
+          <div className="vp-pie-botones compacto">
+            <label className="vp-fundido-campo">
+              <span>{nombreFila(fila)}</span>
+              <input
+                key={`a-${fila}-${p.t}-${p.v}`}
+                type="number"
+                inputMode="decimal"
+                min={-60}
+                max={maxDb}
+                step={0.5}
+                defaultValue={Number.isFinite(db0) ? db0 : -60}
+                aria-label="Volumen del punto, en dB"
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                onBlur={(e) => {
+                  const db = Number(e.currentTarget.value.replace(",", "."));
+                  if (!Number.isFinite(db)) return;
+                  const v = db <= -60 ? 0 : Math.min(AUTO_MAX, deDb(Math.min(maxDb, db)));
+                  if (Math.abs(v - p.v) < 0.0005) return;
+                  void guardarAuto(
+                    fila,
+                    (auto[fila] ?? []).map((x) => (x.t === p.t ? { ...x, v } : x)),
+                    `Punto en ${textoDb(v)}.`,
+                  );
+                }}
+              />
+              <span>dB a los {tiempoMs(p.t / FRECUENCIA)}</span>
+            </label>
+            <button type="button" className="boton-secundario" onClick={() => borrarPuntoAuto(fila, p.t)} disabled={editando}>
+              Quitar el punto<span className="vp-atajo"> (Supr)</span>
+            </button>
+            <button
+              type="button"
+              className="boton-secundario"
+              onClick={() => {
+                setPuntoAuto(null);
+                if (bloqueadas.includes(fila)) return setAviso(avisoCandado(fila));
+                void guardarAuto(fila, [], `Línea de volumen de «${nombreFila(fila)}» quitada.`);
+              }}
+              disabled={editando}
+            >
+              Quitar toda la línea de «{nombreFila(fila)}»
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+  /** La línea de volumen de una fila, con sus puntos (solo se ve con «Automatización») */
+  const capaAuto = (fila: string) => {
+    const ps = puntosDe(fila);
+    const x = (t: number) => (t / FRECUENCIA) * pxs;
+    const y = (v: number) => (1 - alturaDe(v)) * 100;
+    // (solo lo que se ve, y un poco a cada lado)
+    const a = Math.max(0, verIni * pxs);
+    const b = Math.max(a + 1, Math.min(duracion, verFin) * pxs);
+    let d: string;
+    if (!ps.length) d = `M${a} ${y(1)}L${b} ${y(1)}`;
+    else {
+      d = `M${a} ${y(ps[0].v)}L${x(ps[0].t)} ${y(ps[0].v)}`;
+      for (let j = 0; j + 1 < ps.length; j++) {
+        const p = ps[j];
+        const q = ps[j + 1];
+        const ancho = x(q.t) - x(p.t);
+        if (p.c && ancho > 3) {
+          const n = Math.min(64, Math.max(4, Math.round(ancho / 5)));
+          for (let k = 1; k <= n; k++) {
+            const f = k / n;
+            d += `L${x(p.t + (q.t - p.t) * f).toFixed(1)} ${y(p.v + (q.v - p.v) * forma(f, p.c)).toFixed(2)}`;
+          }
+        } else d += `L${x(q.t).toFixed(1)} ${y(q.v).toFixed(2)}`;
+      }
+      d += `L${b} ${y(ps[ps.length - 1].v)}`;
+    }
+    const vivo = autoVivo?.fila === fila ? autoVivo.i : null;
+    const elegido = puntoAuto?.fila === fila ? puntoAuto.t : null;
+    return (
+      <div
+        className={`vp-auto${ps.length ? "" : " vacia"}${bloqueadas.includes(fila) ? " con-candado" : ""}`}
+        onPointerDown={(e) => empezarAuto(e, fila)}
+        onPointerMove={moverAuto}
+        onPointerUp={soltarAuto}
+        onPointerCancel={() => cancelarAuto()}
+        onLostPointerCapture={() => cancelarAuto()}
+        aria-label={`Automatización de volumen de ${nombreFila(fila)}`}
+      >
+        <div className="vp-auto-zona">
+          <svg className="vp-auto-linea" style={{ left: a, width: b - a }} viewBox={`${a} 0 ${b - a} 100`} preserveAspectRatio="none" aria-hidden="true">
+            <path d={d} vectorEffect="non-scaling-stroke" />
+          </svg>
+          {ps.map((p, j) =>
+            p.t / FRECUENCIA < verIni - 1 || p.t / FRECUENCIA > verFin + 1 ? null : (
+              <div
+                key={`${j}-${p.t}`}
+                data-punto={j}
+                className={`vp-auto-punto${vivo === j || elegido === p.t ? " elegido" : ""}`}
+                style={{ left: x(p.t), top: `${y(p.v)}%` }}
+                title={`${textoDb(p.v)} · ${tiempoMs(p.t / FRECUENCIA)}`}
+              >
+                {(vivo === j || elegido === p.t) && <span className="vp-auto-valor">{textoDb(p.v)}</span>}
+              </div>
+            ),
+          )}
+        </div>
+      </div>
+    );
+  };
   /** Lo que atrae al imán aparte de la cuadrícula: la línea, las marcas y los bordes de lo que no se mueve (`fuera`) */
   const objetosIman = (fuera: Set<string>): number[] => {
     const r: number[] = [];
@@ -1528,6 +1958,112 @@ export default function VistaPistas({
       </div>
     );
   };
+  /** La ganancia y el silencio de lo elegido: de los trozos de pista (en dB) o de una toma suelta (su volumen) */
+  const inspectorGanancia = () => {
+    if (!elegidas.length) return null;
+    if (elegidas.some((u) => conCandado(filaDeClave(u.clave)))) return null;
+    const cs = elegidas.flatMap((u) => (u.clip ? [u.clip] : []));
+    if (cs.length === elegidas.length) {
+      const g0 = cs[0].ganancia ?? 0;
+      const iguales = cs.every((c) => (c.ganancia ?? 0) === g0);
+      const callados = cs.every((c) => c.callado);
+      const ids = new Set(cs.map((c) => c.id));
+      const poner = (f: (c: ClipPista) => ClipPista, nota: string) =>
+        void onCambiar({ clips: clips.map((c) => (ids.has(c.id) ? f(c) : c)) }).then((m) => (m ? setAviso(m) : setNota(`${nota} Ctrl + Z lo deshace.`)));
+      return (
+        <div className="vp-pie-botones vp-ganancia">
+          <label className="vp-fundido-campo">
+            <span>Ganancia</span>
+            <input
+              key={`g-${[...ids].join()}-${g0}-${iguales}`}
+              type="number"
+              inputMode="decimal"
+              min={GANANCIA_MIN}
+              max={GANANCIA_MAX}
+              step={0.5}
+              defaultValue={iguales ? g0 : ""}
+              placeholder="varias"
+              aria-label="Ganancia del trozo, en dB"
+              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+              onBlur={(e) => {
+                if (e.currentTarget.value === "") return;
+                const db = Number(e.currentTarget.value.replace(",", "."));
+                if (!Number.isFinite(db)) return;
+                const v = Math.round(Math.max(GANANCIA_MIN, Math.min(GANANCIA_MAX, db)) * 10) / 10;
+                if (iguales && v === g0) return;
+                poner(
+                  (c) => {
+                    const { ganancia: _g, ...resto } = c;
+                    void _g;
+                    return v ? { ...resto, ganancia: v } : resto;
+                  },
+                  `Ganancia ${textoDb(gananciaDeClip({ ganancia: v }))}${cs.length > 1 ? ` en los ${cs.length} trozos` : ""}.`,
+                );
+              }}
+            />
+            <span>dB</span>
+          </label>
+          <button
+            type="button"
+            className="boton-secundario"
+            aria-pressed={callados}
+            onClick={() =>
+              poner(
+                (c) => {
+                  const { callado: _c, ...resto } = c;
+                  void _c;
+                  return callados ? resto : { ...resto, callado: true };
+                },
+                callados ? "Vuelve a sonar." : "Callado: no suena ni tapa lo de debajo.",
+              )
+            }
+          >
+            {callados ? "Que suene" : cs.length > 1 ? "Callar los trozos" : "Callar el trozo"}
+          </button>
+        </div>
+      );
+    }
+    if (elegidas.length !== 1 || !elegidas[0].clave.startsWith("t:")) return null;
+    const t = tomas.find((x) => x.id === elegidas[0].clave.slice(2));
+    return t ? volumenToma(t) : null;
+  };
+  /** Una toma suelta: su volumen (el mismo de «Tus tomas»), hasta +3,5 dB, y callarla */
+  const volumenToma = (t: TomaCancion) => {
+    if (conCandado(`v:${vozDe(t)}`)) return null;
+    const maxDb = Math.round(aDb(1.5) * 10) / 10;
+    const db0 = Math.round(aDb(t.volumen) * 10) / 10;
+    const ponerT = (f: (x: TomaCancion) => TomaCancion, nota: string) =>
+      void onCambiar({ tomas: tomas.map((x) => (x.id === t.id ? f(x) : x)), volumenes: true }).then((m) => (m ? setAviso(m) : setNota(`${nota} Ctrl + Z lo deshace.`)));
+    return (
+      <div className="vp-pie-botones vp-ganancia">
+        <label className="vp-fundido-campo">
+          <span>Volumen</span>
+          <input
+            key={`v-${t.id}-${t.volumen}`}
+            type="number"
+            inputMode="decimal"
+            min={-60}
+            max={maxDb}
+            step={0.5}
+            defaultValue={Number.isFinite(db0) ? db0 : -60}
+            aria-label="Volumen de la toma, en dB"
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            onBlur={(e) => {
+              const db = Number(e.currentTarget.value.replace(",", "."));
+              if (!Number.isFinite(db)) return;
+              const v = Math.max(0, Math.min(1.5, deDb(Math.max(-60, Math.min(maxDb, db)))));
+              if (Math.abs(v - t.volumen) < 0.0005) return;
+              ponerT((x) => ({ ...x, volumen: v }), `Volumen de «${t.nombre}»: ${textoDb(v)}.`);
+            }}
+          />
+          <span>dB</span>
+        </label>
+        <button type="button" className="boton-secundario" aria-pressed={t.silencio} onClick={() => ponerT((x) => ({ ...x, silencio: !x.silencio }), t.silencio ? "Vuelve a sonar." : "Toma callada.")}>
+          {t.silencio ? "Que suene" : "Callar la toma"}
+        </button>
+      </div>
+    );
+  };
   const inspectorFundidos = (clave: string) => {
     const p = fundible(clave);
     if (!p) return null;
@@ -1728,6 +2264,14 @@ export default function VistaPistas({
       }
       if (filas && !prohibido) dy = destino.getBoundingClientRect().top - origen.getBoundingClientRect().top;
     }
+    // (a una fila con candado no va nada)
+    if (!prohibido && filas) {
+      const a = [
+        ...us.flatMap((u) => (u.clip ? [`p:${filasPistas[filasPistas.indexOf(u.clip.pista) + filas] ?? u.clip.pista}`] : [])),
+        ...us.flatMap((u) => u.ts.map((t) => `v:${vozDe(t) + filas}`)),
+      ].find((k) => bloqueadas.includes(k));
+      if (a) prohibido = `«${nombreFila(a)}» tiene el candado puesto.`;
+    }
     return { clave: a.clave ?? "", claves: a.claves ?? [], d, filas, dy, copia: !!a.copia, prohibido };
   };
   /** Suelta lo arrastrado: se mueve (o se copia) de una vez, en un solo paso que se puede deshacer */
@@ -1740,8 +2284,9 @@ export default function VistaPistas({
     const filaNueva = (c: ClipPista) => filasPistas[filasPistas.indexOf(c.pista) + g.filas] ?? c.pista;
     const conTomas = us.filter((u) => !u.clip);
     const conClips = us.flatMap((u) => (u.clip ? [u.clip] : []));
-    const cambio: { tomas?: TomaCancion[]; clips?: ClipPista[] } = {};
+    const cambio: Cambio = {};
     const nuevas: string[] = [];
+    let au = auto;
     // «Cerrar hueco»: lo de detrás de donde estaba entra para tapar su hueco y, donde se suelta, lo que hay
     // detrás se corre para hacerle sitio (en sus filas, o en todas). Las flechas lo dejan tal cual.
     let baseT = tomas;
@@ -1759,6 +2304,7 @@ export default function VistaPistas({
       let P = a0 + g.d;
       if (!g.copia) {
         ({ clips: baseC, tomas: baseT } = correrDesde(baseC, baseT, a1, -largo, origen, movIds));
+        au = correrAutomatizacion(au, a1, -largo, origen);
         if (todo || !g.filas) P = P >= a1 ? P - largo : P > a0 ? a0 : P;
       }
       // (si cae dentro de algo, entra antes o después de ello: por la mitad que tenga más cerca)
@@ -1769,6 +2315,7 @@ export default function VistaPistas({
       for (const [ini, fin] of ocupado) if (P > ini && P < fin) P = P - ini < fin - P ? ini : fin;
       P = Math.max(0, Math.round(P));
       ({ clips: baseC, tomas: baseT } = correrDesde(baseC, baseT, P, largo, destino, movIds));
+      au = correrAutomatizacion(au, P, largo, destino);
       d = P - a0;
     }
     if (conTomas.length) {
@@ -1823,6 +2370,7 @@ export default function VistaPistas({
     if (hueco) {
       cambio.tomas ??= baseT;
       cambio.clips ??= baseC;
+      if (au !== auto) cambio.auto = au;
     }
     const final = hueco ? cambio : conModo(cambio, new Set(g.copia ? nuevas.map((k) => k.slice(2)) : [...conTomas.flatMap((u) => u.ts.map((t) => t.id)), ...conClips.map((c) => c.id)]));
     void onCambiar(final).then((motivo) => {
@@ -2283,6 +2831,8 @@ export default function VistaPistas({
             // Con el Puntero: Mayús + clic elige o deja de elegir; en una toma cortada, se mueve el trozo que
             // agarras; si no, se mueve lo elegido (con Alt al empezar, se copia). Con ★, se elige lo mejor
             if (herramienta === "rango" || (e.ctrlKey && e.pointerType === "mouse")) return;
+            // (con candado: se elige, pero no se mueve ni se edita)
+            if (pararPorCandado(e, clave)) return;
             const lado = (e.target as HTMLElement).dataset.lado;
             const en = pxs > 0 ? ((e.clientX - e.currentTarget.getBoundingClientRect().left) / pxs) * FRECUENCIA : -1;
             const piezas = !o.carpeta && !t.trozos ? piezasDe(t) : [];
@@ -2336,7 +2886,16 @@ export default function VistaPistas({
           }}
         >
           {ondas[claveOnda(t)] && (
-            <Onda ondas={ondas[claveOnda(t)]} pxs={pxs} desde={desdeDe(t) / FRECUENCIA} lectura={lecturaDeToma(t) / FRECUENCIA} largo={t.frames / FRECUENCIA} ini={verIni} fin={verFin} />
+            <Onda
+              ondas={ondas[claveOnda(t)]}
+              pxs={pxs}
+              desde={desdeDe(t) / FRECUENCIA}
+              lectura={lecturaDeToma(t) / FRECUENCIA}
+              largo={t.frames / FRECUENCIA}
+              ini={verIni}
+              fin={verFin}
+              k={altoOnda * (t.silencio ? 1 : t.volumen)}
+            />
           )}
           <span className="vp-bloque-nombre">{o.rotulo}</span>
           {o.cuenta && <span className="vp-cuenta">{o.cuenta}</span>}
@@ -2397,6 +2956,38 @@ export default function VistaPistas({
   /** El nombre de una pista (de la que sale el sonido de un clip) */
   const nombreFuente = (f: number) => (f >= PISTAS.length ? "Unido" : (pistas.find((p) => p.id === PISTAS[f]?.id)?.nombre ?? PISTAS[f]?.nombre ?? "Pista"));
   /** Un clip de una pista en su fila: se elige, se mueve (con Alt, se copia), se recorta por sus esquinas y se corta con la tijera */
+  /** El candado de la cabecera de una fila */
+  const botonCandado = (fila: string) => {
+    const si = bloqueadas.includes(fila);
+    return (
+      <button
+        type="button"
+        className="vp-ms candado"
+        aria-pressed={si}
+        onClick={() => {
+          onBloquear(fila, !si);
+          setAviso(null);
+          setNota(
+            si ? `«${nombreFila(fila)}» ya no tiene candado: se puede cambiar.` : `Candado puesto en «${nombreFila(fila)}»: sus trozos, sus tomas y su automatización no se mueven ni se cambian.`,
+          );
+        }}
+        aria-label={si ? `Quitar el candado de ${nombreFila(fila)}` : `Poner el candado a ${nombreFila(fila)}`}
+        title={si ? "Quitar el candado" : "Candado: que no se cambie nada de esta fila"}
+      >
+        <IconoCandado cerrado={si} />
+      </button>
+    );
+  };
+  /** Un toque en algo de una fila con candado: solo se elige (con Mayús, se añade o se quita) y sale el aviso */
+  const pararPorCandado = (e: EventoPuntero<HTMLDivElement>, clave: string) => {
+    const f = filaDeClave(clave);
+    if (!conCandado(f)) return false;
+    e.stopPropagation();
+    sinClic.current = true;
+    setSel((ya) => (e.shiftKey ? (ya.includes(clave) ? ya.filter((k) => k !== clave) : [...ya, clave]) : [clave]));
+    setAviso(avisoCandado(f!));
+    return true;
+  };
   const clipVista = (c0: ClipPista) => {
     const clave = `p:${c0.id}`;
     // (mientras se arrastra: recortado, con su bucle hasta donde va, o lo que duraría estirado)
@@ -2408,12 +2999,14 @@ export default function VistaPistas({
     const nombreC = nombreFuente(c.estiro ? c.estiro.fuente : c.fuente);
     const est = estirando?.clave === clave ? estirando : null;
     // Con bucle: cada vuelta con su onda (las que se ven) y una raya donde empieza cada una
+    // (la onda, como suena: con su ganancia; y tan alta como se haya pedido)
+    const kOnda = altoOnda * (c.callado ? 1 : gananciaDeClip(c));
     const vueltas = c.semilla ? vueltasDe(c).filter((v) => (v.inicio + v.largo) / FRECUENCIA >= verIni && v.inicio / FRECUENCIA <= verFin) : null;
     return (
       <Fragment key={c0.id}>
         {grupo?.copia && grupo.claves.includes(clave) && <div className="vp-sombra" style={{ left: izq, width: ancho }} aria-hidden="true" />}
         <div
-          className={`vp-region vp-clip${claseArrastre(clave)}`}
+          className={`vp-region vp-clip${c0.callado ? " callada" : ""}${conCandado(`p:${c0.pista}`) ? " con-candado" : ""}${claseArrastre(clave)}`}
           style={{ left: izq, width: ancho, "--izq": `${izq}px`, ...estiloArrastre(clave) } as CSSProperties}
           data-unidad={clave}
           role="button"
@@ -2421,6 +3014,8 @@ export default function VistaPistas({
           aria-pressed={sel.includes(clave)}
           onPointerDown={(e) => {
             if (herramienta === "rango" || (e.ctrlKey && e.pointerType === "mouse")) return;
+            // (con candado: se elige, pero no se mueve ni se edita)
+            if (pararPorCandado(e, clave)) return;
             const dato = (e.target as HTMLElement).dataset;
             const lado = dato.lado;
             const base = { id: c0.id, carpeta: null, toque: "clip" as const, grupo: "" };
@@ -2451,6 +3046,8 @@ export default function VistaPistas({
             {c.semilla && <span aria-hidden="true">↻ </span>}
             {nombreC}
             {c.estiro && <span className="vp-region-marca"> ×{c.estiro.factor.toFixed(2).replace(".", ",")}</span>}
+            {!!c.ganancia && <span className="vp-region-marca"> {textoDb(gananciaDeClip({ ganancia: c.ganancia }))}</span>}
+            {c.callado && <span className="vp-region-marca"> · callado</span>}
           </span>
           {o &&
             (vueltas ? (
@@ -2461,11 +3058,11 @@ export default function VistaPistas({
                   style={{ left: ((v.inicio - c.inicio) / FRECUENCIA) * pxs, width: (v.largo / FRECUENCIA) * pxs }}
                   aria-hidden="true"
                 >
-                  {i < 64 && <Onda ondas={o} pxs={pxs} desde={v.inicio / FRECUENCIA} lectura={v.lectura / FRECUENCIA} largo={v.largo / FRECUENCIA} ini={verIni} fin={verFin} />}
+                  {i < 64 && <Onda ondas={o} pxs={pxs} desde={v.inicio / FRECUENCIA} lectura={v.lectura / FRECUENCIA} largo={v.largo / FRECUENCIA} ini={verIni} fin={verFin} k={kOnda} />}
                 </div>
               ))
             ) : (
-              <Onda ondas={o} pxs={pxs} desde={c.inicio / FRECUENCIA} lectura={c.lectura / FRECUENCIA} largo={c.largo / FRECUENCIA} ini={verIni} fin={verFin} />
+              <Onda ondas={o} pxs={pxs} desde={c.inicio / FRECUENCIA} lectura={c.lectura / FRECUENCIA} largo={c.largo / FRECUENCIA} ini={verIni} fin={verFin} k={kOnda} />
             ))}
           {grupo?.clave === clave && <span className="vp-desplazado">{textoDesplazado(grupo)}</span>}
           {recorte?.id === c0.id && <span className="vp-desplazado">Dura {tiempoMs(c.largo / FRECUENCIA)}</span>}
@@ -2605,20 +3202,21 @@ export default function VistaPistas({
     if (!elegidas.length) return;
     const quitarT = new Set(elegidas.flatMap((u) => u.quita.map((t) => t.id)));
     const quitarC = new Set(elegidas.flatMap((u) => (u.clip ? [u.clip.id] : [])));
-    let cambio: { tomas?: TomaCancion[]; clips?: ClipPista[] } = {};
+    let cambio: Cambio = {};
     if (quitarT.size) cambio.tomas = tomas.filter((t) => !quitarT.has(t.id));
     if (quitarC.size) cambio.clips = clips.filter((c) => !quitarC.has(c.id));
     const cerrando = pref.modo === "hueco";
-    if (cerrando)
-      cambio = borrarCerrando(
-        clips,
-        tomas,
-        new Set([...quitarT, ...quitarC]),
-        ambitoDe(
-          clips.filter((c) => quitarC.has(c.id)),
-          tomas.filter((t) => quitarT.has(t.id)),
-        ),
-      );
+    if (cerrando) {
+      const fueraC = clips.filter((c) => quitarC.has(c.id));
+      const fueraT = tomas.filter((t) => quitarT.has(t.id));
+      const amb = ambitoDe(fueraC, fueraT);
+      cambio = borrarCerrando(clips, tomas, new Set([...quitarT, ...quitarC]), amb);
+      // (la automatización de esas filas se cierra igual que el sonido)
+      const tramos = juntarTramos([...fueraC.map((c): [number, number] => [c.inicio, c.inicio + c.largo]), ...fueraT.map((t): [number, number] => [t.desde, t.desde + t.frames])]);
+      let au = auto;
+      for (const [a, b] of [...tramos].reverse()) au = correrAutomatizacion(au, b, a - b, amb);
+      if (au !== auto) cambio.auto = au;
+    }
     setSel([]);
     setElegida(null);
     setPieza(null);
@@ -2751,7 +3349,12 @@ export default function VistaPistas({
     const res = quitarRango(clips, tomas, r, cerrar, idClip);
     if (typeof res === "string") return setAviso(res);
     if (!res.quitados && !cerrar) return setNota("En ese rango no hay nada que borrar.");
-    void onCambiar(cambioDe(r, res)).then((m) => {
+    const cambio: Cambio = cambioDe(r, res);
+    if (cerrar) {
+      const au = correrAutomatizacion(auto, r.fin, r.ini - r.fin, { pistas: new Set(r.pistas), voces: new Set(r.voces) });
+      if (au !== auto) cambio.auto = au;
+    }
+    void onCambiar(cambio).then((m) => {
       if (m) return setAviso(m);
       if (cerrar) setRango(null);
       setNota(
@@ -2813,6 +3416,7 @@ export default function VistaPistas({
     let nt = pp.tomas.map((t, k) => copiaDeToma(t, p, idNuevo(), ahora + k, vozDe(t) + offV));
     let baseC = clips;
     let baseT = tomas;
+    let au = auto;
     const cerrando = pref.modo === "hueco";
     if (cerrando && (nc.length || nt.length)) {
       // (se hace sitio: lo que empieza donde se pega, o después, se corre lo que dura lo pegado)
@@ -2828,9 +3432,10 @@ export default function VistaPistas({
         nt = nt.map((t) => ({ ...t, desde: t.desde + dP }));
       }
       ({ clips: baseC, tomas: baseT } = correrDesde(clips, tomas, P, fin - ini, amb, new Set()));
+      au = correrAutomatizacion(auto, P, fin - ini, amb);
     }
-    const pegado = cerrando
-      ? { clips: [...baseC, ...nc], tomas: [...baseT, ...nt] }
+    const pegado: Cambio = cerrando
+      ? { clips: [...baseC, ...nc], tomas: [...baseT, ...nt], ...(au !== auto ? { auto: au } : {}) }
       : conModo({ ...(nc.length ? { clips: [...clips, ...nc] } : {}), ...(nt.length ? { tomas: [...tomas, ...nt] } : {}) }, new Set([...nc.map((c) => c.id), ...nt.map((t) => t.id)]));
     void onCambiar(pegado).then((m) => {
       if (m) return setAviso(m);
@@ -3017,6 +3622,18 @@ export default function VistaPistas({
       if (ctrl && e.altKey) return;
       const k = e.key.toLowerCase();
       if (e.key === "Escape") {
+        if (cancelarAuto()) {
+          e.preventDefault();
+          e.stopPropagation();
+          setNota("Cancelado: la línea sigue como estaba.");
+          return;
+        }
+        if (puntoAuto) {
+          e.preventDefault();
+          e.stopPropagation();
+          setPuntoAuto(null);
+          return;
+        }
         if (arrastre.current || rect || gestoRango.current) {
           e.preventDefault();
           e.stopPropagation();
@@ -3062,7 +3679,17 @@ export default function VistaPistas({
         setNota(k === "x" ? `Cortado (${n}). Pon la línea donde quieras y pulsa Ctrl + V para pegarlo.` : `Copiado (${n}). Pon la línea donde quieras y pulsa Ctrl + V.`);
         return;
       }
-      if (ctrl || e.altKey || arrastre.current || gestoRango.current) return;
+      if (ctrl || e.altKey || arrastre.current || gestoRango.current || gestoAuto.current) return;
+      if (k === "a" && !e.shiftKey) {
+        e.preventDefault();
+        alternarAuto();
+        return;
+      }
+      if ((e.key === "Delete" || e.key === "Backspace") && verAuto && puntoAuto) {
+        e.preventDefault();
+        borrarPuntoAuto(puntoAuto.fila, puntoAuto.t);
+        return;
+      }
       if (editando && /^[sdj]$/.test(k)) return;
       // Mayús + Espacio: toca solo lo marcado (el rango, o de principio a fin de lo elegido) y para al final
       if ((e.code === "Space" || e.key === " ") && e.shiftKey) {
@@ -3164,7 +3791,7 @@ export default function VistaPistas({
 
   return (
     <div
-      className={`vp${tomaNotas ? " con-notas" : ""}${conAlt ? " con-alt" : ""}${grupo ? " arrastrando" : ""}${herramienta === "bucle" || herramienta === "estirar" ? ` herr-${herramienta}` : ""}`}
+      className={`vp${verAuto ? " ver-auto" : ""}${tomaNotas ? " con-notas" : ""}${conAlt ? " con-alt" : ""}${grupo ? " arrastrando" : ""}${herramienta === "bucle" || herramienta === "estirar" ? ` herr-${herramienta}` : ""}`}
       role="dialog"
       aria-modal="true"
       aria-label={`Vista de pistas de ${nombre}`}
@@ -3266,6 +3893,19 @@ export default function VistaPistas({
           <button type="button" className="boton-redondo" onClick={() => zoomBoton(2)} disabled={ahora >= maxEscala} aria-label="Acercar" title="Acercar (también con dos dedos o Ctrl + rueda)">
             +
           </button>
+          <button
+            type="button"
+            className="boton-redondo vp-alto-onda"
+            onClick={() => {
+              const n = altoOnda >= 4 ? 1 : altoOnda * 2;
+              setAltoOnda(n);
+              setNota(`Onda ×${n}: solo se ve más ${n > 1 ? "alta" : "baja"}, lo que suena no cambia.`);
+            }}
+            aria-label={`Altura de la onda: ×${altoOnda}`}
+            title="Ver la onda más alta (solo el dibujo: el volumen no cambia)"
+          >
+            ↕{altoOnda > 1 ? `×${altoOnda}` : ""}
+          </button>
         </div>
       </header>
 
@@ -3324,6 +3964,20 @@ export default function VistaPistas({
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          className="vp-auto-boton"
+          aria-pressed={verAuto}
+          onClick={() => alternarAuto()}
+          title="Automatización de volumen: una línea por fila con puntos que suben o bajan el volumen (A)"
+        >
+          <svg viewBox="0 0 24 16" width="20" height="14" aria-hidden="true">
+            <path d="M1 12 L8 12 L14 4 L23 4" fill="none" stroke="currentColor" strokeWidth="2" />
+            <circle cx="8" cy="12" r="2.4" fill="currentColor" />
+            <circle cx="14" cy="4" r="2.4" fill="currentColor" />
+          </svg>
+          <span className="vp-herr-nombre">Volumen</span>
+        </button>
         <div className="vp-iman" role="group" aria-label="Imán">
           <button
             type="button"
@@ -3492,6 +4146,7 @@ export default function VistaPistas({
                     <button type="button" className="vp-ms s" aria-pressed={p.solo} onClick={p.onSolo} aria-label={p.solo ? `Quitar el solo de ${p.nombre}` : `Solo ${p.nombre}`} title="Solo (S)">
                       S
                     </button>
+                    {botonCandado(`p:${PISTAS.findIndex((x) => x.id === p.id)}`)}
                     <input
                       type="range"
                       className="vp-cab-vol"
@@ -3555,6 +4210,7 @@ export default function VistaPistas({
                     >
                       R
                     </button>
+                    {botonCandado(`v:${f.voz}`)}
                   </span>
                 </div>
               ) : (
@@ -3697,21 +4353,33 @@ export default function VistaPistas({
               {pistas.map((p) => {
                 const i = PISTAS.findIndex((x) => x.id === p.id);
                 return (
-                  <div key={p.id} className={`vp-carril${p.apagada ? " apagada" : ""}`} data-fila={`p:${i}`} style={{ "--color": COLOR_TIPO[tipoDePista(p.id, p.nombre)] } as CSSProperties}>
+                  <div
+                    key={p.id}
+                    className={`vp-carril${p.apagada ? " apagada" : ""}${bloqueadas.includes(`p:${i}`) ? " con-candado" : ""}`}
+                    data-fila={`p:${i}`}
+                    style={{ "--color": COLOR_TIPO[tipoDePista(p.id, p.nombre)] } as CSSProperties}
+                  >
                     {clips.filter((c) => c.pista === i).map((c) => clipVista(c))}
                     {bandaDe(`p:${i}`, true)}
+                    {verAuto && capaAuto(`p:${i}`)}
                   </div>
                 );
               })}
               {filas.map((f) =>
                 "voz" in f ? (
-                  <div key={f.clave} className={`vp-carril-voz${vozRec === f.voz ? " rec" : ""}`} data-fila={`v:${f.voz}`} style={{ "--color": colorVoz(f.voz) } as CSSProperties}>
+                  <div
+                    key={f.clave}
+                    className={`vp-carril-voz${vozRec === f.voz ? " rec" : ""}${bloqueadas.includes(`v:${f.voz}`) ? " con-candado" : ""}`}
+                    data-fila={`v:${f.voz}`}
+                    style={{ "--color": colorVoz(f.voz) } as CSSProperties}
+                  >
                     {bandaDe(`v:${f.voz}`, true)}
+                    {verAuto && capaAuto(`v:${f.voz}`)}
                   </div>
                 ) : (
                   <div
                     key={f.clave}
-                    className={`vp-carril vp-carril-tomas${f.dentro ? " en-carpeta" : ""}${f.aparte ? " aparte" : ""}`}
+                    className={`vp-carril vp-carril-tomas${f.dentro ? " en-carpeta" : ""}${f.aparte ? " aparte" : ""}${bloqueadas.includes(`v:${vozDe(f.toma)}`) ? " con-candado" : ""}`}
                     data-fila={`v:${vozDe(f.toma)}`}
                     style={{ "--color": colorVoz(vozDe(f.toma)) } as CSSProperties}
                   >
@@ -3783,6 +4451,7 @@ export default function VistaPistas({
       )}
 
       <footer className="vp-pie" aria-live="polite">
+        {verAuto && pieAuto()}
         {rango && !marcando ? (
           <>
             <p>
@@ -3857,6 +4526,7 @@ export default function VistaPistas({
                 Dejar de elegir<span className="vp-atajo"> (Esc)</span>
               </button>
             </div>
+            {inspectorGanancia()}
             {elegidas.length === 1 && inspectorFundidos(elegidas[0].clave)}
             {elegidas.length === 1 && elegidas[0].clip && inspectorBucle(elegidas[0].clip)}
             <p className="vp-ayuda">
@@ -3911,6 +4581,7 @@ export default function VistaPistas({
               )}
             </div>
             {empujar(unidadSel, unidadSel.length > 1 ? "Mover la carpeta" : "Mover la toma")}
+            {editable && volumenToma(tomaSel)}
             {editable && inspectorFundidos(`t:${tomaSel.id}`)}
             {editable && (
               <div className="vp-pie-botones vp-editar">

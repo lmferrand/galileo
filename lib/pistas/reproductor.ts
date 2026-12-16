@@ -11,6 +11,7 @@ import { Canal, medidoresPorLado, mesa, picoDe } from "../mesa/mesa";
 import type { ClickCancion } from "./ajustesCancion";
 import { conMaestros, generalCancion, leerAjustesMesa, leerAjustesPistas, paraPista, type AjustesCanal } from "../mesa/ajustes";
 import type { Fundidos } from "./fundidos";
+import type { PuntoAuto } from "./automatizacion";
 
 type CtxAudio = typeof AudioContext;
 
@@ -301,8 +302,13 @@ export class Reproductor {
 
   // ---------- Los clips de las pistas (lib/pistas/clips) ----------
   /** Lo que suena en cada fila (orden de PISTAS): sus clips; null, cada pista entera en su fila */
-  ponerClips(porFila: ({ inicio: number; lectura: number; largo: number; fuente: number; pi?: boolean; pd?: boolean; semilla?: number; desfase?: number } & Fundidos)[][] | null) {
+  ponerClips(porFila: ({ inicio: number; lectura: number; largo: number; fuente: number; pi?: boolean; pd?: boolean; semilla?: number; desfase?: number; g?: number } & Fundidos)[][] | null) {
     this.nodo?.port.postMessage({ tipo: "clips", lista: porFila });
+  }
+
+  /** La automatización de volumen (lib/pistas/automatizacion): la de cada fila de pistas y la de cada voz */
+  ponerAuto(filas: (PuntoAuto[] | null)[], voces: (PuntoAuto[] | null)[]) {
+    this.nodo?.port.postMessage({ tipo: "auto", filas, voces });
   }
 
   /** Los sonidos unidos de la canción (Cancion.fuentesClips): el clip con fuente `base + i` suena del i-ésimo. Se transfieren. */
@@ -313,7 +319,7 @@ export class Reproductor {
 
   /** Une unos clips de una fila en un sonido nuevo, tal cual suenan (lo hace el hilo de audio, que tiene las pistas) */
   unirClips(
-    clips: ({ inicio: number; lectura: number; largo: number; fuente: number; pi?: boolean; pd?: boolean; semilla?: number; desfase?: number } & Fundidos)[],
+    clips: ({ inicio: number; lectura: number; largo: number; fuente: number; pi?: boolean; pd?: boolean; semilla?: number; desfase?: number; g?: number } & Fundidos)[],
     ini: number,
     frames: number,
   ): Promise<Int16Array> {
