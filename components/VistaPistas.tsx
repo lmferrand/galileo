@@ -164,8 +164,14 @@ interface Props {
   /** Grabar en esa voz (si es la siguiente a la última, se añade) */
   onVozRec: (i: number) => void;
   onVoz: (i: number, cambio: Partial<VozCancion>) => void;
-  /** Quitar la última voz, si no tiene tomas */
-  onQuitarVoz: (i: number) => void;
+  /** Borrar una voz con sus tomas (las de debajo suben; la única se queda vacía); se puede deshacer; el motivo si no se puede */
+  onBorrarVoz: (i: number) => Promise<string | null>;
+  /** Borrar una pista de la canción (deja de verse y de sonar); se puede deshacer; el motivo si no se puede */
+  onBorrarPista: (id: string) => Promise<string | null>;
+  /** Las pistas de la canción borradas (para recuperarlas) */
+  quitadas: { id: string; nombre: string }[];
+  /** Vuelve a poner una pista borrada, entera; el motivo si no se puede */
+  onRecuperarPista: (id: string) => Promise<string | null>;
   /** El canal de la Mesa (pista libre: 0 a 5) por el que va cada voz; −1: con las demás tomas */
   canalesVoces: number[];
   /** La mezcla de cada canal de pista (orden de PISTAS), para el inspector */
@@ -853,7 +859,10 @@ export default function VistaPistas({
   vozRec,
   onVozRec,
   onVoz,
-  onQuitarVoz,
+  onBorrarVoz,
+  onBorrarPista,
+  quitadas,
+  onRecuperarPista,
   canalesVoces,
   mezcla,
   onCerrar,
@@ -1227,7 +1236,83 @@ export default function VistaPistas({
     setElegida(null);
     setAviso(null);
     setNota(null);
+    setConfirmar(null);
+    setPistaElegida(null);
     setVozElegida({ v, con: null });
+  };
+  // La pista de la canción de la que se ven los mandos abajo (al tocar su nombre; igual que la voz)
+  const [pistaElegida, setPistaElegida] = useState<{ id: string; con: typeof elegida } | null>(null);
+  const pistaSel = pistaElegida && pistaElegida.con === elegida ? (pistas.find((p) => p.id === pistaElegida.id) ?? null) : null;
+  const elegirPista = (id: string) => {
+    setElegida(null);
+    setAviso(null);
+    setNota(null);
+    setConfirmar(null);
+    setVozElegida(null);
+    setPistaElegida({ id, con: null });
+  };
+  /** La fila que pide «¿Seguro?» antes de borrarse ("p:<id>" o "v:<n>") */
+  const [confirmar, setConfirmar] = useState<string | null>(null);
+  /** Borrar una fila entera (una pista de la canción o una voz con sus tomas): un paso que ↶ deshace */
+  const borrarFila = async (clave: string) => {
+    const voz = clave.startsWith("v:") ? Number(clave.slice(2)) : -1;
+    const nombre = voz >= 0 ? nombreVoz(voz) : (pistas.find((p) => `p:${p.id}` === clave)?.nombre ?? "");
+    const sola = voz >= 0 && voces.length === 1;
+    setAviso(null);
+    setNota(null);
+    setEditando(true);
+    const motivo = voz >= 0 ? await onBorrarVoz(voz) : await onBorrarPista(clave.slice(2));
+    setEditando(false);
+    setConfirmar(null);
+    if (motivo) return setAviso(motivo);
+    setVozElegida(null);
+    setPistaElegida(null);
+    setSel([]);
+    setNota(
+      sola
+        ? `Borradas las tomas de «${nombre}»: la pista se queda vacía para grabar. La flecha ↶ de arriba las recupera.`
+        : `«${nombre}» borrada. Si te has equivocado, la flecha ↶ de arriba la recupera.`,
+    );
+  };
+  const recuperarFila = async (id: string, nombre: string) => {
+    setAviso(null);
+    setNota(null);
+    setEditando(true);
+    const motivo = await onRecuperarPista(id);
+    setEditando(false);
+    if (motivo) return setAviso(motivo);
+    setNota(`«${nombre}» vuelve a estar, entera, en su fila.`);
+  };
+  /** «¿Seguro?» antes de borrar una fila: qué se va y cómo recuperarlo */
+  const preguntaBorrar = (clave: string) => {
+    const voz = clave.startsWith("v:") ? Number(clave.slice(2)) : -1;
+    const n = voz >= 0 ? tomas.filter((t) => vozDe(t) === voz && !t.trozos).length : 0;
+    const nombre = voz >= 0 ? nombreVoz(voz) : (pistas.find((p) => `p:${p.id}` === clave)?.nombre ?? "");
+    const candado = conCandado(voz >= 0 ? clave : `p:${PISTAS.findIndex((p) => `p:${p.id}` === clave)}`);
+    return (
+      <div className="vp-confirmar" role="alertdialog" aria-label={`Borrar ${nombre}`}>
+        <p>
+          {candado
+            ? `«${nombre}» tiene el candado puesto: quítalo en su fila para poder borrarla.`
+            : voz >= 0
+              ? voces.length === 1
+                ? `¿Borrar ${n === 1 ? "la toma" : `las ${n} tomas`} de «${nombre}»? La pista se queda vacía para grabar.`
+                : `¿Borrar «${nombre}»${n ? ` y ${n === 1 ? "su toma" : `sus ${n} tomas`}` : ""}? Las voces de debajo suben un puesto.`
+              : `¿Borrar «${nombre}»? Deja de sonar y desaparece de la vista; su sonido sigue guardado para recuperarla.`}{" "}
+          {candado ? "" : "La flecha ↶ lo deshace."}
+        </p>
+        <div className="vp-pie-botones">
+          {!candado && (
+            <button type="button" className="boton-principal vp-borrar-si" disabled={editando} onClick={() => void borrarFila(clave)}>
+              {editando ? "Borrando…" : "Sí, borrar"}
+            </button>
+          )}
+          <button type="button" className="boton-texto" disabled={editando} onClick={() => setConfirmar(null)}>
+            Cancelar
+          </button>
+        </div>
+      </div>
+    );
   };
   const tomasDeVoz = (v: number) => tomas.filter((t) => vozDe(t) === v && !t.trozos).length;
   const nombreVoz = (v: number) => voces[v]?.nombre.trim() || `Voz ${v + 1}`;
@@ -4627,7 +4712,16 @@ export default function VistaPistas({
                   <span className="vp-cab-icono">
                     <IconoPista tipo={tipo} />
                   </span>
-                  <button type="button" className="vp-cab-nombre vp-cab-elige" title={p.nombre} onClick={() => elegirCanal({ k: "pista", id: p.id })} aria-label={`${p.nombre}: verla en el inspector`}>
+                  <button
+                    type="button"
+                    className="vp-cab-nombre vp-cab-elige"
+                    title={p.nombre}
+                    onClick={() => {
+                      elegirPista(p.id);
+                      elegirCanal({ k: "pista", id: p.id });
+                    }}
+                    aria-label={`${p.nombre}: verla en el inspector y sus mandos abajo`}
+                  >
                     {p.nombre}
                   </button>
                   <span className="vp-cab-botones">
@@ -5296,19 +5390,23 @@ export default function VistaPistas({
               <button type="button" className="boton-secundario" aria-pressed={voces[vozSel].silencio} onClick={() => onVoz(vozSel, { silencio: !voces[vozSel].silencio })}>
                 {voces[vozSel].silencio ? "Callada" : "Suena"}
               </button>
-              {vozSel > 0 && vozSel === voces.length - 1 && tomasDeVoz(vozSel) === 0 && !tomas.some((t) => vozDe(t) === vozSel) && (
+              {(voces.length > 1 || tomas.some((t) => vozDe(t) === vozSel)) && confirmar !== `v:${vozSel}` && (
                 <button
                   type="button"
                   className="boton-texto vp-borrar"
+                  disabled={editando}
                   onClick={() => {
-                    onQuitarVoz(vozSel);
-                    setVozElegida(null);
+                    setAviso(null);
+                    setNota(null);
+                    setConfirmar(`v:${vozSel}`);
                   }}
                 >
-                  Quitar esta voz
+                  Borrar pista
                 </button>
               )}
             </div>
+            {confirmar === `v:${vozSel}` && preguntaBorrar(`v:${vozSel}`)}
+            {aviso && <p className="vp-aviso">{aviso}</p>}
             {tomas.some((t) => vozDe(t) === vozSel) &&
               empujar(
                 tomas.filter((t) => vozDe(t) === vozSel),
@@ -5356,6 +5454,31 @@ export default function VistaPistas({
               Grabar en una voz no calla a las demás: suenan juntas, como un coro.
             </p>
           </>
+        ) : pistaSel ? (
+          <>
+            <p>
+              <b>{pistaSel.nombre}</b> · pista de la canción
+            </p>
+            {confirmar === `p:${pistaSel.id}` ? (
+              preguntaBorrar(`p:${pistaSel.id}`)
+            ) : (
+              <div className="vp-pie-botones">
+                <button
+                  type="button"
+                  className="boton-texto vp-borrar"
+                  disabled={editando}
+                  onClick={() => {
+                    setAviso(null);
+                    setNota(null);
+                    setConfirmar(`p:${pistaSel.id}`);
+                  }}
+                >
+                  Borrar pista
+                </button>
+              </div>
+            )}
+            {aviso ? <p className="vp-aviso">{aviso}</p> : <p className="vp-ayuda">Su volumen, M y S están en su fila; sus efectos, en el inspector.</p>}
+          </>
         ) : (
           <>
             <p className="vp-ayuda">
@@ -5381,6 +5504,16 @@ export default function VistaPistas({
               </div>
             )}
             {tomas.length > 0 && !componiendo && empujar(tomas, "Todas tus tomas")}
+            {quitadas.length > 0 && !componiendo && (
+              <div className="vp-pie-botones vp-recuperar">
+                <span>Pistas borradas:</span>
+                {quitadas.map((q) => (
+                  <button key={q.id} type="button" className="boton-texto" disabled={editando} onClick={() => void recuperarFila(q.id, q.nombre)}>
+                    ↺ Recuperar «{q.nombre}»
+                  </button>
+                ))}
+              </div>
+            )}
             {aviso && <p className="vp-aviso">{aviso}</p>}
           </>
         )}

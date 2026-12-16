@@ -203,6 +203,8 @@ export interface Cancion {
   automatizacion?: Automatizacion;
   /** Las filas con candado ("p:0"…, "v:0"…): nada de ellas se mueve, se corta ni se cambia */
   bloqueadas?: string[];
+  /** Las pistas de la canción borradas en la vista de pistas: no se ven ni suenan (su sonido sigue guardado para recuperarlas) */
+  quitadas?: Pista[];
 }
 
 const PISTA = Object.fromEntries(PISTAS.map((p) => [p.id, p])) as Record<Pista, (typeof PISTAS)[number]>;

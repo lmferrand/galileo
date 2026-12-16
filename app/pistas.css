@@ -3582,6 +3582,28 @@ button.sala-fila:focus-visible {
   color: var(--fuera);
   font-size: 13px;
 }
+/* «¿Seguro?» antes de borrar una pista entera: una placa con el borde del color de aviso */
+.vp-confirmar {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--fuera) 55%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fuera) 9%, transparent);
+}
+.vp-confirmar p {
+  font-size: 13.5px;
+}
+.vp-pie .vp-borrar-si {
+  background: var(--fuera);
+  border-color: var(--fuera);
+  color: #1d1209;
+}
+/* Las pistas borradas, para volver a ponerlas */
+.vp-recuperar > span {
+  font-size: 13px;
+  color: var(--texto-2);
+}
 @media (prefers-reduced-motion: reduce) {
   .vp-bloque.moviendo {
     box-shadow: 0 0 0 2px var(--laton-claro);

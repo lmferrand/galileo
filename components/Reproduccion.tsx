@@ -160,7 +160,13 @@ interface Estado {
   auto: Automatizacion;
   /** Un paso de volumen de las tomas (desde el editor): al deshacerlo, vuelve su volumen y su silencio */
   volumenes?: boolean;
+  /** Un paso que borra o recupera pistas de la canción: las borradas de entonces */
+  quitadas?: Pista[];
+  /** Un paso que borra una voz: las voces, dónde grababa REC y los candados de entonces */
+  voces?: { lista: VozCancion[]; rec: number; bloqueadas: string[] };
 }
+/** Un cambio de la vista de pistas: las tomas, los clips y la automatización nuevos (lo que no viene, igual) */
+type CambioVista = { tomas?: TomaCancion[]; clips?: ClipPista[]; auto?: Automatizacion; volumenes?: boolean };
 /** La automatización, al reproductor: la de cada fila de pistas y la de cada voz */
 const mandarAuto = (r: Reproductor | null | undefined, a: Automatizacion) =>
   r?.ponerAuto(
@@ -309,6 +315,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const [auto, setAuto] = useState<Automatizacion>({});
   /** Las filas con candado (Cancion.bloqueadas): nada de ellas cambia */
   const [bloqueadas, setBloqueadas] = useState<string[]>([]);
+  /** Las pistas de la canción borradas en la vista de pistas (Cancion.quitadas): no se ven ni suenan */
+  const [quitadas, setQuitadas] = useState<Pista[]>([]);
   /** El historial de la vista de pistas (como en un estudio): cada gesto, un paso; deshacer y rehacer */
   const historial = useRef<{ atras: Estado[]; adelante: Estado[] }>({ atras: [], adelante: [] });
   const [pasos, setPasos] = useState({ atras: 0, adelante: 0 });
@@ -375,6 +383,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setJuntos(false);
     setAuto({});
     setBloqueadas([]);
+    setQuitadas([]);
   }
   const cerrarMesa = useCallback(() => {
     setVerMesa(false);
@@ -495,6 +504,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         setAuto(au);
         mandarAuto(r, au);
         setBloqueadas(Array.isArray(guardada?.bloqueadas) ? guardada.bloqueadas.filter((k) => typeof k === "string") : []);
+        setQuitadas(Array.isArray(guardada?.quitadas) ? guardada.quitadas.filter((k) => PISTAS.some((p) => p.id === k)) : []);
         if (!sonDeFabrica(clips, cancion)) r.ponerClips(porFilas(clips));
         // Tus tomas añadidas: al reproductor, después de las pistas (si alguna falla, sin ella)
         // (de las apartadas en su grupo, solo la ficha: suenan al elegirlas)
@@ -602,7 +612,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // Cada voz va por el canal de una pista libre de la Mesa (con su fader y sus efectos), por orden; si
   // no quedan libres (una canción separada no tiene), va junto a las demás tomas
   // (en el orden de la Mesa: la Voz 1 justo al lado de la canción)
-  const libres = PISTA_DE_CANAL.filter((i) => pistaVacia(cancion, PISTAS[i].id));
+  // (las pistas que borraste en la vista, después: así las voces que ya tenían canal no cambian de canal)
+  const libres = [...PISTA_DE_CANAL.filter((i) => pistaVacia(cancion, PISTAS[i].id)), ...PISTA_DE_CANAL.filter((i) => !pistaVacia(cancion, PISTAS[i].id) && quitadas.includes(PISTAS[i].id))];
   const canalesVoces = Array.from({ length: MAX_VOCES }, (_, v) => (v < vocesTodas.length ? (libres[v] ?? -1) : -1));
   const claveCanales = canalesVoces.join(",");
   useEffect(() => {
@@ -619,12 +630,6 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setVozRec(v);
   };
   const cambiarVoz = (i: number, cambio: Partial<VozCancion>) => setVoces(vocesTodas.map((v, k) => (k === i ? { ...v, ...cambio } : v)));
-  /** Solo la última, sin tomas (la Voz 1 se queda siempre) */
-  const quitarVoz = (i: number) => {
-    if (i < 1 || i !== vocesTodas.length - 1 || tomasCancion.some((t) => vozDe(t) === i)) return;
-    setVoces(vocesTodas.slice(0, i));
-    if (vozRec >= i) setVozRec(i - 1);
-  };
 
   // ---- El click: el pulso sale de la batería (los golpes y el compás) y del bajo (el 1) ----
   // La canción que hay ahora: si se cambia mientras se busca el pulso de otra, ese ya no vale
@@ -924,7 +929,14 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   };
 
   // ---- El historial de la vista de pistas: cada gesto, un paso (deshacer y rehacer, como en un estudio) ----
-  const fotoEstado = (): Estado => ({ tomas: tomasAhora.current, clips: clipsAhora.current, auto: autoAhora.current });
+  /** Cómo está todo ahora; `como`: un paso que también cambió las pistas borradas o las voces (se apunta también eso) */
+  const fotoEstado = (como?: Estado): Estado => ({
+    tomas: tomasAhora.current,
+    clips: clipsAhora.current,
+    auto: autoAhora.current,
+    ...(como?.quitadas ? { quitadas } : {}),
+    ...(como?.voces ? { voces: { lista: vocesTodas, rec: vozRec, bloqueadas } } : {}),
+  });
   const contarPasos = () => setPasos({ atras: historial.current.atras.length, adelante: historial.current.adelante.length });
   /** Apunta cómo estaba todo antes de un cambio (lo que se podía rehacer se olvida) */
   const apuntarPaso = (antes: Estado = fotoEstado()) => {
@@ -956,10 +968,15 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     void actualizarCancion(cancion.id, { automatizacion: Object.keys(a).length ? a : undefined }).catch(() => undefined);
   };
   /** Pone o quita el candado de una fila (no es un paso: se guarda con la canción) */
-  const bloquearFila = (fila: string, si: boolean) => {
-    const n = si ? [...new Set([...bloqueadas, fila])] : bloqueadas.filter((k) => k !== fila);
+  const bloquearFila = (fila: string, si: boolean) => ponerBloqueadas(si ? [...new Set([...bloqueadas, fila])] : bloqueadas.filter((k) => k !== fila));
+  const ponerBloqueadas = (n: string[]) => {
     setBloqueadas(n);
     void actualizarCancion(cancion.id, { bloqueadas: n.length ? n : undefined }).catch(() => undefined);
+  };
+  /** Las pistas de la canción borradas: en la vista y guardadas con la canción */
+  const ponerQuitadas = (q: Pista[]) => {
+    setQuitadas(q);
+    void actualizarCancion(cancion.id, { quitadas: q.length ? q : undefined }).catch(() => undefined);
   };
   /**
    * Pone esta lista de tomas: en la vista, guardada, y en el reproductor solo lo que cambia (las que se
@@ -1012,13 +1029,19 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     await sincronizarTomas(tomas);
     if (e.clips !== clipsAhora.current) ponerClipsAqui(e.clips);
     if (e.auto !== autoAhora.current) ponerAutoAqui(e.auto);
+    if (e.quitadas) ponerQuitadas(e.quitadas);
+    if (e.voces) {
+      setVoces(e.voces.lista);
+      setVozRec(e.voces.rec);
+      ponerBloqueadas(e.voces.bloqueadas);
+    }
   };
   const deshacerPaso = (): Promise<string | null> =>
     enCola(async () => {
       const h = historial.current;
       const e = h.atras[h.atras.length - 1];
       if (!e) return null;
-      historial.current = { atras: h.atras.slice(0, -1), adelante: [...h.adelante, { ...fotoEstado(), volumenes: e.volumenes }] };
+      historial.current = { atras: h.atras.slice(0, -1), adelante: [...h.adelante, { ...fotoEstado(e), volumenes: e.volumenes }] };
       contarPasos();
       await restaurar(e);
       return null;
@@ -1028,7 +1051,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       const h = historial.current;
       const e = h.adelante[h.adelante.length - 1];
       if (!e) return null;
-      historial.current = { atras: [...h.atras, { ...fotoEstado(), volumenes: e.volumenes }], adelante: h.adelante.slice(0, -1) };
+      historial.current = { atras: [...h.atras, { ...fotoEstado(e), volumenes: e.volumenes }], adelante: h.adelante.slice(0, -1) };
       contarPasos();
       await restaurar(e);
       return null;
@@ -1036,39 +1059,101 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   /**
    * Un cambio de la vista de pistas (mover, copiar, recortar, borrar clips y tomas…): las fichas y los
    * clips nuevos, de una vez y en un solo paso. Si se quita una toma compartida, se quita del proyecto.
+   * (Ya en la cola; `antes`: lo que se apunta para deshacerlo.)
    */
-  const cambiarEstado = (cambio: { tomas?: TomaCancion[]; clips?: ClipPista[]; auto?: Automatizacion; volumenes?: boolean }): Promise<string | null> =>
-    enCola(async () => {
-      const antes = fotoEstado();
-      let tomas = cambio.tomas;
-      if (tomas) {
-        if (tomas.length > MAX_TOMAS_GUARDADAS) return `Ya hay ${MAX_TOMAS_GUARDADAS} tomas guardadas en esta canción: borra alguna antes de copiar más.`;
-        const suenan = queSuenan(tomas).length;
-        if (suenan > MAX_TOMAS_CANCION && suenan > queSuenan(antes.tomas).length) return `Ya suenan ${MAX_TOMAS_CANCION} tomas en esta canción: borra o calla alguna para que suene otra.`;
-        const pid = cancion.proyecto;
-        const ids = new Set(tomas.map((t) => t.id));
-        for (const t of antes.tomas) {
-          if (ids.has(t.id) || !t.proyecto || !pid) continue;
-          try {
-            await quitarDelProyecto(pid, "toma", t.proyecto.id);
-          } catch (e) {
-            return (e as Error).message || "No se ha podido quitar del proyecto. Comprueba la conexión.";
-          }
-          cambiado("ha quitado una toma");
+  const aplicarCambio = async (cambio: CambioVista, antes: Estado = fotoEstado()): Promise<string | null> => {
+    let tomas = cambio.tomas;
+    if (tomas) {
+      if (tomas.length > MAX_TOMAS_GUARDADAS) return `Ya hay ${MAX_TOMAS_GUARDADAS} tomas guardadas en esta canción: borra alguna antes de copiar más.`;
+      const suenan = queSuenan(tomas).length;
+      if (suenan > MAX_TOMAS_CANCION && suenan > queSuenan(antes.tomas).length) return `Ya suenan ${MAX_TOMAS_CANCION} tomas en esta canción: borra o calla alguna para que suene otra.`;
+      const pid = cancion.proyecto;
+      const ids = new Set(tomas.map((t) => t.id));
+      for (const t of antes.tomas) {
+        if (ids.has(t.id) || !t.proyecto || !pid) continue;
+        try {
+          await quitarDelProyecto(pid, "toma", t.proyecto.id);
+        } catch (e) {
+          return (e as Error).message || "No se ha podido quitar del proyecto. Comprueba la conexión.";
         }
-        // (en cada carpeta que se quede sin ninguna sonando, suena la más nueva: como al borrar la buena)
-        const sinBuena = new Set<string>();
-        for (const t of tomas) sinBuena.add(grupoDeToma(t));
-        for (const t of tomas) if (!t.aparte) sinBuena.delete(grupoDeToma(t));
-        if (sinBuena.size) {
-          const nuevas = new Set([...sinBuena].map((g) => tomas!.filter((t) => grupoDeToma(t) === g).reduce((a, b) => (b.creada > a.creada ? b : a)).id));
-          tomas = tomas.map((t) => (nuevas.has(t.id) ? { ...t, aparte: false } : t));
-        }
+        cambiado("ha quitado una toma");
       }
-      apuntarPaso(cambio.volumenes ? { ...antes, volumenes: true } : antes);
-      if (tomas) await sincronizarTomas(tomas);
-      if (cambio.clips) ponerClipsAqui(cambio.clips);
-      if (cambio.auto) ponerAutoAqui(cambio.auto);
+      // (en cada carpeta que se quede sin ninguna sonando, suena la más nueva: como al borrar la buena)
+      const sinBuena = new Set<string>();
+      for (const t of tomas) sinBuena.add(grupoDeToma(t));
+      for (const t of tomas) if (!t.aparte) sinBuena.delete(grupoDeToma(t));
+      if (sinBuena.size) {
+        const nuevas = new Set([...sinBuena].map((g) => tomas!.filter((t) => grupoDeToma(t) === g).reduce((a, b) => (b.creada > a.creada ? b : a)).id));
+        tomas = tomas.map((t) => (nuevas.has(t.id) ? { ...t, aparte: false } : t));
+      }
+    }
+    apuntarPaso(cambio.volumenes ? { ...antes, volumenes: true } : antes);
+    if (tomas) await sincronizarTomas(tomas);
+    if (cambio.clips) ponerClipsAqui(cambio.clips);
+    if (cambio.auto) ponerAutoAqui(cambio.auto);
+    return null;
+  };
+  const cambiarEstado = (cambio: CambioVista): Promise<string | null> => enCola(() => aplicarCambio(cambio));
+
+  /**
+   * Borrar una pista de la canción desde la vista de pistas: sus trozos se van y su fila deja de verse
+   * (su sonido sigue guardado: ↶ o «Recuperar» la devuelven). Un solo paso.
+   */
+  const borrarPista = (id: Pista): Promise<string | null> =>
+    enCola(async () => {
+      const i = PISTAS.findIndex((p) => p.id === id);
+      if (i < 0 || quitadas.includes(id)) return null;
+      if (bloqueadas.includes(`p:${i}`)) return `«${nombreDePista(cancion, id)}» tiene el candado puesto: quítalo para borrarla.`;
+      const motivo = await aplicarCambio({ clips: clipsAhora.current.filter((c) => c.pista !== i) }, { ...fotoEstado(), quitadas });
+      if (motivo) return motivo;
+      ponerQuitadas([...quitadas, id]);
+      // (si tenía el «Solo», callaría a las demás sin verse)
+      setSolo((s) => s.map((x, j) => (j === i ? false : x)));
+      return null;
+    });
+  /** Vuelve a poner una pista borrada, entera en su fila (como al abrir la canción). Un solo paso. */
+  const recuperarPista = (id: Pista): Promise<string | null> =>
+    enCola(async () => {
+      const i = PISTAS.findIndex((p) => p.id === id);
+      if (i < 0 || !quitadas.includes(id)) return null;
+      const entera: ClipPista = { id: idClip(), pista: i, fuente: i, inicio: 0, lectura: 0, largo: Math.max(1, cancion.frames) };
+      const motivo = await aplicarCambio({ clips: [...clipsAhora.current.filter((c) => c.pista !== i), entera] }, { ...fotoEstado(), quitadas });
+      if (motivo) return motivo;
+      ponerQuitadas(quitadas.filter((q) => q !== id));
+      return null;
+    });
+  /**
+   * Borrar una voz con todas sus tomas: las de debajo suben (la Voz 3 pasa a ser la 2), con su
+   * automatización y su candado. Si es la única, se queda vacía (REC necesita dónde grabar). Un solo paso.
+   */
+  const borrarVoz = (i: number): Promise<string | null> =>
+    enCola(async () => {
+      const lista = vocesTodas;
+      if (i < 0 || i >= lista.length) return null;
+      if (bloqueadas.includes(`v:${i}`)) return `«${nombreVoz(i)}» tiene el candado puesto: quítalo para borrarla.`;
+      const sola = lista.length === 1;
+      /** La clave de una fila de voz, una más arriba si estaba debajo de la borrada (null: la borrada) */
+      const subir = (k: string): string | null => {
+        const m = /^v:(\d+)$/.exec(k);
+        if (!m) return k;
+        const v = Number(m[1]);
+        return v === i ? null : v > i ? `v:${v - 1}` : k;
+      };
+      const tomas = tomasAhora.current.filter((t) => vozDe(t) !== i).map((t) => (vozDe(t) > i ? { ...t, voz: vozDe(t) - 1 } : t));
+      const auto: Automatizacion = {};
+      for (const [k, p] of Object.entries(autoAhora.current)) {
+        const n = subir(k);
+        if (n) auto[n] = p;
+      }
+      const antes: Estado = { ...fotoEstado(), voces: { lista, rec: vozRec, bloqueadas } };
+      const motivo = await aplicarCambio({ tomas, auto }, antes);
+      if (motivo) return motivo;
+      if (!sola) {
+        // (las que suben y siguen con el nombre de fábrica, «Voz 3», pasan a llamarse por su puesto nuevo, «Voz 2»)
+        setVoces(lista.flatMap((v, k) => (k === i ? [] : k > i && v.nombre.trim() === `Voz ${k + 1}` ? [{ ...v, nombre: `Voz ${k}` }] : [v])));
+        setVozRec(vozRec > i ? vozRec - 1 : vozRec === i ? Math.max(0, i - 1) : vozRec);
+        ponerBloqueadas(bloqueadas.flatMap((k) => subir(k) ?? []));
+      }
       return null;
     });
 
@@ -2140,7 +2225,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const pistasMesa: PistasMesa = {
     id: cancion.id,
     // (tus pistas: cada una con su nombre; un canal sin nada, el de una voz o «Libre»)
-    nombres: PISTAS.map((p, i) => (vozDeCanal(i) >= 0 ? nombreVoz(vozDeCanal(i)) : pistaVacia(cancion, p.id) ? "Libre" : nombreDePista(cancion, p.id))),
+    nombres: PISTAS.map((p, i) => (vozDeCanal(i) >= 0 ? nombreVoz(vozDeCanal(i)) : pistaVacia(cancion, p.id) || quitadas.includes(p.id) ? "Libre" : nombreDePista(cancion, p.id))),
     conArticulo: PISTAS.map((p, i) => (vozDeCanal(i) >= 0 ? `«${nombreVoz(vozDeCanal(i))}»` : conArticuloDePista(cancion, p.id))),
     propias: !!cancion.nombres,
     volumen,
@@ -2300,7 +2385,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onAlternar={alternar}
         onIr={ir}
         pistas={PISTAS.flatMap((p, i) =>
-          pistaVacia(cancion, p.id)
+          pistaVacia(cancion, p.id) || quitadas.includes(p.id)
             ? []
             : [
                 {
@@ -2345,7 +2430,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         vozRec={vozRec}
         onVozRec={elegirVozRec}
         onVoz={cambiarVoz}
-        onQuitarVoz={quitarVoz}
+        onBorrarVoz={borrarVoz}
+        onBorrarPista={(id) => borrarPista(id as Pista)}
+        quitadas={quitadas.map((id) => ({ id, nombre: nombreDePista(cancion, id) }))}
+        onRecuperarPista={(id) => recuperarPista(id as Pista)}
         canalesVoces={canalesVoces}
         mezcla={{
           volumen,
@@ -2557,11 +2645,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
             )}
 
             {/* (con una sola pista tuya no hay nada que quitar) */}
-            {(!cancion.nombres || PISTAS.filter((p) => !pistaVacia(cancion, p.id)).length > 1) && (
+            {(!cancion.nombres || PISTAS.filter((p) => !pistaVacia(cancion, p.id) && !quitadas.includes(p.id)).length > 1) && (
               <section aria-label="Mezclas rápidas">
                 <div className="mezclas">
                   {/* (tus pistas: «Sin» cada una de las que hay, con su nombre) */}
-                  {(cancion.nombres ? [MEZCLAS[0], ...PISTAS.filter((p) => !pistaVacia(cancion, p.id)).map((p) => ({ nombre: `Sin ${nombreDePista(cancion, p.id)}`, sin: p.id }))] : MEZCLAS).map(
+                  {(cancion.nombres ? [MEZCLAS[0], ...PISTAS.filter((p) => !pistaVacia(cancion, p.id) && !quitadas.includes(p.id)).map((p) => ({ nombre: `Sin ${nombreDePista(cancion, p.id)}`, sin: p.id }))] : MEZCLAS).map(
                     (m) => (
                       <button key={m.sin ?? "todo"} type="button" className="chip" aria-pressed={mezclaActiva(m.sin)} onClick={() => aplicarMezcla(m.sin)}>
                         {m.nombre}
@@ -2577,7 +2665,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
             <section className="mesa" aria-label="Pistas">
               {PISTAS.map((p, i) => {
                 // (tus pistas: un canal sin nada no sale)
-                if (pistaVacia(cancion, p.id)) return null;
+                if (pistaVacia(cancion, p.id) || quitadas.includes(p.id)) return null;
                 const nombre = nombreDePista(cancion, p.id);
                 const apagada = efectivas[i] === 0;
                 return (
