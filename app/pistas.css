@@ -3798,3 +3798,709 @@ button.sala-fila:focus-visible {
 .vp-cuerpo.con-mejor .vp-bloque:not(.carpeta):not(.lo-mejor) {
   cursor: text;
 }
+
+/* ——— Vista de pistas con aspecto de estudio vintage ———
+   Madera, latón y baquelita; una pantalla ámbar de válvulas; cada pista con su color de cinta antigua.
+   Los colores propios de la vista se ponen aquí (siempre oscura, como una sala de control). */
+.vp {
+  --bg: #17110c;
+  --superficie: #241a13;
+  --superficie-2: #2f2219;
+  --linea: rgba(236, 222, 194, 0.1);
+  --texto: #efe3c9;
+  --texto-2: #c6b190;
+  --texto-3: #8f7b60;
+  --laton: #cfa65a;
+  --laton-claro: #ecd29a;
+  --laton-osc: #85632e;
+  --vp-ambar: #ffb54a;
+  --vp-panel: linear-gradient(#33271d, #2a1f17 55%, #241a13);
+  --vp-madera:
+    repeating-linear-gradient(91deg, rgba(0, 0, 0, 0.2) 0 1px, transparent 1px 5px), repeating-linear-gradient(89deg, rgba(255, 220, 170, 0.05) 0 2px, transparent 2px 9px),
+    linear-gradient(90deg, #4a2a17, #73452a 45%, #5a341f 70%, #3d2213);
+  --vp-fila: 56px;
+  --vp-regla: 28px;
+  --vp-nombres: 188px;
+  background: #1b140f;
+}
+
+/* La barra de arriba: transporte, pantalla y mandos, con madera a los lados */
+.vp-control {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  grid-template-areas: "listo titulo transporte pantalla mandos";
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px max(22px, env(safe-area-inset-right, 0px)) 8px max(22px, env(safe-area-inset-left, 0px));
+  background: var(--vp-panel);
+  border-bottom: 1px solid #0b0705;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 205, 0.08),
+    0 3px 10px rgba(0, 0, 0, 0.45);
+  z-index: 3;
+}
+.vp-control::before,
+.vp-control::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 12px;
+  background: var(--vp-madera);
+  box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.5);
+}
+.vp-control::before {
+  left: 0;
+}
+.vp-control::after {
+  right: 0;
+}
+.vp-listo {
+  grid-area: listo;
+}
+.vp-control h2 {
+  grid-area: titulo;
+  font-family: var(--f-display);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 20px;
+  letter-spacing: 0.01em;
+  color: var(--texto);
+}
+.vp-transporte {
+  grid-area: transporte;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 9px;
+  background: #140e0a;
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.7),
+    0 1px 0 rgba(255, 236, 205, 0.08);
+}
+/* Teclas de baquelita */
+.vp-tecla {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 30px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid #0b0705;
+  background: linear-gradient(#4d3d30, #2e231b);
+  color: var(--texto);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 205, 0.18),
+    0 2px 0 #0b0705;
+  cursor: pointer;
+  transition: transform var(--t-rapido, 0.12s) ease;
+}
+.vp-tecla svg {
+  width: 15px;
+  height: 15px;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.vp-tecla:active {
+  transform: translateY(1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 205, 0.1),
+    0 1px 0 #0b0705;
+}
+.vp-tecla:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 1px;
+}
+.vp-control .vp-tocar {
+  min-width: 0;
+  min-height: 0;
+  width: 42px;
+  padding: 0;
+}
+.vp-tocar.on {
+  color: #a8f0a0;
+  background: linear-gradient(#35472f, #1f2b1b);
+  box-shadow:
+    inset 0 1px 0 rgba(200, 255, 190, 0.2),
+    0 2px 0 #0b0705,
+    0 0 10px rgba(140, 230, 130, 0.35);
+}
+/* La pantalla ámbar */
+.vp-lcd {
+  grid-area: pantalla;
+  display: flex;
+  align-items: stretch;
+  min-height: 40px;
+  padding: 3px 4px;
+  border-radius: 8px;
+  border: 1px solid #000;
+  background: radial-gradient(120% 160% at 50% 0%, #2b1806 0%, #130a03 65%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 181, 74, 0.08),
+    inset 0 3px 10px rgba(0, 0, 0, 0.85),
+    0 1px 0 rgba(255, 236, 205, 0.1);
+}
+.vp-lcd-celda {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--vp-ambar);
+  font: inherit;
+}
+.vp-lcd-celda + .vp-lcd-celda {
+  border-left: 1px solid rgba(255, 181, 74, 0.15);
+}
+.vp-lcd-celda b {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow:
+    0 0 7px rgba(255, 150, 30, 0.6),
+    0 0 1px #ffdca8;
+}
+.vp-lcd-celda small {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-size: 10.5px;
+  line-height: 1.1;
+  color: rgba(255, 181, 74, 0.55);
+  white-space: nowrap;
+}
+.vp-lcd-pos b {
+  min-width: 7.2em;
+  text-align: center;
+}
+.vp-lcd-pos b.compases span + span {
+  margin-left: 0.5em;
+}
+.vp-lcd-pos b .tic {
+  font-size: 0.75em;
+  opacity: 0.78;
+}
+button.vp-lcd-celda {
+  cursor: pointer;
+  border-radius: 5px;
+}
+button.vp-lcd-celda:hover b,
+button.vp-lcd-celda:focus-visible b {
+  color: #ffd08a;
+}
+button.vp-lcd-celda:focus-visible {
+  outline: 1px solid rgba(255, 181, 74, 0.6);
+}
+.vp-control .vp-mandos {
+  grid-area: mandos;
+}
+
+/* La barra de herramientas */
+.vp-herramientas {
+  background: linear-gradient(#241a13, #1e1611);
+  border-bottom: 1px solid #0b0705;
+  box-shadow: inset 0 1px 0 rgba(255, 236, 205, 0.05);
+}
+.vp-herramientas .vp-rejilla button {
+  border: 1px solid #0b0705;
+  background: linear-gradient(#3d3026, #2a2019);
+  box-shadow: inset 0 1px 0 rgba(255, 236, 205, 0.12);
+}
+.vp-herramientas .vp-rejilla button[aria-pressed="true"] {
+  background: linear-gradient(#e1c07a, #b48a42);
+  color: #21170c;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 245, 220, 0.5),
+    0 0 8px rgba(225, 190, 120, 0.35);
+}
+
+/* La columna de las pistas: número, icono, nombre, M, S y volumen */
+.vp-nombres {
+  background: linear-gradient(90deg, #2b2018, #231a13);
+  border-right: 1px solid #0b0705;
+  box-shadow: 3px 0 8px rgba(0, 0, 0, 0.35);
+}
+.vp-regla-hueco {
+  height: var(--vp-regla);
+  background: linear-gradient(#2c2118, #211810);
+  border-bottom: 1px solid #0b0705;
+}
+.vp-cab {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px 28px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: center;
+  align-items: center;
+  column-gap: 7px;
+  row-gap: 4px;
+  height: var(--vp-fila);
+  box-sizing: border-box;
+  padding: 0 8px 0 10px;
+  border-bottom: 1px solid #100b07;
+  background: linear-gradient(#30251c, #281e16);
+  box-shadow: inset 0 1px 0 rgba(255, 236, 205, 0.05);
+}
+.vp-cab::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--color);
+  box-shadow: 1px 0 0 rgba(0, 0, 0, 0.4);
+}
+.vp-cab-num {
+  grid-row: 1 / 3;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--texto-3);
+}
+.vp-cab-icono {
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in oklab, var(--color) 50%, #000);
+  background: radial-gradient(circle at 35% 30%, color-mix(in oklab, var(--color) 35%, #2a1d14), color-mix(in oklab, var(--color) 15%, #120c08));
+  color: color-mix(in oklab, var(--color) 35%, #f6e9cf);
+  box-shadow: inset 0 1px 0 rgba(255, 236, 205, 0.12);
+}
+.vp-cab-icono svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.vp-cab-nombre {
+  grid-column: 3;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--texto);
+}
+.vp-cab-botones {
+  grid-column: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.vp-cab.apagada .vp-cab-nombre {
+  color: var(--texto-3);
+}
+.vp-cab.apagada .vp-cab-icono {
+  opacity: 0.55;
+}
+/* M, S y R: teclitas con su luz */
+.vp-ms {
+  flex: none;
+  width: 21px;
+  height: 17px;
+  padding: 0;
+  border-radius: 3px;
+  border: 1px solid #0b0705;
+  background: linear-gradient(#4a3b2f, #31261d);
+  color: var(--texto-2);
+  font: 800 10px/1 var(--f-ui);
+  box-shadow: inset 0 1px 0 rgba(255, 236, 205, 0.15);
+  cursor: pointer;
+}
+.vp-ms:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 1px;
+}
+.vp-ms.m[aria-pressed="true"] {
+  background: linear-gradient(#78a9d4, #4f80ad);
+  color: #0d1a27;
+  box-shadow: 0 0 7px rgba(110, 160, 210, 0.55);
+}
+.vp-ms.s[aria-pressed="true"] {
+  background: linear-gradient(#f1cd63, #cf9f2c);
+  color: #2a1d05;
+  box-shadow: 0 0 7px rgba(240, 195, 80, 0.55);
+}
+.vp-ms.r[aria-pressed="true"] {
+  background: linear-gradient(#ef6b5c, #c23c30);
+  color: #2b0604;
+  box-shadow: 0 0 8px rgba(235, 90, 70, 0.6);
+}
+/* El volumen de cada pista: una ranura de latón */
+.vp-cab-vol {
+  flex: 1;
+  min-width: 0;
+  height: 16px;
+  margin: 0 0 0 4px;
+  background: none;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+.vp-cab-vol::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--color) 70%, #f0dcb0) var(--hecho), #0f0a07 var(--hecho));
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.6);
+}
+.vp-cab-vol::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--color) 70%, #f0dcb0) var(--hecho), #0f0a07 var(--hecho));
+}
+.vp-cab-vol::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 9px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 2px;
+  border: 1px solid #0b0705;
+  background: linear-gradient(90deg, #d9c79f, #f5e8c8 45%, #b9a37a);
+}
+.vp-cab-vol::-moz-range-thumb {
+  width: 8px;
+  height: 13px;
+  border-radius: 2px;
+  border: 1px solid #0b0705;
+  background: linear-gradient(90deg, #d9c79f, #f5e8c8 45%, #b9a37a);
+}
+/* Las voces: una fila con M y R (en qué voz graba REC) */
+.vp-cab-voz {
+  grid-template-columns: 14px 28px minmax(0, 1fr) auto;
+  grid-template-rows: auto;
+  height: 46px;
+}
+.vp-cab-voz .vp-cab-num,
+.vp-cab-voz .vp-cab-icono {
+  grid-row: 1;
+}
+.vp-cab-voz .vp-cab-icono {
+  width: 26px;
+  height: 26px;
+}
+.vp-cab-voz .vp-cab-botones {
+  grid-column: 4;
+}
+.vp-cab-boton {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: color-mix(in oklab, var(--color) 30%, #f3e6cb);
+  text-align: left;
+  cursor: pointer;
+}
+.vp-cab-boton small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--texto-3);
+}
+.vp-cab-voz.rec .vp-cab-boton small {
+  color: #ef6b5c;
+}
+.vp-voz-hueco.vp-cab.elegida {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 205, 0.05),
+    inset -2px 0 0 var(--laton);
+}
+.vp-carril-voz {
+  height: 46px;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--color) 12%, #1b140f), #1b140f 40%);
+}
+.vp-carril-voz.rec {
+  background: linear-gradient(90deg, color-mix(in oklab, #d0443a 14%, #1b140f), #1b140f 40%);
+}
+/* Las tomas de cada voz, con el color de su voz */
+.vp-nombre-hueco {
+  position: relative;
+  background: #221912;
+  box-shadow: inset 4px 0 0 color-mix(in oklab, var(--color) 55%, #1b140f);
+}
+.vp-nombre-hueco.en-carpeta {
+  background: #1f1711;
+  box-shadow: inset 4px 0 0 color-mix(in oklab, var(--color) 35%, #1b140f);
+}
+.vp-nombre-hueco .vp-nombre {
+  padding-left: 14px;
+}
+
+/* La regla: en compases, como una cinta métrica de latón */
+.vp-regla {
+  background: linear-gradient(#2c2118, #211810);
+  border-bottom: 1px solid #0b0705;
+  color: var(--texto-2);
+}
+.vp-regla .vp-compas {
+  padding: 4px 0 0 4px;
+  border-left: 1px solid rgba(236, 222, 194, 0.4);
+  color: var(--texto);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.vp-tiempo {
+  position: absolute;
+  bottom: 0;
+  height: 7px;
+  border-left: 1px solid rgba(236, 222, 194, 0.28);
+  font-style: normal;
+}
+.vp-tiempo:not(:empty) {
+  height: auto;
+  top: 0;
+  padding: 6px 0 0 3px;
+  border-left-color: rgba(236, 222, 194, 0.18);
+  font-size: 10px;
+  color: var(--texto-3);
+  white-space: nowrap;
+}
+
+/* Las pistas: regiones del color de su cinta, con su nombre arriba y la onda dentro */
+.vp-carril {
+  background: #1b140f;
+  border-bottom: 1px solid #100b07;
+}
+.vp-carril-tomas {
+  --laton: var(--color);
+  --laton-claro: color-mix(in oklab, var(--color) 45%, #fff3da);
+  background: #18120d;
+}
+.vp-carril-tomas.en-carpeta {
+  background: #15100c;
+}
+.vp-region {
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in oklab, var(--color) 60%, #000);
+  background: linear-gradient(color-mix(in oklab, var(--color) 82%, #f7e6c4) 0 15px, color-mix(in oklab, var(--color) 58%, #1a120c) 15px);
+  box-shadow: inset 0 1px 0 rgba(255, 240, 215, 0.25);
+  pointer-events: none;
+}
+.vp-region-nombre {
+  position: absolute;
+  top: 0;
+  left: 6px;
+  max-width: calc(100% - 12px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 15px;
+  color: #1d140b;
+}
+.vp-region .vp-onda {
+  top: 17px;
+  bottom: 2px;
+  height: calc(100% - 19px);
+  fill: color-mix(in oklab, var(--color) 28%, #0f0905);
+}
+.vp-bloque {
+  border-radius: 5px;
+  border: 1px solid color-mix(in oklab, var(--color) 60%, #000);
+  background: linear-gradient(color-mix(in oklab, var(--color) 82%, #f7e6c4) 0 15px, color-mix(in oklab, var(--color) 58%, #1a120c) 15px);
+}
+.vp-bloque-nombre {
+  top: 0;
+  line-height: 15px;
+  font-size: 10.5px;
+  color: #1d140b;
+}
+.vp-bloque .vp-onda {
+  inset: 17px 0 2px;
+  height: calc(100% - 19px);
+  fill: color-mix(in oklab, var(--color) 28%, #0f0905);
+}
+.vp-bloque.aparte {
+  background: linear-gradient(color-mix(in oklab, var(--color) 40%, #2a2019) 0 15px, color-mix(in oklab, var(--color) 22%, #1a120c) 15px);
+}
+.vp-bloque.aparte .vp-bloque-nombre {
+  color: var(--texto);
+}
+.vp-bloque.aparte .vp-onda {
+  fill: color-mix(in oklab, var(--color) 55%, #e8d8b8);
+}
+.vp-bloque.lo-mejor {
+  background: linear-gradient(color-mix(in oklab, var(--color) 70%, #fff3da) 0 15px, color-mix(in oklab, var(--color) 66%, #1a120c) 15px);
+}
+.vp-cuenta {
+  background: #1d140b;
+  color: color-mix(in oklab, var(--color) 40%, #fff3da);
+}
+/* La línea que avanza: crema, con su cabeza de latón en la regla */
+.vp-linea {
+  background: #f6e9cb;
+  box-shadow: 0 0 6px rgba(255, 232, 185, 0.55);
+}
+.vp-linea::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -6px;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-top: 10px solid var(--laton-claro);
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6));
+}
+.vp-pie {
+  background: linear-gradient(#271d15, #1f1711);
+  border-top: 1px solid #0b0705;
+  box-shadow: inset 0 1px 0 rgba(255, 236, 205, 0.06);
+}
+
+@media (max-width: 760px) {
+  .vp-control {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "listo titulo mandos"
+      "transporte pantalla pantalla";
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .vp-control h2 {
+    font-size: 17px;
+  }
+  .vp-lcd {
+    justify-self: stretch;
+    justify-content: space-between;
+  }
+}
+@media (max-width: 600px) {
+  .vp {
+    --vp-nombres: 128px;
+    --vp-fila: 52px;
+  }
+  .vp-control {
+    gap: 6px 8px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .vp-control::before,
+  .vp-control::after {
+    width: 8px;
+  }
+  .vp-transporte {
+    gap: 3px;
+    padding: 3px;
+  }
+  .vp-tecla {
+    width: 30px;
+    height: 30px;
+  }
+  .vp-control .vp-tocar {
+    width: 34px;
+  }
+  .vp-lcd-celda {
+    padding: 0 6px;
+  }
+  .vp-lcd-celda b {
+    font-size: 16px;
+  }
+  .vp-lcd-celda small {
+    font-size: 9.5px;
+  }
+  .vp-lcd-pos small {
+    display: none;
+  }
+  .vp-lcd-pos b {
+    min-width: 6.4em;
+  }
+  .vp-lcd-celda:last-child {
+    display: none;
+  }
+  .vp-cab {
+    grid-template-columns: 24px minmax(0, 1fr);
+    column-gap: 6px;
+    padding: 0 6px 0 9px;
+  }
+  .vp-cab-num,
+  .vp-cab-vol {
+    display: none;
+  }
+  .vp-cab-icono {
+    width: 24px;
+    height: 24px;
+  }
+  .vp-cab-icono svg {
+    width: 16px;
+    height: 16px;
+  }
+  .vp-cab-nombre,
+  .vp-cab-botones {
+    grid-column: 2;
+  }
+  .vp-cab-voz {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+  }
+  .vp-cab-voz .vp-cab-boton {
+    grid-column: 2;
+  }
+  .vp-cab-voz .vp-cab-botones {
+    grid-column: 3;
+  }
+  .vp-cab-voz .vp-ms.m {
+    display: none;
+  }
+}
+@media (max-width: 400px) {
+  .vp-tecla {
+    width: 27px;
+  }
+  .vp-control .vp-tocar {
+    width: 31px;
+  }
+  .vp-lcd-celda {
+    padding: 0 5px;
+  }
+}
+/* La cuadrícula del pulso va por detrás de las regiones (como en los estudios); la línea y la marca, por delante */
+.vp-region,
+.vp-bloque {
+  z-index: 1;
+}
+.vp-bloque.moviendo,
+.vp-cogido,
+.vp-barrido {
+  z-index: 2;
+}
+.vp-marca {
+  z-index: 3;
+}
+.vp-linea {
+  z-index: 4;
+}
+/* El nombre de cada región se queda a la vista al desplazarse (como en los estudios) */
+.vp-region-nombre {
+  left: max(6px, calc(var(--vp-scroll, 0px) + 6px));
+}
+.vp-bloque-nombre {
+  left: max(6px, min(calc(var(--vp-scroll, 0px) - var(--izq, 0px) + 6px), calc(100% - 64px)));
+}

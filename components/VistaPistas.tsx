@@ -15,24 +15,34 @@
 // detalle) y las tomas se empujan de milisegundo en milisegundo con ◀ ▶ para que caigan a tiempo.
 // «Afinar la voz» (lib/pistas/afinarVoz) hace una toma nueva afinada en la tonalidad, en su carpeta.
 
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
-import { canalDePista, formatoTiempo, FRECUENCIA, grupoDeToma, MAX_VOCES, vozDe, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
+import { canalDePista, formatoTiempo, FRECUENCIA, grupoDeToma, MAX_VOCES, PISTAS, vozDe, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
 import type { ClickCancion, Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
-import type { Posicion } from "@/lib/pistas/posicion";
+import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
 import { MINIMO, piezasDe, trozoMovido, type Edicion } from "@/lib/pistas/editar";
 import { ONDA_DETALLE_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
 import { nombreAfinada, nombreTonalidad, type Modo as ModoEscala, type Tonalidad } from "@/lib/pistas/afinarVoz";
 import { esCopiaAlRitmo, puntosRejilla, REJILLAS, type Rejilla } from "@/lib/pistas/alRitmo";
 import { leerPreferencias } from "@/lib/preferencias";
+import type { Notacion } from "@/lib/notas";
 import { IconoMarca } from "./TransporteMesa";
 
 export interface FilaPista {
   id: string;
   nombre: string;
   onda: Ondas | null;
+  /** Si no se oye (por M, o por el S de otra) */
   apagada: boolean;
+  /** M: callada a mano */
+  silencio: boolean;
   onSilencio: () => void;
+  /** S: solo ella (y las demás con S) */
+  solo: boolean;
+  onSolo: () => void;
+  /** 0 a 1 */
+  volumen: number;
+  onVolumen: (v: number) => void;
 }
 
 interface Props {
@@ -98,6 +108,201 @@ interface Props {
   /** El canal de la Mesa (pista libre: 0 a 5) por el que va cada voz; −1: con las demás tomas */
   canalesVoces: number[];
   onCerrar: () => void;
+}
+
+// ——— El aspecto de estudio: cada pista con su icono y su color de cinta, y la pantalla de arriba ———
+
+type TipoPista = "bateria" | "bajo" | "guitarra" | "piano" | "voz" | "resto" | "cinta";
+
+/** Los colores de cinta antigua de cada clase de pista (y de cada voz) */
+const COLOR_TIPO: Record<TipoPista, string> = {
+  bateria: "#c9a03a",
+  bajo: "#a8456b",
+  guitarra: "#8a64b0",
+  piano: "#4f9a6a",
+  voz: "#4d7fb8",
+  resto: "#3f8f96",
+  cinta: "#c0703a",
+};
+const COLOR_VOZ = ["#5a86c4", "#3d9a8b", "#c56b3c", "#b0607e"];
+const colorVoz = (v: number) => COLOR_VOZ[v % COLOR_VOZ.length];
+
+/** Qué es una pista: por su nombre si es tuya (el del archivo) y, si no, por la pista de la que sale */
+function tipoDePista(id: string, nombre: string): TipoPista {
+  const n = nombre.toLowerCase();
+  if (/bater|drum|kick|bombo|caja|snare|perc|loop/.test(n)) return "bateria";
+  if (/bajo|bass/.test(n)) return "bajo";
+  if (/guit|gtr/.test(n)) return "guitarra";
+  if (/pian|tecl|key|synth|sinte|organ|órgano|pad/.test(n)) return "piano";
+  if (/voz|voces|vocal|voice|coro|choir|lead/.test(n)) return "voz";
+  const propio = PISTAS.find((p) => p.id === id);
+  if (propio && propio.nombre === nombre) return id as TipoPista;
+  return "cinta";
+}
+
+/** El icono de cada clase de pista (dibujado a trazo, como grabado en una placa) */
+function IconoPista({ tipo }: { tipo: TipoPista }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      {tipo === "bateria" && (
+        <>
+          <ellipse cx="12" cy="10" rx="8" ry="3" />
+          <path d="M4 10v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
+          <path d="M7 12.6v5.6M17 12.6v5.6M12 13v6" />
+          <path d="m9 2 3 6M17 3l-3 5" />
+        </>
+      )}
+      {(tipo === "guitarra" || tipo === "bajo") && (
+        <>
+          <path d={tipo === "bajo" ? "M12.5 11.5 21 3" : "M12.5 11.5 19 5"} />
+          <path d={tipo === "bajo" ? "m19.5 1.8 2.7 2.7" : "m17.6 3.6 2.8 2.8"} />
+          <path d="M10.8 9.6c-1-1-2.8-.9-3.6.3-.5.7-1.2 1-2 1.2-2 .5-3 2.6-2 4.6 1.2 2.4 4 3.8 6.1 3.3 1.8-.4 2.8-1.8 2.9-3.6 0-.8.4-1.5 1-2 1.2-.9 1.3-2.6.3-3.6" />
+          <circle cx="8.5" cy="14.5" r="1.4" />
+          <path d="m5.6 13.3 3 3" />
+        </>
+      )}
+      {tipo === "piano" && (
+        <>
+          <rect x="3" y="5" width="18" height="14" rx="1.5" />
+          <path d="M7.5 13v6M12 13v6M16.5 13v6" />
+          <path d="M6.3 5v8h2.4V5M10.8 5v8h2.4V5M15.3 5v8h2.4V5" />
+        </>
+      )}
+      {tipo === "voz" && (
+        <>
+          <rect x="9" y="2.5" width="6" height="11" rx="3" />
+          <path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4M8.5 21h7" />
+        </>
+      )}
+      {tipo === "resto" && (
+        <>
+          <path d="M9 18V6l11-2v12" />
+          <circle cx="6.5" cy="18" r="2.5" />
+          <circle cx="17.5" cy="16" r="2.5" />
+        </>
+      )}
+      {tipo === "cinta" && (
+        <>
+          <rect x="2.5" y="5.5" width="19" height="13" rx="2" />
+          <circle cx="8" cy="11.5" r="2.2" />
+          <circle cx="16" cy="11.5" r="2.2" />
+          <path d="M8 13.7h8M6 18.5l1.5-2.5h9l1.5 2.5" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** Dónde cae el segundo `s` en el pulso: compás, tiempo, semicorchea y tic (de 240), como en los estudios */
+function compasDe(s: number, pulso: ClickCancion): { compas: number; tiempo: number; division: number; tic: number } | null {
+  const g = pulso.golpes;
+  if (g.length < 2) return null;
+  let k: number;
+  let frac: number;
+  if (s < g[0]) {
+    const d = g[1] - g[0];
+    const atras = (g[0] - s) / d;
+    k = -Math.ceil(atras);
+    frac = Math.ceil(atras) - atras;
+  } else {
+    let lo = 0;
+    let hi = g.length - 1;
+    while (lo < hi) {
+      const m = (lo + hi + 1) >> 1;
+      if (g[m] <= s) lo = m;
+      else hi = m - 1;
+    }
+    k = lo;
+    const d = k + 1 < g.length ? g[k + 1] - g[k] : g[k] - g[k - 1];
+    frac = Math.min(0.9999, (s - g[k]) / d);
+    if (k === g.length - 1 && frac > 0) {
+      const mas = Math.floor((s - g[k]) / d);
+      k += mas;
+      frac = Math.min(0.9999, (s - g[g.length - 1]) / d - mas);
+    }
+  }
+  const rel = k - pulso.uno;
+  const n = Math.max(1, pulso.compas);
+  const q = frac * 4;
+  return { compas: Math.floor(rel / n) + 1, tiempo: (((rel % n) + n) % n) + 1, division: Math.floor(q) + 1, tic: Math.floor((q % 1) * 240) + 1 };
+}
+
+/** Lo que pone la pantalla: «52 3 3 202» con el pulso; «1:23.4» sin él */
+function textoPantalla(s: number, pulso: ClickCancion | null): string {
+  const c = pulso ? compasDe(s, pulso) : null;
+  if (c) return `${c.compas} ${c.tiempo} ${c.division} ${c.tic}`;
+  const m = Math.floor(s / 60);
+  return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
+}
+
+/** «La m», «Do», «Crom.»: la tonalidad corta, para la pantalla */
+function tonoCorto(t: Tonalidad, notacion: Notacion): string {
+  if (t.modo === "cromatica") return "Crom.";
+  return nombreTonalidad(t, notacion)
+    .replace(/ mayor$/, "")
+    .replace(/ menor$/, " m");
+}
+
+/**
+ * La pantalla ámbar de arriba (como las de válvulas): por dónde va la canción (en compases si se sabe
+ * el pulso), el tempo, el tono y el compás. Solo ella se repinta mientras suena.
+ */
+function Pantalla({
+  posicion,
+  pulso,
+  buscandoPulso,
+  onBuscarPulso,
+  tono,
+  leyendoTono,
+  onTono,
+  notacion,
+}: {
+  posicion: Posicion;
+  pulso: ClickCancion | null;
+  buscandoPulso: "no" | "buscando" | "sin";
+  onBuscarPulso: () => void;
+  tono: Tonalidad | null;
+  leyendoTono: boolean;
+  onTono: () => void;
+  notacion: Notacion;
+}) {
+  const texto = usePosicion(posicion, (s) => textoPantalla(s, pulso));
+  const partes = texto.split(" ");
+  return (
+    <div className="vp-lcd" role="group" aria-label="Pantalla">
+      <div className="vp-lcd-celda vp-lcd-pos" aria-label={pulso ? `Compás ${partes[0]}, tiempo ${partes[1]}` : `Tiempo ${texto}`}>
+        <b className={pulso ? "compases" : ""}>
+          {pulso
+            ? partes.map((x, i) => (
+                <span key={i} className={i === 3 ? "tic" : ""}>
+                  {x}
+                </span>
+              ))
+            : texto}
+        </b>
+        <small>{pulso ? "compás · tiempo · división · tic" : "minutos : segundos"}</small>
+      </div>
+      {pulso || buscandoPulso !== "no" ? (
+        <div className="vp-lcd-celda">
+          <b>{pulso ? Math.round(pulso.bpm) : buscandoPulso === "buscando" ? "…" : "—"}</b>
+          <small>tempo</small>
+        </div>
+      ) : (
+        <button type="button" className="vp-lcd-celda" onClick={onBuscarPulso} title="Sacar el pulso de la base">
+          <b>—</b>
+          <small>tempo</small>
+        </button>
+      )}
+      <button type="button" className="vp-lcd-celda" onClick={onTono} disabled={leyendoTono} title="Leer el tono de tu voz">
+        <b>{tono ? tonoCorto(tono, notacion) : leyendoTono ? "…" : "—"}</b>
+        <small>tono</small>
+      </button>
+      <div className="vp-lcd-celda">
+        <b>{pulso ? `${pulso.compas}/4` : "—"}</b>
+        <small>compás</small>
+      </div>
+    </div>
+  );
 }
 
 /** «Centro», «Izquierda 40 %»… */
@@ -557,7 +762,45 @@ export default function VistaPistas({
     setAviso(null);
     setNota(null);
     setAfinar({ id: t.id, sola: null, elegida: "sola", fuerza: 0.5 });
-    void onTonalidad(t.id).then((ton) => setAfinar((a) => (a && a.id === t.id ? { ...a, sola: ton ?? { tonica: 0, modo: "cromatica" } } : a)));
+    void onTonalidad(t.id).then((ton) => {
+      if (ton) setTono(ton);
+      setAfinar((a) => (a && a.id === t.id ? { ...a, sola: ton ?? { tonica: 0, modo: "cromatica" } } : a));
+    });
+  };
+  // ⏪ ⏩: un compás (con el pulso) o cinco segundos
+  const saltar = (lado: number) => {
+    const s0 = posicion.leer();
+    let a = s0 + lado * 5;
+    if (pulso && pulso.golpes.length > 1) {
+      const g = pulso.golpes;
+      const n = Math.max(1, pulso.compas);
+      // los unos de compás, y el más cercano en ese sentido (con un margen, para no quedarse en el mismo)
+      const unos: number[] = [];
+      for (let k = ((pulso.uno % n) + n) % n; k < g.length; k += n) unos.push(g[k]);
+      const sig = lado > 0 ? unos.find((u) => u > s0 + 0.05) : [...unos].reverse().find((u) => u < s0 - 0.25);
+      a = sig ?? (lado > 0 ? s0 + n * (60 / pulso.bpm) : 0);
+    }
+    onIr(Math.max(0, Math.min(duracion, a)));
+  };
+  // El tono de la pantalla: se lee de tu voz (la toma que suena de la voz elegida, o de la primera) al tocarlo
+  const [tono, setTono] = useState<Tonalidad | null>(null);
+  const [leyendoTono, setLeyendoTono] = useState(false);
+  const leerTono = () => {
+    const v = vozSel ?? 0;
+    const t = tomas.find((x) => vozDe(x) === v && !x.aparte && !x.trozos && !x.silencio) ?? tomas.find((x) => !x.aparte && !x.trozos);
+    setAviso(null);
+    if (!t) {
+      setNota("El tono se lee de tu voz: graba una toma y vuelve a tocarlo.");
+      return;
+    }
+    setLeyendoTono(true);
+    void onTonalidad(t.id).then((ton) => {
+      setLeyendoTono(false);
+      if (ton) {
+        setTono(ton);
+        setNota(`Tu voz en «${t.nombre}» va en ${nombreTonalidad(ton, notacion)}.`);
+      } else setNota(`No se distingue el tono en «${t.nombre}»: prueba con una toma más larga o más clara.`);
+    });
   };
   const tonalidadElegida = (a: NonNullable<typeof afinar>): Tonalidad | null => {
     if (a.elegida === "sola") return a.sola;
@@ -862,13 +1105,36 @@ export default function VistaPistas({
   const paso = pxs > 0 ? pasoDeRegla(pxs) : 0;
   const marcas: number[] = [];
   if (paso) for (let k = Math.max(0, Math.floor(verIni / paso)); k * paso <= Math.min(duracion, verFin); k++) marcas.push(k);
+  // Con el pulso, la regla va en compases (como en los estudios): el número de cada compás (uno de cada
+  // 2, 4… si van muy juntos) y, de cerca, una rayita en cada tiempo (con su número si cabe)
+  const compases: { n: number; s: number }[] = [];
+  const tiempos: { s: number; texto: string | null }[] = [];
+  if (pulso && pulso.golpes.length > 1) {
+    const g = pulso.golpes;
+    const nC = Math.max(1, pulso.compas);
+    const medio = (g[g.length - 1] - g[0]) / (g.length - 1);
+    let cada = 1;
+    while (cada * medio * nC * pxs < 34 && cada < 1024) cada *= 2;
+    const conNumero = medio * pxs >= 44;
+    for (let k = ((pulso.uno % nC) + nC) % nC; k < g.length && g[k] <= verFin; k += nC) {
+      if (g[k] + medio * nC < verIni) continue;
+      const n = Math.floor((k - pulso.uno) / nC) + 1;
+      if ((((n - 1) % cada) + cada) % cada === 0) compases.push({ n, s: g[k] });
+    }
+    if (medio * pxs >= 10)
+      for (let k = 0; k < g.length && g[k] <= verFin; k++) {
+        const t = (((k - pulso.uno) % nC) + nC) % nC;
+        if (g[k] < verIni || t === 0) continue;
+        tiempos.push({ s: g[k], texto: conNumero ? `${Math.floor((k - pulso.uno) / nC) + 1}.${t + 1}` : null });
+      }
+  }
 
   /** Un bloque en su sitio: `ts`, lo que se mueve con él (la carpeta entera o él solo) */
   const bloque = (t: TomaCancion, o: ComoBloque) => (
     <div
       key={t.id}
       className={`vp-bloque${o.clase ?? ""}${t.aparte ? " aparte" : ""}${t.silencio ? " callada" : ""}${elegida?.id === t.id && elegida.carpeta === o.carpeta ? " elegida" : ""}${movida?.ids.includes(t.id) ? " moviendo" : ""}`}
-      style={{ left: (desdeDe(t) / FRECUENCIA) * pxs, width: Math.max(4, (t.frames / FRECUENCIA) * pxs) }}
+      style={{ left: (desdeDe(t) / FRECUENCIA) * pxs, width: Math.max(4, (t.frames / FRECUENCIA) * pxs), "--izq": `${(desdeDe(t) / FRECUENCIA) * pxs}px` } as CSSProperties}
       onPointerDown={(e) => {
         // En un asa de la elegida, se recorta ese borde. Con la tijera, se corta donde tocas. Con la mano:
         // en una toma cortada, se mueve el trozo que agarras; en una toma de una carpeta abierta, la carpeta
@@ -1080,11 +1346,52 @@ export default function VistaPistas({
 
   return (
     <div className="vp" role="dialog" aria-modal="true" aria-label={`Vista de pistas de ${nombre}`}>
-      <header className="vp-cabecera">
-        <button type="button" className="boton-texto" onClick={onCerrar}>
+      <header className="vp-cabecera vp-control">
+        <button type="button" className="boton-texto vp-listo" onClick={onCerrar}>
           Listo
         </button>
         <h2>{nombre}</h2>
+        <div className="vp-transporte" role="group" aria-label="Transporte">
+          <button type="button" className="vp-tecla" onClick={() => onIr(0)} aria-label="Al principio" title="Al principio">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 5v14" />
+              <path d="M18 5 8 12l10 7z" />
+            </svg>
+          </button>
+          <button type="button" className="vp-tecla" onClick={() => saltar(-1)} aria-label={pulso ? "Un compás atrás" : "Atrás"} title={pulso ? "Un compás atrás" : "Cinco segundos atrás"}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 6 3 12l9 6zM21 6l-9 6 9 6z" />
+            </svg>
+          </button>
+          <button type="button" className="vp-tecla" onClick={() => saltar(1)} aria-label={pulso ? "Un compás adelante" : "Adelante"} title={pulso ? "Un compás adelante" : "Cinco segundos adelante"}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m12 6 9 6-9 6zM3 6l9 6-9 6z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="vp-tecla"
+            onClick={() => (tocando ? onAlternar() : onIr(inicio ?? 0))}
+            aria-label={tocando ? "Parar" : inicio !== null ? "A la marca" : "Al principio"}
+            title={tocando ? "Parar" : inicio !== null ? "Parado: a la marca" : "Parado: al principio"}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="6" width="12" height="12" rx="1" />
+            </svg>
+          </button>
+          <button type="button" className={`vp-tecla vp-tocar${tocando ? " on" : ""}`} onClick={onAlternar} aria-label={tocando ? "Pausa" : "Tocar"} aria-pressed={tocando}>
+            {tocando ? (
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7 4.5v15L19.5 12z" />
+              </svg>
+            )}
+          </button>
+        </div>
+        <Pantalla posicion={posicion} pulso={pulso} buscandoPulso={buscandoPulso} onBuscarPulso={onBuscarPulso} tono={tono} leyendoTono={leyendoTono} onTono={leerTono} notacion={notacion} />
         <div className="vp-mandos">
           {deshacer > 0 && (
             <button type="button" className="boton-redondo vp-deshacer" onClick={() => void editar(null, null)} disabled={editando} aria-label="Deshacer el último cambio de una toma">
@@ -1120,9 +1427,6 @@ export default function VistaPistas({
           </button>
           <button type="button" className="boton-redondo" onClick={() => zoomBoton(2)} disabled={ahora >= maxEscala} aria-label="Acercar" title="Acercar (también con dos dedos o Ctrl + rueda)">
             +
-          </button>
-          <button type="button" className="boton-principal vp-tocar" onClick={onAlternar} aria-label={tocando ? "Pausa" : "Tocar"}>
-            {tocando ? "❚❚" : "▶"}
           </button>
         </div>
       </header>
@@ -1179,36 +1483,95 @@ export default function VistaPistas({
               </span>
             )}
           </div>
-          {pistas.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className={`vp-nombre${p.apagada ? " apagada" : ""}`}
-              onClick={p.onSilencio}
-              aria-pressed={p.apagada}
-              aria-label={p.apagada ? `Volver a oír ${p.nombre}` : `Quitar ${p.nombre}`}
-            >
-              <span>{p.nombre}</span>
-            </button>
-          ))}
+          {pistas.map((p, i) => {
+            const tipo = tipoDePista(p.id, p.nombre);
+            return (
+              <div key={p.id} className={`vp-cab${p.apagada ? " apagada" : ""}`} style={{ "--color": COLOR_TIPO[tipo] } as CSSProperties}>
+                <span className="vp-cab-num">{i + 1}</span>
+                <span className="vp-cab-icono">
+                  <IconoPista tipo={tipo} />
+                </span>
+                <span className="vp-cab-nombre" title={p.nombre}>
+                  {p.nombre}
+                </span>
+                <span className="vp-cab-botones">
+                  <button
+                    type="button"
+                    className="vp-ms m"
+                    aria-pressed={p.silencio}
+                    onClick={p.onSilencio}
+                    aria-label={p.silencio ? `Volver a oír ${p.nombre}` : `Callar ${p.nombre}`}
+                    title="Callar (M)"
+                  >
+                    M
+                  </button>
+                  <button type="button" className="vp-ms s" aria-pressed={p.solo} onClick={p.onSolo} aria-label={p.solo ? `Quitar el solo de ${p.nombre}` : `Solo ${p.nombre}`} title="Solo (S)">
+                    S
+                  </button>
+                  <input
+                    type="range"
+                    className="vp-cab-vol"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={Math.min(1, p.volumen)}
+                    onChange={(e) => p.onVolumen(Number(e.target.value))}
+                    aria-label={`Volumen de ${p.nombre}`}
+                    style={{ "--hecho": `${Math.min(1, p.volumen) * 100}%` } as CSSProperties}
+                  />
+                </span>
+              </div>
+            );
+          })}
           {filas.map((f) =>
             "voz" in f ? (
-              <div key={f.clave} className={`vp-voz-hueco${vozSel === f.voz ? " elegida" : ""}`}>
+              <div
+                key={f.clave}
+                className={`vp-voz-hueco vp-cab vp-cab-voz${vozSel === f.voz ? " elegida" : ""}${voces[f.voz].silencio ? " apagada" : ""}${vozRec === f.voz ? " rec" : ""}`}
+                style={{ "--color": colorVoz(f.voz) } as CSSProperties}
+              >
+                <span className="vp-cab-num">{pistas.length + f.voz + 1}</span>
+                <span className="vp-cab-icono">
+                  <IconoPista tipo="voz" />
+                </span>
                 <button
                   type="button"
-                  className={`vp-nombre vp-voz${vozRec === f.voz ? " rec" : ""}${voces[f.voz].silencio ? " apagada" : ""}`}
+                  className="vp-cab-nombre vp-cab-boton"
                   onClick={() => elegirVoz(f.voz)}
-                  aria-label={`${nombreVoz(f.voz)}${vozRec === f.voz ? ", REC graba aquí" : ""}: toca para grabar en ella, su volumen y su lado`}
+                  aria-label={`${nombreVoz(f.voz)}${vozRec === f.voz ? ", REC graba aquí" : ""}: toca para su nombre, su volumen y su lado`}
                 >
-                  <span>
-                    <i className="vp-voz-punto" aria-hidden="true" />
-                    {nombreVoz(f.voz)}
-                  </span>
+                  {nombreVoz(f.voz)}
                   <small>{vozRec === f.voz ? "REC graba aquí" : tomasDeVoz(f.voz) === 1 ? "1 toma" : `${tomasDeVoz(f.voz)} tomas`}</small>
                 </button>
+                <span className="vp-cab-botones">
+                  <button
+                    type="button"
+                    className="vp-ms m"
+                    aria-pressed={voces[f.voz].silencio}
+                    onClick={() => onVoz(f.voz, { silencio: !voces[f.voz].silencio })}
+                    aria-label={voces[f.voz].silencio ? `Volver a oír ${nombreVoz(f.voz)}` : `Callar ${nombreVoz(f.voz)}`}
+                    title="Callar (M)"
+                  >
+                    M
+                  </button>
+                  <button
+                    type="button"
+                    className="vp-ms r"
+                    aria-pressed={vozRec === f.voz}
+                    onClick={() => {
+                      onVozRec(f.voz);
+                      setAviso(null);
+                      setNota(`REC grabará en «${nombreVoz(f.voz)}».`);
+                    }}
+                    aria-label={vozRec === f.voz ? `REC graba en ${nombreVoz(f.voz)}` : `Grabar en ${nombreVoz(f.voz)}`}
+                    title="Grabar aquí (R)"
+                  >
+                    R
+                  </button>
+                </span>
               </div>
             ) : (
-              <div key={f.clave} className={`vp-nombre-hueco${f.dentro ? " en-carpeta" : ""}`}>
+              <div key={f.clave} className={`vp-nombre-hueco${f.dentro ? " en-carpeta" : ""}`} style={{ "--color": colorVoz(vozDe(f.toma)) } as CSSProperties}>
                 {f.nombre}
               </div>
             ),
@@ -1236,17 +1599,31 @@ export default function VistaPistas({
           className="vp-carriles"
           ref={carriles}
           onScroll={(e) => {
+            // (los nombres de las regiones siguen a la vista sin repintar nada: ver .vp-region-nombre)
+            e.currentTarget.style.setProperty("--vp-scroll", `${e.currentTarget.scrollLeft}px`);
             const cuarto = Math.max(1, ancho / 4);
             setDesplazado(Math.floor(e.currentTarget.scrollLeft / cuarto) * cuarto);
           }}
         >
           <div className="vp-lienzo" style={{ width: lienzo }} onClick={irAlToque}>
-            <div className="vp-regla">
-              {marcas.map((k) => (
-                <span key={k} style={{ left: k * paso * pxs }}>
-                  {textoRegla(k * paso, paso)}
-                </span>
-              ))}
+            <div className={`vp-regla${compases.length ? " en-compases" : ""}`}>
+              {compases.length
+                ? compases.map((c) => (
+                    <span key={`c${c.n}`} className="vp-compas" style={{ left: c.s * pxs }}>
+                      {c.n}
+                    </span>
+                  ))
+                : marcas.map((k) => (
+                    <span key={k} style={{ left: k * paso * pxs }}>
+                      {textoRegla(k * paso, paso)}
+                    </span>
+                  ))}
+              {compases.length > 0 &&
+                tiempos.map((t) => (
+                  <i key={`t${t.s}`} className="vp-tiempo" style={{ left: t.s * pxs }} aria-hidden="true">
+                    {t.texto}
+                  </i>
+                ))}
               {partes.map((m) => (
                 <span key={`p${m.segundo}`} className="vp-parte" style={{ left: m.segundo * pxs }}>
                   {m.nombre}
@@ -1254,15 +1631,18 @@ export default function VistaPistas({
               ))}
             </div>
             {pistas.map((p) => (
-              <div key={p.id} className={`vp-carril${p.apagada ? " apagada" : ""}`}>
-                {p.onda && <Onda ondas={p.onda} pxs={pxs} desde={0} ini={verIni} fin={verFin} />}
+              <div key={p.id} className={`vp-carril${p.apagada ? " apagada" : ""}`} style={{ "--color": COLOR_TIPO[tipoDePista(p.id, p.nombre)] } as CSSProperties}>
+                <div className="vp-region" style={{ width: lienzo }}>
+                  <span className="vp-region-nombre">{p.nombre}</span>
+                  {p.onda && <Onda ondas={p.onda} pxs={pxs} desde={0} ini={verIni} fin={verFin} />}
+                </div>
               </div>
             ))}
             {filas.map((f) =>
               "voz" in f ? (
-                <div key={f.clave} className={`vp-carril-voz${vozRec === f.voz ? " rec" : ""}`} aria-hidden="true" />
+                <div key={f.clave} className={`vp-carril-voz${vozRec === f.voz ? " rec" : ""}`} style={{ "--color": colorVoz(f.voz) } as CSSProperties} aria-hidden="true" />
               ) : (
-                <div key={f.clave} className={`vp-carril vp-carril-tomas${f.dentro ? " en-carpeta" : ""}${f.aparte ? " aparte" : ""}`}>
+                <div key={f.clave} className={`vp-carril vp-carril-tomas${f.dentro ? " en-carpeta" : ""}${f.aparte ? " aparte" : ""}`} style={{ "--color": colorVoz(vozDe(f.toma)) } as CSSProperties}>
                   {bloque(f.toma, f.como)}
                   {f.cogido?.map((z) => (
                     <div key={z.desde} className="vp-cogido" style={{ left: (z.desde / FRECUENCIA) * pxs, width: Math.max(2, ((z.hasta - z.desde) / FRECUENCIA) * pxs) }} aria-hidden="true" />

@@ -1735,7 +1735,20 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         pistas={PISTAS.flatMap((p, i) =>
           pistaVacia(cancion, p.id)
             ? []
-            : [{ id: p.id, nombre: nombreDePista(cancion, p.id), onda: ondasPistas[i] ?? null, apagada: efectivas[i] === 0, onSilencio: () => setSilencio((s) => cambiar(s, i)) }],
+            : [
+                {
+                  id: p.id,
+                  nombre: nombreDePista(cancion, p.id),
+                  onda: ondasPistas[i] ?? null,
+                  apagada: efectivas[i] === 0,
+                  silencio: silencio[i],
+                  onSilencio: () => setSilencio((s) => cambiar(s, i)),
+                  solo: solo[i],
+                  onSolo: () => setSolo((s) => cambiar(s, i)),
+                  volumen: volumen[i],
+                  onVolumen: (v: number) => setVolumen((vs) => vs.map((x, j) => (j === i ? v : x))),
+                },
+              ],
         )}
         tomas={tomasCancion}
         partes={marcas}
