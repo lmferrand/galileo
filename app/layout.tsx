@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Bodoni_Moda, Manrope } from "next/font/google";
 import RegistroOffline from "@/components/RegistroOffline";
 import HuecoIphone from "@/components/HuecoIphone";
+import LupaMandos from "@/components/LupaMandos";
 import "./globals.css";
 import "./pistas.css";
 import "./aprender.css";
@@ -55,6 +56,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         {children}
         <RegistroOffline />
         <HuecoIphone />
+        <LupaMandos />
       </body>
     </html>
   );

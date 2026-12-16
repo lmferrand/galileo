@@ -3552,3 +3552,274 @@ html.con-mesa body::before {
   border-color: #e5484d;
   box-shadow: 0 0 6px rgba(229, 72, 77, 0.7);
 }
+
+/* La lupa de los mandos (LupaMandos): el mando en grande, encima del dedo. Madera oscura, filo de
+   latón y el valor en la pantalla ámbar. Mientras el dedo arrastra el mando no se puede tocar; con
+   un toque se queda (.fija) y se maneja en ella. */
+.lupa {
+  position: fixed;
+  z-index: 9000;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  border-radius: 20px;
+  background: radial-gradient(120% 90% at 50% 0%, #3a2416 0%, #1d120b 62%, #120a06 100%);
+  border: 1.5px solid #b8893a;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.6),
+    0 18px 40px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 226, 160, 0.18);
+  color: #f3e3c4;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transform-origin: 50% 100%;
+  animation: lupa-sale 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.lupa.fija {
+  pointer-events: auto;
+}
+@keyframes lupa-sale {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lupa {
+    animation: none;
+  }
+}
+.lupa-cabeza {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.lupa-nombre {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #e9cf98;
+}
+.lupa-cerrar,
+.lupa-paso {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  color: #f3e3c4;
+  background: radial-gradient(circle at 40% 35%, #5a4636, #1e140d);
+  box-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    0 0 0 1px rgba(0, 0, 0, 0.7);
+}
+.lupa-cerrar {
+  width: 30px;
+  height: 30px;
+  font-size: 13px;
+}
+.lupa-paso {
+  width: 42px;
+  height: 42px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+}
+.lupa-cerrar:active,
+.lupa-paso:active {
+  transform: translateY(1px);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 0 0 1px rgba(0, 0, 0, 0.7);
+}
+.lupa-pie {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.lupa-valor {
+  min-width: 84px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  text-align: center;
+  white-space: nowrap;
+  font-size: 22px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #ffc65c;
+  background: linear-gradient(#1a0f06, #2a1808);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.8),
+    0 0 0 1px rgba(184, 137, 58, 0.5);
+  text-shadow: 0 0 8px rgba(255, 170, 60, 0.55);
+}
+.lupa [role="slider"]:focus-visible {
+  outline: 2px solid #ffc65c;
+  outline-offset: 4px;
+}
+/* La rueda: la de la Mesa en grande, con su escala y el arco ámbar hasta donde está */
+.lupa-rueda {
+  position: relative;
+  flex: none;
+  align-self: center;
+  width: 200px;
+  height: 200px;
+  border-radius: 50%;
+  touch-action: none;
+}
+.lupa-marcas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.lupa-surco,
+.lupa-arco {
+  fill: none;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+}
+.lupa-surco {
+  stroke: rgba(0, 0, 0, 0.6);
+}
+.lupa-arco {
+  stroke: #ffb347;
+  filter: drop-shadow(0 0 2px rgba(255, 170, 60, 0.7));
+}
+.lupa-rayas {
+  stroke: rgba(243, 227, 196, 0.55);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+/* El fader: ranura larga, lo encendido en ámbar y la tapa de metal con su raya */
+.lupa-pista {
+  position: relative;
+  flex: 1;
+  align-self: center;
+  width: 96px;
+  touch-action: none;
+}
+.lupa-de-fader-x .lupa-pista {
+  align-self: stretch;
+  width: auto;
+}
+.lupa-ranura,
+.lupa-lleno {
+  position: absolute;
+  border-radius: 4px;
+}
+.lupa-ranura {
+  left: 50%;
+  top: 22px;
+  bottom: 22px;
+  width: 8px;
+  transform: translateX(-50%);
+  background: #000;
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.9),
+    0 0 0 1px rgba(184, 137, 58, 0.45);
+}
+/* Las rayitas de la escala, a los dos lados de la ranura */
+.lupa-pista::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 22px;
+  bottom: 22px;
+  width: 52px;
+  margin-left: -26px;
+  background: repeating-linear-gradient(to top, rgba(243, 227, 196, 0.4) 0 1px, transparent 1px 10%);
+}
+.lupa-de-fader-x .lupa-pista::before {
+  left: 22px;
+  right: 22px;
+  top: 50%;
+  bottom: auto;
+  width: auto;
+  height: 52px;
+  margin: -26px 0 0;
+  background: repeating-linear-gradient(to right, rgba(243, 227, 196, 0.4) 0 1px, transparent 1px 10%);
+}
+.lupa-lleno {
+  left: 50%;
+  bottom: 22px;
+  width: 4px;
+  transform: translateX(-50%);
+  background: #ffb347;
+  box-shadow: 0 0 6px rgba(255, 170, 60, 0.75);
+}
+.lupa-de-fader-x .lupa-ranura {
+  left: 22px;
+  right: 22px;
+  top: 50%;
+  bottom: auto;
+  width: auto;
+  height: 8px;
+  transform: translateY(-50%);
+}
+.lupa-de-fader-x .lupa-lleno {
+  left: 22px;
+  top: 50%;
+  bottom: auto;
+  height: 4px;
+  transform: translateY(-50%);
+}
+.lupa-tapa-fader {
+  position: absolute;
+  left: 50%;
+  width: 76px;
+  height: 44px;
+  margin-left: -38px;
+  border-radius: 6px;
+  background: linear-gradient(#5e5e5b, #e8e8e4 22%, #9a9a96 47%, #3e3e3b 50%, #c9c9c5 78%, #55554f);
+  box-shadow:
+    0 4px 8px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(0, 0, 0, 0.7);
+}
+.lupa-tapa-fader::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 50%;
+  height: 2px;
+  margin-top: -1px;
+  background: #fff;
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.8);
+}
+.lupa-de-fader-x .lupa-tapa-fader {
+  left: auto;
+  top: 50%;
+  width: 44px;
+  height: 76px;
+  margin: -38px 0 0;
+  background: linear-gradient(90deg, #5e5e5b, #e8e8e4 22%, #9a9a96 47%, #3e3e3b 50%, #c9c9c5 78%, #55554f);
+}
+.lupa-de-fader-x .lupa-tapa-fader::after {
+  left: 50%;
+  right: auto;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  height: auto;
+  margin: 0 0 0 -1px;
+}
+.ayuda-lupa {
+  margin: 0;
+  color: #d8ccb8;
+  line-height: 1.4;
+}

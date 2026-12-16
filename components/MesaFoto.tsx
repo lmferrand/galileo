@@ -151,7 +151,7 @@ function Rueda({ x, y, d, color, frac, falda }: { x: number; y: number; d: numbe
 
 /** Rueda de un canal: se coge por su nombre o por la rueda y se mueve arrastrando arriba y abajo */
 function RuedaCanal({ canal, fila, color, p }: { canal: number; fila: number; color: Color; p: PropsMando }) {
-  const manejo = useArrastre(p, () => 150);
+  const manejo = useArrastre(p, () => 150, "y", { color });
   const y = FILAS[fila];
   const x = columna(canal, y);
   const frac = (p.valor - p.min) / (p.max - p.min);
@@ -163,7 +163,7 @@ function RuedaCanal({ canal, fila, color, p }: { canal: number; fila: number; co
 }
 
 function RuedaMaestra({ r, p }: { r: (typeof RUEDAS_MAESTRAS)[number]; p: PropsMando }) {
-  const manejo = useArrastre(p, () => 150);
+  const manejo = useArrastre(p, () => 150, "y", { color: r.color });
   const caja = r.d + 30;
   const frac = (p.valor - p.min) / (p.max - p.min);
   return (
@@ -204,7 +204,7 @@ function FaderFoto({
   const alto = c.ranura[1] - c.ranura[0] + 28;
   // El fader va pegado al dedo: el recorrido de la tapa tal como se ve en la pantalla (la mesa va
   // escalada y, en el móvil, además la vista se acerca y se aleja: se mide en el momento)
-  const manejo = useArrastre(p, (el) => Math.max(40, (c.abajo - c.arriba) * (el.getBoundingClientRect().height / alto)));
+  const manejo = useArrastre(p, (el) => Math.max(40, (c.abajo - c.arriba) * (el.getBoundingClientRect().height / alto)), "y", { forma: "fader" });
   return (
     <div className="mf-mando mf-fader" style={{ left: c.x - 50, top: arriba, width: 128, height: alto }} {...accesible(p)} aria-valuetext={verDb(valor)} {...manejo}>
       <span className="mf-ranura" style={{ left: 50 - 7, top: 14, height: c.ranura[1] - c.ranura[0] }} aria-hidden="true">

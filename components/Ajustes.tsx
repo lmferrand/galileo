@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { Notacion } from "@/lib/notas";
 import { guardarEntrada, leerEntrada, listarEntradas, pedirAudio, type Entrada } from "@/lib/entrada";
 import { antesDelMicro } from "@/lib/sesionAudio";
+import { InterruptorLupa } from "./LupaMandos";
 
 interface Props {
   la4: number;
@@ -63,8 +64,7 @@ export default function Ajustes({ la4, notacion, onLa4, onNotacion, onEntrada }:
       <section>
         <h3>Entrada de sonido</h3>
         <p className="ajustes-ayuda">
-          Con una interfaz de audio puedes enchufar la guitarra o el bajo: el afinador la oye limpia y el looper graba la señal directa.
-          En el iPhone, al enchufarla suele pasar a usarse sola.
+          Con una interfaz de audio puedes enchufar la guitarra o el bajo: el afinador la oye limpia y el looper graba la señal directa. En el iPhone, al enchufarla suele pasar a usarse sola.
         </p>
         <select
           className="ajustes-entrada"
@@ -124,10 +124,14 @@ export default function Ajustes({ la4, notacion, onLa4, onNotacion, onEntrada }:
       </section>
 
       <section>
+        <h3>Lupa en los mandos</h3>
+        <p className="ajustes-ayuda">Con el dedo, al tocar una rueda o un fader (la Mesa, los amplis, los pedales…), sale en grande encima para moverlo con precisión. Con ratón no sale.</p>
+        <InterruptorLupa />
+      </section>
+
+      <section>
         <h3>Tenerla a mano</h3>
-        <p className="ajustes-ayuda">
-          En el iPhone, abre esta página en Safari, toca el botón de compartir y elige «Añadir a pantalla de inicio». Así se abre como una app y funciona sin internet.
-        </p>
+        <p className="ajustes-ayuda">En el iPhone, abre esta página en Safari, toca el botón de compartir y elige «Añadir a pantalla de inicio». Así se abre como una app y funciona sin internet.</p>
       </section>
       {medidas && <p className="ajustes-medidas">Medidas de la pantalla: {medidas}</p>}
     </div>

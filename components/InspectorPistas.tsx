@@ -11,6 +11,7 @@ import { TIPOS_SALA, type AjustesCanal, type Efecto } from "@/lib/mesa/ajustes";
 import { dbDePos, MARCAS, POS_CERO, posDeDb } from "@/lib/mesa/curva";
 import { usePasoAtras } from "@/lib/atras";
 import { EFECTOS } from "./EfectosMesa";
+import { useLupaMando } from "./MandosMesa";
 
 export interface CanalInspector {
   nombre: string;
@@ -154,8 +155,10 @@ function Perilla({
   /** Doble toque: vuelve a este valor */
   inicial?: number;
 }) {
-  const arrastre = useRef<{ y: number; v: number } | null>(null);
+  const arrastre = useRef<{ y: number; v: number; movido: boolean; lupa: boolean } | null>(null);
   const ajustar = (v: number) => onCambio(Math.max(min, Math.min(max, Math.round(v / paso) * paso)));
+  // Con el dedo, la lupa (LupaMandos)
+  const lente = useLupaMando({ nombre, valor, min, max, paso, porDefecto: inicial ?? valor, ver, onCambio: ajustar }, "rueda");
   const giro = -135 + ((Math.max(min, Math.min(max, valor)) - min) / (max - min)) * 270;
   return (
     <div className={`vp-perilla${grande ? " grande" : ""}`}>
@@ -171,17 +174,23 @@ function Perilla({
         style={{ "--giro": `${giro}deg` } as CSSProperties}
         onPointerDown={(e: EventoPuntero<HTMLDivElement>) => {
           e.currentTarget.setPointerCapture(e.pointerId);
-          arrastre.current = { y: e.clientY, v: valor };
+          arrastre.current = { y: e.clientY, v: valor, movido: false, lupa: lente.abrir(e) };
         }}
         onPointerMove={(e) => {
           const a = arrastre.current;
           if (!a) return;
-          ajustar(a.v + ((a.y - e.clientY) / (e.shiftKey ? 600 : 150)) * (max - min));
+          // (con el dedo: sin contar un temblor al tocar, y el doble de fino)
+          if (a.lupa && !a.movido && Math.abs(a.y - e.clientY) < 4) return;
+          a.movido = true;
+          ajustar(a.v + ((a.y - e.clientY) / (e.shiftKey ? 600 : 150)) * (a.lupa ? 0.5 : 1) * (max - min));
         }}
         onPointerUp={() => {
+          const a = arrastre.current;
           arrastre.current = null;
+          if (a?.lupa) lente.soltar(a.movido);
         }}
         onPointerCancel={() => {
+          if (arrastre.current?.lupa) lente.soltar(true);
           arrastre.current = null;
         }}
         onDoubleClick={() => inicial !== undefined && ajustar(inicial)}
@@ -203,8 +212,9 @@ function Perilla({
 /** Un fader de mesa (escala de lib/mesa/curva): se arrastra (sin saltar), con las flechas, y doble toque a 0 dB */
 function Fader({ pos, onPos, nombre, texto }: { pos: number; onPos: (p: number) => void; nombre: string; texto: string }) {
   const caja = useRef<HTMLDivElement>(null);
-  const arrastre = useRef<{ y: number; p: number } | null>(null);
+  const arrastre = useRef<{ y: number; p: number; movido: boolean; lupa: boolean } | null>(null);
   const poner = (p: number) => onPos(Math.max(0, Math.min(1, p)));
+  const lente = useLupaMando({ nombre, valor: pos, min: 0, max: 1, paso: 0.005, porDefecto: POS_CERO, ver: () => `${texto} dB`, onCambio: poner }, "fader");
   return (
     <div
       ref={caja}
@@ -218,18 +228,23 @@ function Fader({ pos, onPos, nombre, texto }: { pos: number; onPos: (p: number) 
       aria-valuetext={`${texto} dB`}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
-        arrastre.current = { y: e.clientY, p: pos };
+        arrastre.current = { y: e.clientY, p: pos, movido: false, lupa: lente.abrir(e) };
       }}
       onPointerMove={(e) => {
         const a = arrastre.current;
         const el = caja.current;
         if (!a || !el) return;
-        poner(a.p + ((a.y - e.clientY) / Math.max(40, el.clientHeight - 24)) * (e.shiftKey ? 0.25 : 1));
+        if (a.lupa && !a.movido && Math.abs(a.y - e.clientY) < 4) return;
+        a.movido = true;
+        poner(a.p + ((a.y - e.clientY) / Math.max(40, el.clientHeight - 24)) * (e.shiftKey ? 0.25 : 1) * (a.lupa ? 0.5 : 1));
       }}
       onPointerUp={() => {
+        const a = arrastre.current;
         arrastre.current = null;
+        if (a?.lupa) lente.soltar(a.movido);
       }}
       onPointerCancel={() => {
+        if (arrastre.current?.lupa) lente.soltar(true);
         arrastre.current = null;
       }}
       onDoubleClick={() => poner(POS_CERO)}

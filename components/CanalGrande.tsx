@@ -7,6 +7,7 @@
 
 import type { CSSProperties } from "react";
 import { accesible, useArrastre, type PropsMando } from "./MandosMesa";
+import type { ColorLupa } from "@/lib/lupa";
 import { ruedasDe, type CanalFoto } from "./MesaFoto";
 import { amplitudDePos, MARCAS, POS_CERO, posDeAmplitud, posDeDb, verDb } from "@/lib/mesa/curva";
 
@@ -21,7 +22,7 @@ const MARCAS_RUEDA = Array.from({ length: 11 }, (_, k) => {
 }).join("");
 
 function RuedaGrande({ etiqueta, color, p }: { etiqueta: string; color: string; p: PropsMando }) {
-  const manejo = useArrastre(p, () => 160);
+  const manejo = useArrastre(p, () => 160, "y", { color: color as ColorLupa });
   const frac = (p.valor - p.min) / (p.max - p.min);
   return (
     <div className="cg-mando" {...accesible(p)} {...manejo}>

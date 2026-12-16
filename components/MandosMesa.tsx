@@ -2,9 +2,11 @@
 
 // El manejo de los mandos de la mesa (las ruedas y los faders de MesaFoto): se mueven arrastrando
 // arriba y abajo desde donde se toquen (nunca saltan a otro valor), vuelven a su valor de serie con
-// dos toques y se manejan con las flechas del teclado.
+// dos toques y se manejan con las flechas del teclado. Con el dedo sale la lupa (LupaMandos): mientras
+// se arrastra va el doble de fino, y con un toque se queda abierta para manejarlo en grande.
 
-import { useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useId, useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { abrirLupa, cerrarLupa, fijarLupa, lupaActiva, refrescarLupa, type ColorLupa, type FormaLupa } from "@/lib/lupa";
 
 export interface PropsMando {
   nombre: string;
@@ -19,20 +21,48 @@ export interface PropsMando {
   desactivado?: boolean;
 }
 
-const DOS_TOQUES_MS = 320;
+export const DOS_TOQUES_MS = 320;
 
-/** `eje`: "y" (arriba sube) o "x" (a la derecha sube, para los faders tumbados) */
-export function useArrastre(p: PropsMando, recorrido: (el: HTMLElement) => number, eje: "x" | "y" = "y") {
-  const inicio = useRef<{ y: number; v: number; alto: number; movido: boolean } | null>(null);
+/** Dentro de su recorrido y en su paso */
+export function ajustarMando(p: PropsMando, v: number) {
+  const dentro = Math.min(p.max, Math.max(p.min, v));
+  return Number((Math.round((dentro - p.min) / p.paso) * p.paso + p.min).toFixed(4));
+}
+
+/** La lupa de un mando: se abre al ponerle el dedo y va con su valor de cada momento */
+export function useLupaMando(p: PropsMando, forma: FormaLupa, color: ColorLupa = "plata") {
+  const id = useId();
+  useEffect(() => {
+    refrescarLupa(id, p);
+  });
+  useEffect(() => () => cerrarLupa(id), [id]);
+  return {
+    /** Al poner el dedo (nunca con ratón): true si se ha abierto */
+    abrir(e: PointerEvent<HTMLElement>): boolean {
+      if (p.desactivado || e.pointerType === "mouse" || !lupaActiva()) return false;
+      const r = e.currentTarget.getBoundingClientRect();
+      abrirLupa({ id, p, forma, color, caja: { x: r.left, y: r.top, w: r.width, h: r.height }, fija: false });
+      return true;
+    },
+    /** Al levantar el dedo: si se arrastró, se va; si fue un toque, se queda para manejarlo en ella */
+    soltar(movido: boolean) {
+      if (movido) cerrarLupa(id);
+      else fijarLupa(id);
+    },
+  };
+}
+
+/** `eje`: "y" (arriba sube) o "x" (a la derecha sube, para los faders tumbados). `lupa`: cómo se ve en
+ * grande (por defecto, rueda; con eje "x", fader tumbado) */
+export function useArrastre(p: PropsMando, recorrido: (el: HTMLElement) => number, eje: "x" | "y" = "y", lupa?: { forma?: FormaLupa; color?: ColorLupa }) {
+  const inicio = useRef<{ y: number; v: number; alto: number; movido: boolean; lupa: boolean } | null>(null);
   const donde = (e: PointerEvent<HTMLElement>) => (eje === "x" ? -e.clientX : e.clientY);
   // Cuándo acabó el último toque sin arrastrar (dos seguidos = valor de serie)
   const ultimoToque = useRef(0);
   const rango = p.max - p.min;
+  const lente = useLupaMando(p, lupa?.forma ?? (eje === "x" ? "fader-x" : "rueda"), lupa?.color);
 
-  const ajustar = (v: number) => {
-    const dentro = Math.min(p.max, Math.max(p.min, v));
-    return Number((Math.round((dentro - p.min) / p.paso) * p.paso + p.min).toFixed(4));
-  };
+  const ajustar = (v: number) => ajustarMando(p, v);
   const poner = (v: number) => {
     const a = ajustar(v);
     if (a !== p.valor) p.onCambio(a);
@@ -44,21 +74,22 @@ export function useArrastre(p: PropsMando, recorrido: (el: HTMLElement) => numbe
       e.preventDefault();
       e.currentTarget.focus({ preventScroll: true });
       e.currentTarget.setPointerCapture(e.pointerId);
-      inicio.current = { y: donde(e), v: p.valor, alto: recorrido(e.currentTarget), movido: false };
+      inicio.current = { y: donde(e), v: p.valor, alto: recorrido(e.currentTarget), movido: false, lupa: lente.abrir(e) };
     },
     onPointerMove(e: PointerEvent<HTMLElement>) {
       const i = inicio.current;
       if (!i) return;
       if (!i.movido && Math.abs(i.y - donde(e)) < 4) return;
       i.movido = true;
-      // Con mayúsculas, cuatro veces más fino
-      const fino = e.shiftKey ? 0.25 : 1;
+      // Con mayúsculas, cuatro veces más fino; con el dedo (la lupa), el doble
+      const fino = (e.shiftKey ? 0.25 : 1) * (i.lupa ? 0.5 : 1);
       poner(i.v + ((i.y - donde(e)) / i.alto) * rango * fino);
     },
     onPointerUp() {
       const i = inicio.current;
       inicio.current = null;
       if (!i) return;
+      if (i.lupa) lente.soltar(i.movido);
       const ahora = performance.now();
       if (i.movido) ultimoToque.current = 0;
       else if (ahora - ultimoToque.current < DOS_TOQUES_MS) {
@@ -67,6 +98,7 @@ export function useArrastre(p: PropsMando, recorrido: (el: HTMLElement) => numbe
       } else ultimoToque.current = ahora;
     },
     onPointerCancel() {
+      if (inicio.current?.lupa) lente.soltar(true);
       inicio.current = null;
     },
     onKeyDown(e: KeyboardEvent<HTMLElement>) {

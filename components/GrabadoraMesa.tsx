@@ -151,7 +151,7 @@ function Contador({ posicion }: { posicion: Posicion | null }) {
 }
 
 function RuedaNaranja({ r, p, giro }: { r: typeof RUEDA_VELOCIDAD; p: PropsMando; giro?: number }) {
-  const manejo = useArrastre(p, () => (giro === undefined ? 150 : 600));
+  const manejo = useArrastre(p, () => (giro === undefined ? 150 : 600), "y", { color: "oro" });
   const caja = r.d + 28;
   const frac = (p.valor - p.min) / (p.max - p.min);
   const grados = giro ?? -135 + 270 * frac;

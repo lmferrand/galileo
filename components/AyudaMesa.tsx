@@ -2,6 +2,7 @@
 // palabras sencillas y con cuándo tocar cada cosa. Se abre con «?» arriba a la derecha.
 
 import { DISCO } from "@/lib/pistas/discoGalileo";
+import { InterruptorLupa } from "./LupaMandos";
 
 interface Mando {
   nombre: string;
@@ -67,6 +68,14 @@ const CONSEJOS = [
 export default function AyudaMesa() {
   return (
     <div className="ayuda-mesa">
+      <section>
+        <h3>Lupa en los mandos</h3>
+        <p className="ayuda-lupa">
+          Con el dedo, al tocar una rueda o un fader sale en grande encima. Si lo arrastras, va el doble de fino. Si solo lo tocas, se queda abierta: la rueda se gira en círculo y el fader tiene un
+          recorrido largo; − y + mueven un paso. Se cierra tocando fuera.
+        </p>
+        <InterruptorLupa />
+      </section>
       {SECCIONES.map((s) => (
         <section key={s.titulo}>
           <h3>{s.titulo}</h3>
@@ -86,8 +95,8 @@ export default function AyudaMesa() {
           <div className="ayuda-fila">
             <dt>SELECT de INPUT 1 o 2</dt>
             <dd>
-              Arriba del todo, «Ampli y pedalera»: elige «Eléctrica» o «Acústica» y la guitarra pasa por su ampli y sus pedales antes del canal. Suena con la
-              canción y REC la graba así. «Abrir el ampli y los pedales» enseña sus mandos (son los mismos que en el afinador). Para la voz, «Sin ampli».
+              Arriba del todo, «Ampli y pedalera»: elige «Eléctrica» o «Acústica» y la guitarra pasa por su ampli y sus pedales antes del canal. Suena con la canción y REC la graba así. «Abrir el
+              ampli y los pedales» enseña sus mandos (son los mismos que en el afinador). Para la voz, «Sin ampli».
             </dd>
           </div>
         </dl>
@@ -99,8 +108,8 @@ export default function AyudaMesa() {
             <div className="ayuda-fila">
               <dt>«{DISCO.titulo}»</dt>
               <dd>
-                El disco de {DISCO.artista}. Tócalo y se abre: dentro están sus canciones. Toca una y se pone en la grabadora; la primera vez se baja y ya se queda
-                en el aparato, en la carpeta «{DISCO.artista}» del selector.
+                El disco de {DISCO.artista}. Tócalo y se abre: dentro están sus canciones. Toca una y se pone en la grabadora; la primera vez se baja y ya se queda en el aparato, en la carpeta «
+                {DISCO.artista}» del selector.
               </dd>
             </div>
           </dl>
