@@ -4,13 +4,15 @@
 // a la izquierda un teclado; a la derecha, cada nota que cantas es una barra a su altura, con la línea de
 // cómo se mueve tu voz y la onda detrás. Arrastras una nota arriba o abajo poco a poco (en céntimos) o, con
 // «Imán a la nota», de semitono en semitono; la «Corrección» lleva las demás al centro de su nota buena de
-// la escala. Cada cambio se oye al momento en la misma toma (la voz que grabaste se guarda aparte: «Como
-// estaba» vuelve a ella), y ↶ ↷ deshacen y rehacen dentro del afinador (lib/pistas/notasVoz).
+// la escala. Cada nota elegida tiene sus asas: afinar fino, enderezar la entrada y la salida y más o menos
+// vibrato (y lo mismo en el panel de abajo de la barra); «Suavidad» hace que el paso de una nota a otra vaya
+// de golpe o deslizando. Cada cambio se oye al momento en la misma toma (la voz que grabaste se guarda
+// aparte: «Como estaba» vuelve a ella), y ↶ ↷ deshacen y rehacen dentro del afinador (lib/pistas/notasVoz).
 
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as EventoPuntero } from "react";
 import { nombreNota, type Notacion } from "@/lib/notas";
-import { enEscala, nombreTonalidad, notaCercana, type Tonalidad } from "@/lib/pistas/afinarVoz";
-import { hayCambios, movidasDeDestinos, SEG_PUNTO, tonalidadDeEscala, type NotaVoz } from "@/lib/pistas/notasVoz";
+import { enEscala, nombreTonalidad, type Tonalidad } from "@/lib/pistas/afinarVoz";
+import { FORMA_IGUAL, formaIgual, hayCambios, metasDeNotas, movidasDeDestinos, SEG_PUNTO, subidas, tonalidadDeEscala, type FormaNota, type NotaVoz } from "@/lib/pistas/notasVoz";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { idNuevo } from "@/lib/pistas/tomas";
 import type { RecetaAfinar } from "@/lib/pistas/tipos";
@@ -23,7 +25,7 @@ export interface DatosNotas {
   notas: NotaVoz[];
   tonalidad: Tonalidad;
   /** Lo que ya hiciste en el afinador con esta toma (al volver a abrirlo) */
-  inicial: { destinos: (number | null)[]; correccion: number; escala: string } | null;
+  inicial: { destinos: (number | null)[]; formas: (FormaNota | null)[]; correccion: number; suavidad: number; escala: string } | null;
   /** Afinada con «Afinar la voz» (no nota a nota) */
   auto: RecetaAuto | null;
   /** Fotograma de su archivo en que empieza la voz analizada */
@@ -48,12 +50,25 @@ interface Props {
   onCerrar: () => void;
 }
 
-/** Lo que se puede deshacer y rehacer: las notas movidas, la corrección, la escala y si sigue lo de «Afinar la voz» */
+/** Lo que se puede deshacer y rehacer: las notas movidas y su forma, la corrección, la suavidad, la escala y si sigue lo de «Afinar la voz» */
 interface Estado {
   destinos: (number | null)[];
+  formas: (FormaNota | null)[];
   correccion: number;
+  suavidad: number;
   elegida: string;
   auto: boolean;
+}
+/** Las asas de la nota elegida: entrada y salida (enderezar), afinar fino y vibrato */
+type Asa = "e" | "s" | "fino" | "v";
+/** Un asa que se arrastra: cuál, de qué nota, desde dónde y lo de antes (para ↶ y para cancelar) */
+interface ArrastreAsa {
+  asa: Asa;
+  i: number;
+  y: number;
+  desde: number;
+  movido: boolean;
+  antes: Estado;
 }
 
 /** «Do4», «La3» (octava científica: el Do central es Do4) */
@@ -68,7 +83,56 @@ const textoAltura = (m: number, notacion: Notacion) => `${nombreConOctava(m, not
 const NEGRAS = new Set([1, 3, 6, 8, 10]);
 const esNegra = (m: number) => NEGRAS.has(((m % 12) + 12) % 12);
 const CLAVE_IMAN = "galileo:afinador:iman";
+/** Lo que tiene que medir una nota (px) para enseñar sus asas sin que se pisen */
+const ANCHO_ASAS = 36;
 const textoFuerza = (f: number) => (f < 0.2 ? "Natural" : f < 0.45 ? "Suave" : f < 0.7 ? "Firme" : f < 0.9 ? "Fuerte" : "Robot");
+const textoSuavidad = (s: number) => (s < 0.05 ? "De golpe" : s < 0.35 ? "Suave" : s < 0.7 ? "Ligada" : "Deslizando");
+const entre = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
+/** Los céntimos de una altura sobre su semitono más cercano (−50 a +49: el +50 ya es el −50 del de arriba) */
+const finoDe = (m: number) => Math.round((m - Math.round(m)) * 100);
+
+/** Un mando del panel de la nota elegida (afinar fino, entrada, salida, vibrato) */
+function MandoNota(p: {
+  clase: string;
+  rotulo: string;
+  /** El rótulo en una pantalla estrecha (si es otro) */
+  corto?: string;
+  titulo: string;
+  min: number;
+  max: number;
+  valor: number;
+  texto: string;
+  activo: boolean;
+  onMover: (v: number) => void;
+}) {
+  return (
+    <label className={`vp-notas-mando ${p.clase}`} title={p.titulo}>
+      {p.corto ? (
+        <span aria-label={p.rotulo}>
+          <span className="vp-solo-ancho">{p.rotulo}</span>
+          <span className="vp-solo-estrecho" aria-hidden="true">
+            {p.corto}
+          </span>
+        </span>
+      ) : (
+        <span>{p.rotulo}</span>
+      )}
+      <input
+        type="range"
+        className="metro-barra"
+        min={p.min}
+        max={p.max}
+        step={1}
+        value={p.valor}
+        disabled={!p.activo}
+        onChange={(e) => p.onMover(Number(e.target.value))}
+        style={{ "--hecho": `${((p.valor - p.min) / (p.max - p.min)) * 100}%` } as CSSProperties}
+        aria-valuetext={p.texto}
+      />
+      <output>{p.texto}</output>
+    </label>
+  );
+}
 
 export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, posicion, notacion, afinada, cargar, onAplicar, onIr, onCerrar }: Props) {
   usePasoAtras(true, 8, onCerrar);
@@ -76,7 +140,10 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
   const [cargando, setCargando] = useState<number | null>(0);
   const [aviso, setAviso] = useState<string | null>(null);
   const [destinos, setDestinos] = useState<(number | null)[]>([]);
+  const [formas, setFormas] = useState<(FormaNota | null)[]>([]);
   const [correccion, setCorreccion] = useState(0);
+  /** El paso de una nota a otra: 0, de golpe; 1, deslizando */
+  const [suavidad, setSuavidad] = useState(0);
   /** "sola": la que se oye; "cromatica"; o "tonica:modo" */
   const [elegida, setElegida] = useState("sola");
   /** Sigue sonando lo de «Afinar la voz» (hasta que cambies algo aquí) */
@@ -109,7 +176,9 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
         if (typeof r === "string") return setAviso(r);
         setDatos(r);
         setDestinos(r.inicial?.destinos ?? r.notas.map(() => null));
+        setFormas(r.inicial?.formas ?? r.notas.map(() => null));
         setCorreccion(r.inicial?.correccion ?? 0);
+        setSuavidad(r.inicial?.suavidad ?? 0);
         setElegida(r.inicial?.escala ?? r.auto?.escala ?? "sola");
         setConAuto(!!r.auto);
       });
@@ -135,7 +204,7 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
   // (de entrada, la toma entera a lo ancho; en una pantalla estrecha, al menos 45 px por segundo)
   const pxs = Math.max(ancho < 600 ? 45 : 20, Math.min(600, (Math.max(200, ancho - TECLAS - 8) / Math.max(1, dur)) * zoom));
   const centros = datos?.notas.map((n) => n.centro) ?? [60];
-  const metas = datos?.notas.map((n, i) => destinos[i] ?? (tonalidad ? n.centro + correccion * (notaCercana(n.centro, tonalidad) - n.centro) : n.centro)) ?? [];
+  const metas = datos && tonalidad ? metasDeNotas(datos.notas, destinos, correccion, tonalidad) : [];
   const todas = [...centros, ...metas];
   let alto = Math.ceil(Math.max(...todas)) + 4;
   let bajo = Math.floor(Math.min(...todas)) - 4;
@@ -156,12 +225,18 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
   const altoLienzo = filas.length * FILA;
 
   // ---- Cada cambio se oye al momento: la toma se rehace con lo último (si llegan varios seguidos, solo el último) ----
-  const ahora: Estado = { destinos, correccion, elegida, auto: conAuto };
+  const ahora: Estado = { destinos, formas, correccion, suavidad, elegida, auto: conAuto };
   const recetaDe = (e: Estado): RecetaAfinar | null => {
     if (!datos) return null;
     if (e.auto && datos.auto) return datos.auto;
-    if (!hayCambios(e.destinos, e.correccion)) return null;
-    return { tipo: "notas", escala: e.elegida, correccion: Math.max(0, Math.min(1, e.correccion)), notas: movidasDeDestinos(datos.notas, e.destinos, datos.desde) };
+    if (!hayCambios(e.destinos, e.correccion, e.formas)) return null;
+    return {
+      tipo: "notas",
+      escala: e.elegida,
+      correccion: entre(e.correccion, 0, 1),
+      ...(e.suavidad > 0.005 ? { suavidad: Math.round(entre(e.suavidad, 0, 1) * 100) / 100 } : {}),
+      notas: movidasDeDestinos(datos.notas, e.destinos, datos.desde, e.formas),
+    };
   };
   const enCurso = useRef(false);
   const pendiente = useRef<{ receta: RecetaAfinar | null } | null>(null);
@@ -183,7 +258,9 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
   };
   const poner = (e: Estado) => {
     setDestinos(e.destinos);
+    setFormas(e.formas);
     setCorreccion(e.correccion);
+    setSuavidad(e.suavidad);
     setElegida(e.elegida);
     setConAuto(e.auto);
   };
@@ -227,19 +304,32 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
     return () => window.removeEventListener("keydown", h);
   }, []);
 
-  // La corrección: se ve al moverla y se oye al soltarla (un solo paso por cada vez que la mueves)
-  const gestoCorreccion = useRef<{ antes: Estado; t: ReturnType<typeof setTimeout> | null } | null>(null);
-  const moverCorreccion = (v: number) => {
-    const g = gestoCorreccion.current ?? { antes: ahora, t: null };
-    gestoCorreccion.current = g;
+  // Los mandos (corrección, suavidad y los de la nota elegida): se ven al moverlos y se oyen al soltarlos
+  // (un solo paso por cada vez que mueves uno)
+  const gesto = useRef<{ antes: Estado; t: ReturnType<typeof setTimeout> | null } | null>(null);
+  /** El semitono sobre el que va «Afinar fino» mientras lo mueves (para que no salte al pasar de ±50) */
+  const [baseFino, setBaseFino] = useState<number | null>(null);
+  const moverMando = (cambio: Partial<Estado>) => {
+    const g = gesto.current ?? { antes: ahora, t: null };
+    gesto.current = g;
     if (g.t) clearTimeout(g.t);
-    setCorreccion(v);
-    setConAuto(false);
-    const nuevo: Estado = { ...ahora, correccion: v, auto: false };
+    const nuevo: Estado = { ...ahora, ...cambio };
+    poner(nuevo);
     g.t = setTimeout(() => {
-      gestoCorreccion.current = null;
+      gesto.current = null;
+      setBaseFino(null);
       hacer(nuevo, g.antes);
     }, 350);
+  };
+  const moverCorreccion = (v: number) => moverMando({ correccion: v, auto: false });
+  const conForma = (fs: (FormaNota | null)[], i: number, f: FormaNota | null) => fs.map((x, j) => (j === i ? (formaIgual(f) ? null : f) : x));
+  /** Cambia la forma de la nota i (lo que no se diga, como estaba) */
+  const formaCon = (i: number, cambio: Partial<FormaNota>): FormaNota => ({ ...(formas[i] ?? FORMA_IGUAL), ...cambio });
+  const moverForma = (i: number, cambio: Partial<FormaNota>) => moverMando({ formas: conForma(formas, i, formaCon(i, cambio)), auto: false });
+  const moverFino = (i: number, c: number) => {
+    const base = baseFino ?? Math.round(metas[i]);
+    if (baseFino === null) setBaseFino(base);
+    moverMando({ destinos: conDestino(destinos, i, limitar(i, base + c / 100)), auto: false });
   };
   const cambiarEscala = (v: string) => {
     // (sin corrección, la escala solo cambia lo que se ve: nada que rehacer)
@@ -257,7 +347,7 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
 
   // Arrastrar una nota arriba o abajo: poco a poco (céntimos) o, con imán, de semitono en semitono
   const arrastre = useRef<{ i: number; y: number; desde: number; movido: boolean; antes: Estado } | null>(null);
-  const conDestino = (ds: (number | null)[], i: number, d: number | null) => ds.map((x, j) => (j === i ? d : x));
+  const conDestino = (ds: (number | null)[], i: number, d: number | null) => ds.map((x, j) => (j === i ? (d === null ? null : Math.round(d * 1000) / 1000) : x));
   /** La altura a la que puede ir una nota (hasta una octava arriba o abajo de la que cantaste, y dentro de las filas) */
   const limitar = (i: number, m: number) => {
     const c = datos?.notas[i]?.centro ?? m;
@@ -298,14 +388,56 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
     if (a?.movido) poner(a.antes);
   };
 
+  // Las asas de la nota elegida (como en los editores de tono): arriba a la izquierda, la entrada (abajo la
+  // endereza); arriba en el centro, afinar fino (1 px, 1 céntimo); arriba a la derecha, la salida; abajo en
+  // el centro, el vibrato (arriba, más). Se ve al moverla y se oye al soltarla.
+  const tirandoAsa = useRef<ArrastreAsa | null>(null);
+  const estadoAsa = (a: ArrastreAsa, y: number): Estado => {
+    const dy = y - a.y;
+    if (a.asa === "fino") return { ...a.antes, destinos: conDestino(a.antes.destinos, a.i, limitar(a.i, Math.round((a.desde - dy / 100) * 100) / 100)), auto: false };
+    const valor = a.asa === "v" ? entre(Math.round((a.desde - dy / 50) * 100) / 100, 0, 2) : entre(Math.round((a.desde + dy / 40) * 100) / 100, 0, 1);
+    const f: FormaNota = { ...(a.antes.formas[a.i] ?? FORMA_IGUAL), [a.asa]: valor };
+    return { ...a.antes, formas: conForma(a.antes.formas, a.i, f), auto: false };
+  };
+  const alPulsarAsa = (e: EventoPuntero<HTMLSpanElement>, i: number) => {
+    const cual = e.currentTarget.dataset.asa as Asa | undefined;
+    if (!datos || !cual) return;
+    e.stopPropagation();
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const f = formas[i] ?? FORMA_IGUAL;
+    tirandoAsa.current = { asa: cual, i, y: e.clientY, desde: cual === "fino" ? metas[i] : f[cual], movido: false, antes: ahora };
+    setFijo({ alto, bajo });
+  };
+  const alMoverAsa = (e: EventoPuntero<HTMLSpanElement>) => {
+    const a = tirandoAsa.current;
+    if (!a) return;
+    if (!a.movido && Math.abs(a.y - e.clientY) < 3) return;
+    a.movido = true;
+    poner(estadoAsa(a, e.clientY));
+  };
+  const alSoltarAsa = (e: EventoPuntero<HTMLSpanElement>) => {
+    const a = tirandoAsa.current;
+    tirandoAsa.current = null;
+    setFijo(null);
+    if (a?.movido) hacer(estadoAsa(a, e.clientY), a.antes);
+  };
+  const cancelarAsa = () => {
+    const a = tirandoAsa.current;
+    tirandoAsa.current = null;
+    setFijo(null);
+    if (a?.movido) poner(a.antes);
+  };
+
   // La línea de la nota que cantas, dentro de cada nota: la de antes, apagada, y la que sonará, en color
   // (se corta donde salta más de dos semitonos de golpe: es la escucha que se equivoca de octava)
   const lineas = (() => {
     if (!datos) return { antes: "", despues: "" };
     let antes = "";
     let despues = "";
-    datos.notas.forEach((n, i) => {
-      const sube = metas[i] - n.centro;
+    // (lo que sube cada punto: la nota, su forma y el paso deslizando de una a otra, como sonará)
+    const sube = subidas(datos.alturas, datos.notas, metas, formas, suavidad);
+    datos.notas.forEach((n) => {
       let previo = NaN;
       for (let k = n.ini; k < n.fin && k < puntos; k++) {
         const m = datos.alturas[k];
@@ -316,7 +448,7 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
         const corte = Number.isNaN(previo) || Math.abs(m - previo) > 2;
         const x = (k * SEG_PUNTO * pxs).toFixed(1);
         antes += `${corte ? "M" : "L"}${x} ${yDe(m).toFixed(1)}`;
-        despues += `${corte ? "M" : "L"}${x} ${yDe(m + sube).toFixed(1)}`;
+        despues += `${corte ? "M" : "L"}${x} ${yDe(m + sube[k]).toFixed(1)}`;
         previo = m;
       }
     });
@@ -340,10 +472,13 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
   // La línea que avanza (la toma empieza en `empieza` de la canción)
   const xLinea = usePosicion(posicion, (s) => Math.round((s - empieza) * pxs));
 
-  const cambios = hayCambios(destinos, correccion);
+  const cambios = hayCambios(destinos, correccion, formas);
   /** «Como estaba»: hay algo afinado (aquí o antes) */
   const hayAlgo = afinada || cambios || conAuto;
-  const notaSel = sel !== null && datos ? datos.notas[sel] : null;
+  const notaSel = sel !== null && datos ? (datos.notas[sel] ?? null) : null;
+  const formaSel = sel !== null ? (formas[sel] ?? FORMA_IGUAL) : FORMA_IGUAL;
+  /** «Afinar fino» de la nota elegida: sus céntimos sobre su semitono (o sobre el de cuando empezaste a moverlo) */
+  const fino = sel !== null && notaSel ? (baseFino !== null ? Math.round((metas[sel] - baseFino) * 100) : finoDe(metas[sel])) : 0;
 
   const ayuda = (() => {
     if (aviso) return aviso;
@@ -352,7 +487,8 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
     if (notaSel && sel !== null) {
       const meta = metas[sel];
       const movida = destinos[sel] !== null;
-      return `Cantaste ${textoAltura(notaSel.centro, notacion)}${movida ? ` → ahora ${textoAltura(meta, notacion)}` : ""}. Arrástrala arriba o abajo; ↑ ↓ de semitono en semitono, Mayús + ↑ ↓ de 10 en 10 céntimos; «0» la deja como la cantaste.`;
+      const conAsas = (notaSel.fin - notaSel.ini) * SEG_PUNTO * pxs >= ANCHO_ASAS;
+      return `Cantaste ${textoAltura(notaSel.centro, notacion)}${movida ? ` → ahora ${textoAltura(meta, notacion)}` : ""}. ${conAsas ? "Sus asas: arriba, entrada, fino y salida; abajo, vibrato." : "Acerca con + para ver sus asas (o usa los mandos de abajo)."} Arrástrala arriba o abajo (↑ ↓ de semitono en semitono, Mayús + ↑ ↓ de 10 en 10 céntimos); «0» la deja como la cantaste.`;
     }
     if (conAuto && datos?.auto)
       return `Suena afinada con «Afinar la voz» (${nombreTonalidad(tonalidadDeEscala(datos.auto.escala, datos.tonalidad), notacion)}, ${textoFuerza(datos.auto.fuerza)}). Si mueves una nota o la corrección, se afina aquí desde tu voz tal como la grabaste.`;
@@ -382,9 +518,28 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
           />
           <output>{Math.round(correccion * 100)} %</output>
         </label>
+        <label
+          className="vp-notas-mando vp-notas-suavidad"
+          title={conAuto ? "Mueve una nota o la corrección para afinar aquí: luego podrás elegir la suavidad" : "El paso de una nota a otra: de golpe o deslizando"}
+        >
+          <span>Suavidad</span>
+          <input
+            type="range"
+            className="metro-barra"
+            min={0}
+            max={100}
+            step={1}
+            value={Math.round(suavidad * 100)}
+            disabled={!datos || conAuto}
+            onChange={(e) => moverMando({ suavidad: Number(e.target.value) / 100 })}
+            style={{ "--hecho": `${suavidad * 100}%` } as CSSProperties}
+            aria-valuetext={`${textoSuavidad(suavidad)}, ${Math.round(suavidad * 100)} %`}
+          />
+          <output>{textoSuavidad(suavidad)}</output>
+        </label>
         <label className="vp-notas-mando vp-notas-escala">
           <span>Escala</span>
-          <select value={elegida} disabled={!datos} onChange={(e) => cambiarEscala(e.target.value)}>
+          <select value={elegida} disabled={!datos} onChange={(e) => cambiarEscala(e.target.value)} aria-label="Escala">
             <option value="sola">{datos ? `La que se oye: ${nombreTonalidad(datos.tonalidad, notacion)}` : "Escuchando…"}</option>
             <option value="cromatica">{nombreTonalidad({ tonica: 0, modo: "cromatica" }, notacion)}</option>
             {(["mayor", "menor"] as const).map((modo) =>
@@ -400,11 +555,14 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
           type="button"
           role="switch"
           aria-checked={iman}
+          aria-label="Imán a la nota"
           className={`vp-notas-iman${iman ? " activo" : ""}`}
           onClick={() => ponerIman(!iman)}
           title="Con imán, las notas van de semitono en semitono; sin él, poco a poco (en céntimos). Mayús, al arrastrar, hace lo contrario."
         >
-          Imán a la nota
+          <span>
+            Imán<span className="vp-solo-ancho"> a la nota</span>
+          </span>
         </button>
         <span className="vp-notas-zoom">
           <button type="button" onClick={() => setZoom((z) => Math.max(0.5, z / 1.5))} aria-label="Alejar las notas" disabled={zoom <= 0.5}>
@@ -432,7 +590,7 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
           type="button"
           className="boton-texto vp-notas-como"
           disabled={!datos || !hayAlgo}
-          onClick={() => hacer({ destinos: destinos.map(() => null), correccion: 0, elegida, auto: false })}
+          onClick={() => hacer({ destinos: destinos.map(() => null), formas: formas.map(() => null), correccion: 0, suavidad, elegida, auto: false })}
           title="Tu voz tal como la grabaste (se puede deshacer con ↶)"
         >
           Como estaba
@@ -444,6 +602,88 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
       <p className={`vp-notas-ayuda${afinando !== null ? " afinando" : ""}`} aria-live="polite">
         {ayuda}
       </p>
+      {datos && (
+        <div className={`vp-notas-forma${notaSel ? "" : " vacia"}`} role="group" aria-label="La nota elegida">
+          <span className="vp-notas-forma-nombre">
+            {notaSel && sel !== null ? (
+              <>
+                Nota {sel + 1} <b>{textoAltura(metas[sel], notacion)}</b>
+              </>
+            ) : (
+              "Toca una nota"
+            )}
+          </span>
+          <MandoNota
+            clase="vp-forma-fino"
+            rotulo="Afinar fino"
+            corto="Fino"
+            titulo="Sube o baja la nota unos céntimos"
+            min={-50}
+            max={49}
+            valor={fino}
+            texto={fino ? `${fino > 0 ? "+" : "−"}${Math.abs(fino)} c` : "0 c"}
+            activo={!!notaSel}
+            onMover={(v) => sel !== null && moverFino(sel, v)}
+          />
+          <MandoNota
+            clase="vp-forma-entrada"
+            rotulo="Entrada"
+            titulo="Cuánto se endereza la voz al entrar en la nota (como la cantaste: 0 %)"
+            min={0}
+            max={100}
+            valor={Math.round(formaSel.e * 100)}
+            texto={`${Math.round(formaSel.e * 100)} %`}
+            activo={!!notaSel}
+            onMover={(v) => sel !== null && moverForma(sel, { e: v / 100 })}
+          />
+          <MandoNota
+            clase="vp-forma-salida"
+            rotulo="Salida"
+            titulo="Cuánto se endereza la voz al salir de la nota (como la cantaste: 0 %)"
+            min={0}
+            max={100}
+            valor={Math.round(formaSel.s * 100)}
+            texto={`${Math.round(formaSel.s * 100)} %`}
+            activo={!!notaSel}
+            onMover={(v) => sel !== null && moverForma(sel, { s: v / 100 })}
+          />
+          <MandoNota
+            clase="vp-forma-vibrato"
+            rotulo="Vibrato"
+            titulo="0 %: recta; 100 %: como lo cantaste; 200 %: el doble"
+            min={0}
+            max={200}
+            valor={Math.round(formaSel.v * 100)}
+            texto={`${Math.round(formaSel.v * 100)} %`}
+            activo={!!notaSel}
+            onMover={(v) => sel !== null && moverForma(sel, { v: v / 100 })}
+          />
+          <span className="vp-notas-forma-botones">
+            <button
+              type="button"
+              className="boton-texto"
+              disabled={
+                !notaSel ||
+                sel === null ||
+                datos.notas.every((_, j) => formaIgual(formas[j]) === formaIgual(formaSel) && (formaIgual(formaSel) || JSON.stringify(formas[j]) === JSON.stringify(formaSel)))
+              }
+              onClick={() => sel !== null && hacer({ ...ahora, formas: datos.notas.map(() => (formaIgual(formaSel) ? null : { ...formaSel })), auto: false })}
+              title="Pone esta entrada, salida y vibrato en todas las notas"
+            >
+              A todas las notas
+            </button>
+            <button
+              type="button"
+              className="boton-texto"
+              disabled={!notaSel || sel === null || (destinos[sel] === null && formaIgual(formas[sel]))}
+              onClick={() => sel !== null && hacer({ ...ahora, destinos: conDestino(destinos, sel, null), formas: conForma(formas, sel, null), auto: false })}
+              title="Esta nota, a su altura y con su forma, como la cantaste"
+            >
+              Como la cantaste
+            </button>
+          </span>
+        </div>
+      )}
       <div className="vp-notas-cuerpo" ref={caja}>
         {datos && (
           <div className="vp-notas-rejilla" style={{ width: TECLAS + anchoLienzo, height: altoLienzo }}>
@@ -484,16 +724,18 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
               {datos.notas.map((n, i) => {
                 const meta = metas[i];
                 const movida = destinos[i] !== null;
+                const conFormaPropia = !formaIgual(formas[i]);
                 const w = Math.max(5, (n.fin - n.ini) * SEG_PUNTO * pxs);
                 const x = n.ini * SEG_PUNTO * pxs;
+                const arriba = yDe(meta) - FILA / 2 + 1;
                 return (
                   <span key={i}>
                     {movida && <span className="vp-nota-fantasma" style={{ left: x, width: w, top: yDe(n.centro) - FILA / 2 + 2 }} aria-hidden="true" />}
                     <button
                       type="button"
-                      className={`vp-nota${sel === i ? " sel" : ""}${movida ? " movida" : ""}`}
-                      style={{ left: x, width: w, top: yDe(meta) - FILA / 2 + 1 }}
-                      aria-label={`Nota ${i + 1}: ${textoAltura(n.centro, notacion)}${movida ? `, llevada a ${textoAltura(meta, notacion)}` : ""}`}
+                      className={`vp-nota${sel === i ? " sel" : ""}${movida ? " movida" : ""}${conFormaPropia ? " con-forma" : ""}`}
+                      style={{ left: x, width: w, top: arriba }}
+                      aria-label={`Nota ${i + 1}: ${textoAltura(n.centro, notacion)}${movida ? `, llevada a ${textoAltura(meta, notacion)}` : ""}${conFormaPropia ? ", con su forma cambiada" : ""}`}
                       onPointerDown={(e) => alPulsar(e, i)}
                       onPointerMove={alMover}
                       onPointerUp={alSoltar}
@@ -506,14 +748,38 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
                           // (de semitono en semitono, al de al lado; con Mayús, 10 céntimos)
                           const m = e.shiftKey ? meta + lado * 0.1 : lado > 0 ? Math.floor(meta + 1e-6) + 1 : Math.ceil(meta - 1e-6) - 1;
                           hacer({ ...ahora, destinos: conDestino(destinos, i, limitar(i, Math.round(m * 1000) / 1000)), auto: false });
-                        } else if ((e.key === "0" || e.key === "Delete" || e.key === "Backspace") && destinos[i] !== null) {
+                        } else if ((e.key === "0" || e.key === "Delete" || e.key === "Backspace") && (destinos[i] !== null || !formaIgual(formas[i]))) {
                           e.preventDefault();
-                          hacer({ ...ahora, destinos: conDestino(destinos, i, null), auto: false });
+                          hacer({ ...ahora, destinos: conDestino(destinos, i, null), formas: conForma(formas, i, null), auto: false });
                         }
                       }}
                     >
                       {w > 38 ? textoAltura(meta, notacion) : ""}
                     </button>
+                    {sel === i &&
+                      w >= ANCHO_ASAS &&
+                      (["e", "fino", "s", "v"] as const).map((cual) => (
+                        <span
+                          key={cual}
+                          className={`vp-nota-asa ${cual}`}
+                          style={{ left: cual === "e" ? x : cual === "s" ? x + w : x + w / 2, top: cual === "v" ? arriba + FILA + 3 : arriba - 5 }}
+                          title={
+                            cual === "e"
+                              ? "Entrada: arrastra abajo para enderezar el principio"
+                              : cual === "s"
+                                ? "Salida: arrastra abajo para enderezar el final"
+                                : cual === "fino"
+                                  ? "Afinar fino: arriba o abajo, de céntimo en céntimo"
+                                  : "Vibrato: arriba, más; abajo, menos"
+                          }
+                          aria-hidden="true"
+                          data-asa={cual}
+                          onPointerDown={(e) => alPulsarAsa(e, i)}
+                          onPointerMove={alMoverAsa}
+                          onPointerUp={alSoltarAsa}
+                          onPointerCancel={cancelarAsa}
+                        />
+                      ))}
                   </span>
                 );
               })}

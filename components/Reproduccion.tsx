@@ -25,7 +25,7 @@ import { ESTIRAR_MAX, ESTIRAR_MIN, estirarSonido, MARGEN_ESTIRAR } from "@/lib/p
 import { encimaDe, normalizarBucle, sumarPieza, type Fundidos } from "@/lib/pistas/fundidos";
 import { crearWav, leerWav } from "@/lib/pistas/wav";
 import { afinarVoz, analizarVoz, tonalidadDe, type Analisis, type Tonalidad } from "@/lib/pistas/afinarVoz";
-import { alturas, cambiarNotas, destinosDeMovidas, notasDeVoz, tonalidadDeEscala } from "@/lib/pistas/notasVoz";
+import { alturas, cambiarNotas, destinosDeMovidas, formasDeMovidas, notasDeVoz, tonalidadDeEscala } from "@/lib/pistas/notasVoz";
 import { esCopiaAlRitmo } from "@/lib/pistas/alRitmo";
 import { leerPreferencias } from "@/lib/preferencias";
 import { callarSonido, comoBorrar, conCorte, fichaMovida, MINIMO, type Edicion } from "@/lib/pistas/editar";
@@ -1402,7 +1402,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     } else {
       const notas = notasDeVoz(analisis, la4);
       const destinos = destinosDeMovidas(notas, receta.notas, a);
-      voz = await cambiarNotas(datos, analisis, notas, destinos, receta.correccion, tonalidadDeEscala(receta.escala, sola), (p) => progreso?.(0.5 + p * 0.5));
+      const extra = { formas: formasDeMovidas(notas, receta.notas, a), suavidad: receta.suavidad ?? 0, la4 };
+      voz = await cambiarNotas(datos, analisis, notas, destinos, receta.correccion, tonalidadDeEscala(receta.escala, sola), extra, (p) => progreso?.(0.5 + p * 0.5));
     }
     const nueva = entera.slice();
     nueva.set(voz.subarray(0, Math.min(voz.length, datos.length)), a * 2);
@@ -1477,7 +1478,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         alturas: alturas(analisis.f0, la4),
         notas,
         tonalidad: tonalidadDe(analisis, la4),
-        inicial: r?.tipo === "notas" ? { destinos: destinosDeMovidas(notas, r.notas, a), correccion: r.correccion, escala: r.escala } : null,
+        inicial:
+          r?.tipo === "notas"
+            ? { destinos: destinosDeMovidas(notas, r.notas, a), formas: formasDeMovidas(notas, r.notas, a), correccion: r.correccion, suavidad: r.suavidad ?? 0, escala: r.escala }
+            : null,
         auto: r?.tipo === "auto" ? r : null,
         desde: a,
       };

@@ -70,14 +70,22 @@ export interface TomaCancion extends Fundidos {
   afinado?: AfinadoToma;
 }
 
-/** Una nota llevada a otra altura en el afinador: `t`, su centro (puntos de 10 ms desde el principio del archivo); `a`, la altura a la que va (nota MIDI, con céntimos) */
+/**
+ * Una nota cambiada en el afinador: `t`, su centro (puntos de 10 ms desde el principio del archivo); `a`, la
+ * altura a la que va (nota MIDI, con céntimos; sin ella, la suya); y su forma: `e` y `s`, cuánto se
+ * endereza al entrar y al salir (0 a 1), y `v`, su vibrato (0 a 2; 1 = como lo cantaste).
+ */
 export interface NotaMovida {
   t: number;
-  a: number;
+  a?: number;
+  e?: number;
+  s?: number;
+  v?: number;
 }
-/** Lo que se hizo en el afinador: notas a mano (y la corrección del resto), o «Afinar la voz» (tonalidad y fuerza) */
+/** Lo que se hizo en el afinador: notas a mano (y la corrección del resto, y la suavidad entre notas), o «Afinar la voz» (tonalidad y fuerza) */
 export type RecetaAfinar =
-  { tipo: "notas"; escala: string; correccion: number; notas: NotaMovida[] } | { tipo: "auto"; escala: string; tonica: number; modo: "mayor" | "menor" | "cromatica"; fuerza: number };
+  | { tipo: "notas"; escala: string; correccion: number; suavidad?: number; notas: NotaMovida[] }
+  | { tipo: "auto"; escala: string; tonica: number; modo: "mayor" | "menor" | "cromatica"; fuerza: number };
 export interface AfinadoToma {
   /** El archivo de la voz tal como la grabaste */
   fuente: string;
