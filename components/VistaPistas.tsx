@@ -52,6 +52,7 @@ import type { Notacion } from "@/lib/notas";
 import { IconoMarca } from "./TransporteMesa";
 import InspectorPistas, { type CanalInspector } from "./InspectorPistas";
 import EditorNotas, { type DatosNotas } from "./EditorNotas";
+import EditorCorte, { type PiezaCorte } from "./EditorCorte";
 import { leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 import { atajosDeFabrica, choques, guardarAtajos, leerAtajos, MENU_HERRAMIENTAS, ORDENES, ordenDe, RESERVADAS, teclasDe, textoTeclas, type IdOrden, type MapaAtajos } from "@/lib/pistas/atajos";
 import { guardarArchivo } from "@/lib/pistas/exportar";
@@ -1289,14 +1290,26 @@ export default function VistaPistas({
   const [afinar, setAfinar] = useState<{ id: string; sola: Tonalidad | null; elegida: string; fuerza: number } | null>(null);
   /** Afinando: lo que va (de 0 a 1) */
   const [afinando, setAfinando] = useState<number | null>(null);
-  // El editor de notas (abajo): la toma que se edita
-  const [notasDe, setNotasDe] = useState<string | null>(null);
-  const tomaNotas = notasDe ? (tomas.find((x) => x.id === notasDe) ?? null) : null;
+  // El editor de abajo (doble toque o doble clic en una toma o un trozo de pista), con dos pestañas:
+  // «Afinar» (las notas de una toma) y «Cortar» (su fila en grande, con su propio zoom)
+  const [abajo, setAbajo] = useState<{ fila: string; clave: string | null; pestana: "afinar" | "cortar" } | null>(null);
+  const tomaAbajo = abajo?.clave?.startsWith("t:") ? (tomas.find((x) => `t:${x.id}` === abajo.clave) ?? null) : null;
+  /** La toma de abajo, si se puede afinar («Lo mejor» no: se hace con trozos de las demás) */
+  const tomaAfinable = tomaAbajo && !tomaAbajo.trozos ? tomaAbajo : null;
+  const tomaNotas = abajo?.pestana === "afinar" ? tomaAfinable : null;
+  /** Abajo está «Cortar» */
+  const verCorte = !!abajo && !tomaNotas;
   const abrirNotas = (t: TomaCancion) => {
     setAviso(null);
     setNota(null);
     setAfinar(null);
-    setNotasDe(t.id);
+    setAbajo({ fila: `v:${vozDe(t)}`, clave: `t:${t.id}`, pestana: "afinar" });
+  };
+  const abrirCorte = (fila: string, clave: string | null) => {
+    setAviso(null);
+    setNota(null);
+    setAfinar(null);
+    setAbajo({ fila, clave, pestana: "cortar" });
   };
   const abrirAfinar = (t: TomaCancion) => {
     setAviso(null);
@@ -2866,6 +2879,32 @@ export default function VistaPistas({
     `${sel.includes(clave) ? " sel" : ""}${grupo?.claves.includes(clave) ? ` arrastrado${grupo.prohibido ? " prohibido" : ""}${grupo.copia ? " copiando" : ""}` : ""}`;
 
   /** Un bloque en su sitio: `ts`, lo que se mueve con él (la carpeta entera o él solo) */
+  // ---- Doble toque (o doble clic) en una toma o un trozo de pista: abre abajo su editor en grande ----
+  // (con el dedo, el iPad no avisa del doble clic: se cuentan los toques a mano, también con el ratón)
+  const toqueAhora = useRef<{ x: number; y: number; t: number } | null>(null);
+  const toqueAntes = useRef<{ clave: string; x: number; y: number; t: number } | null>(null);
+  const bajaToque = (e: EventoPuntero<HTMLElement>) => {
+    toqueAhora.current = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
+  };
+  /** Si con este toque ya van dos seguidos en lo mismo (sin arrastrar) */
+  const subeToque = (e: EventoPuntero<HTMLElement>, clave: string) => {
+    const i = toqueAhora.current;
+    toqueAhora.current = null;
+    if (!i || Math.hypot(e.clientX - i.x, e.clientY - i.y) > (e.pointerType === "mouse" ? 5 : 14) || e.timeStamp - i.t > 500) {
+      toqueAntes.current = null;
+      return false;
+    }
+    const a = toqueAntes.current;
+    if (a && a.clave === clave && e.timeStamp - a.t < 550 && Math.hypot(e.clientX - a.x, e.clientY - a.y) < 40) {
+      toqueAntes.current = null;
+      return true;
+    }
+    toqueAntes.current = { clave, x: e.clientX, y: e.clientY, t: e.timeStamp };
+    return false;
+  };
+  /** Dos toques en una toma: una de voz se abre en «Afinar»; «Lo mejor», en «Cortar» */
+  const dobleEnToma = (t: TomaCancion) => (t.trozos ? abrirCorte(`v:${vozDe(t)}`, `t:${t.id}`) : abrirNotas(t));
+
   const bloque = (t0: TomaCancion, o: ComoBloque) => {
     // (mientras sacas o metes un borde, se ve ya como quedará: con lo que vuelve de su archivo)
     const t = recorte?.id === t0.id && !o.carpeta ? tomaRecortada(t0, recorte.lado, recorte.d) : t0;
@@ -2887,6 +2926,7 @@ export default function VistaPistas({
             // Con el Puntero: Mayús + clic elige o deja de elegir; en una toma cortada, se mueve el trozo que
             // agarras; si no, se mueve lo elegido (con Alt al empezar, se copia). Con ★, se elige lo mejor
             // (el botón derecho abre el menú: ver onContextMenu de los carriles)
+            bajaToque(e);
             if (e.button === 2 || herramienta === "rango" || (e.ctrlKey && e.pointerType === "mouse")) return;
             // (con candado: se elige, pero no se mueve ni se edita)
             if (pararPorCandado(e, clave)) return;
@@ -2925,10 +2965,12 @@ export default function VistaPistas({
             );
           }}
           onPointerMove={mover}
-          onPointerUp={soltar}
+          onPointerUp={(e) => {
+            soltar(e);
+            if (herramienta === "mover" && subeToque(e, `t:${t0.id}`)) dobleEnToma(t0);
+          }}
           onPointerCancel={cancelar}
           onLostPointerCapture={() => arrastre.current && cancelar()}
-          onDoubleClick={() => herramienta === "mover" && abrirNotas(t)}
           role="button"
           tabIndex={0}
           aria-label={o.etiqueta}
@@ -3071,6 +3113,7 @@ export default function VistaPistas({
           aria-pressed={sel.includes(clave)}
           onPointerDown={(e) => {
             // (el botón derecho abre el menú: ver onContextMenu de los carriles)
+            bajaToque(e);
             if (e.button === 2 || herramienta === "rango" || (e.ctrlKey && e.pointerType === "mouse")) return;
             // (con candado: se elige, pero no se mueve ni se edita)
             if (pararPorCandado(e, clave)) return;
@@ -3096,7 +3139,11 @@ export default function VistaPistas({
             empezarGrupo(e, clave, base);
           }}
           onPointerMove={mover}
-          onPointerUp={soltar}
+          onPointerUp={(e) => {
+            soltar(e);
+            // (dos toques: su fila en grande, en «Cortar»)
+            if (herramienta === "mover" && subeToque(e, clave)) abrirCorte(`p:${c0.pista}`, clave);
+          }}
           onPointerCancel={cancelar}
           onLostPointerCapture={() => arrastre.current && cancelar()}
         >
@@ -4009,6 +4056,8 @@ export default function VistaPistas({
       const objetivo = e.target;
       if (objetivo instanceof HTMLElement && (objetivo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(objetivo.tagName))) return;
       if (tomaNotas) return;
+      // (con «Cortar» abajo, Supr, Retroceso y S son para él: lo elegido allí)
+      if (verCorte && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "Delete" || e.key === "Backspace" || (e.key.toLowerCase() === "s" && !e.shiftKey))) return;
       // (con un menú o una ventana abierta, Esc la cierra; lo demás es para ella)
       if (menuCtx || hayHoja) {
         if (e.key !== "Escape") return;
@@ -4104,9 +4153,144 @@ export default function VistaPistas({
   const arribaMenu = Math.max(6, Math.min(menuCtx?.y ?? 0, window.innerHeight - altoMenu - 6));
   const verSeleccion = elegidas.length > 1 || (elegidas.length === 1 && !!elegidas[0].clip);
 
+  // ---- El editor de abajo: sus pestañas y, en «Cortar», la fila de lo tocado en grande ----
+  const pestanasAbajo = abajo ? (
+    <span className="vp-abajo-pestanas" role="tablist" aria-label="Editor de abajo">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={!!tomaNotas}
+        className={tomaNotas ? "activa" : ""}
+        disabled={!tomaAfinable}
+        onClick={() => tomaAfinable && setAbajo({ ...abajo, pestana: "afinar" })}
+        title={tomaAfinable ? `Las notas de «${tomaAfinable.nombre}»` : "Toca una de tus tomas para afinarla («Lo mejor» y las pistas de la canción no se afinan)"}
+      >
+        ♪ Afinar
+      </button>
+      <button type="button" role="tab" aria-selected={verCorte} className={verCorte ? "activa" : ""} onClick={() => setAbajo({ ...abajo, pestana: "cortar" })} title="Su fila en grande: cortar, recortar, fundidos, borrar y mover">
+        ✂ Cortar
+      </button>
+    </span>
+  ) : null;
+  const filaCorte = (() => {
+    const f = abajo?.fila ?? "v:0";
+    const n = Number(f.slice(2));
+    if (f[0] === "v") return { nombre: nombreVoz(n), color: colorVoz(n) };
+    const pi = pistas.find((x) => x.id === PISTAS[n]?.id);
+    return { nombre: nombreFuente(n), color: COLOR_TIPO[pi ? tipoDePista(pi.id, pi.nombre) : "cinta"] };
+  })();
+  const piezasCorte: PiezaCorte[] = (() => {
+    if (!verCorte || !abajo) return [];
+    const n = Number(abajo.fila.slice(2));
+    const candado = bloqueadas.includes(abajo.fila) ? "Esta fila tiene candado: quítaselo (arriba, junto a su nombre) para editarla." : null;
+    if (abajo.fila[0] === "p")
+      return clips
+        .filter((c) => c.pista === n)
+        .map((c) => ({
+          clave: `p:${c.id}`,
+          nombre: c.nombre ?? nombreFuente(c.estiro ? c.estiro.fuente : c.fuente),
+          inicio: c.inicio,
+          largo: c.largo,
+          lectura: c.lectura,
+          total: totalDe(c.fuente),
+          semilla: c.semilla,
+          vueltas: vueltasDe(c),
+          ondas: ondasFuentes[c.fuente],
+          cortes: [],
+          fe: c.fe ?? 0,
+          fs: c.fs ?? 0,
+          fundidos: true,
+          k: altoOnda * (c.callado ? 1 : gananciaDeClip(c)),
+          callado: !!c.callado,
+          bloqueo: candado,
+        }));
+    return tomas
+      .filter((t) => vozDe(t) === n && !t.aparte)
+      .map((t) => ({
+        clave: `t:${t.id}`,
+        nombre: t.nombre,
+        inicio: t.desde,
+        largo: t.frames,
+        lectura: lecturaDeToma(t),
+        total: totalDeToma(t),
+        vueltas: [{ inicio: t.desde, lectura: lecturaDeToma(t), largo: t.frames }],
+        ondas: ondas[claveOnda(t)],
+        cortes: t.trozos ? [] : (t.cortes ?? []),
+        fe: t.fe ?? 0,
+        fs: t.fs ?? 0,
+        fundidos: !!fundible(`t:${t.id}`),
+        k: altoOnda * (t.silencio ? 1 : t.volumen),
+        callado: t.silencio,
+        bloqueo: candado ?? (t.trozos ? "«Lo mejor» se hace con trozos de las tomas de su carpeta: corta y mueve esas (abre la carpeta arriba)." : null),
+      }));
+  })();
+  // (la cuadrícula del imán de arriba: la del pulso o, sin pulso, la de tiempo)
+  const rejillaCorte = !verCorte ? [] : rejilla.length ? rejilla : pasoTiempo ? Array.from({ length: Math.min(200000, Math.ceil(((duracion + 2) * FRECUENCIA) / pasoTiempo) + 1) }, (_, k) => k * pasoTiempo) : [];
+  const nombreRejillaCorte = !iman ? null : pulso ? (REJILLAS.find((r) => r.div === iman)?.nombre ?? null) : `cada ${NOMBRES_TIEMPO[iman]}`;
+  const tomaDeClave = (clave: string) => (clave.startsWith("t:") ? tomas.find((x) => `t:${x.id}` === clave) : undefined);
+  const clipDeClave = (clave: string) => (clave.startsWith("p:") ? clips.find((x) => `p:${x.id}` === clave) : undefined);
+  const yaNoEsta = "Eso ya no está (se ha cambiado arriba).";
+  /** Corta en ese fotograma de la canción (un clip queda en dos; una toma, con un corte más) */
+  const cortarAbajo = async (clave: string, en: number): Promise<string | null> => {
+    const c = clipDeClave(clave);
+    if (c) {
+      const r = partirClipsEn(clips, en, (x) => x.id === c.id, idClip);
+      return r.partidos ? onCambiar({ clips: r.clips }) : "Justo en un borde no se corta: corta un poco más dentro.";
+    }
+    const t = tomaDeClave(clave);
+    if (!t) return yaNoEsta;
+    if (t.trozos) return "«Lo mejor» no se corta: corta las tomas de su carpeta.";
+    return onEditar(t.id, { tipo: "cortar", en: Math.round(en - t.desde) });
+  };
+  /** Mueve un borde `d` fotogramas (ya limitado): como arriba, el sonido no se toca y se puede volver a sacar */
+  const recortarAbajo = async (clave: string, lado: "izq" | "der", d: number): Promise<string | null> => {
+    const c = clipDeClave(clave);
+    if (c) return onCambiar(conModo({ clips: clips.map((x) => (x.id === c.id ? clipRecortado(x, lado, d, totalDe(x.fuente)) : x)) }, new Set([c.id])));
+    const t = tomaDeClave(clave);
+    if (!t) return yaNoEsta;
+    return onEditar(t.id, lado === "izq" ? { tipo: "recortar", ini: d, fin: t.frames } : { tipo: "recortar", ini: 0, fin: t.frames + d });
+  };
+  /** Borra el trozo: un clip entero, la toma entera (si no está cortada) o ese trozo de la toma (queda su hueco) */
+  const borrarAbajo = async (clave: string, z: { ini: number; fin: number }): Promise<string | null> => {
+    const c = clipDeClave(clave);
+    if (c) return onCambiar({ clips: clips.filter((x) => x.id !== c.id) });
+    const t = tomaDeClave(clave);
+    if (!t) return yaNoEsta;
+    if (z.ini <= 0 && z.fin >= t.frames) {
+      const m = await onBorrar(t.id);
+      if (!m) setAbajo((a) => (a && a.clave === clave ? { ...a, clave: null } : a));
+      return m;
+    }
+    return onEditar(t.id, { tipo: "borrar", ini: z.ini, fin: z.fin });
+  };
+  /** Mueve el trozo `d` fotogramas: un trozo de una toma cortada, tal cual (lo de al lado se ajusta); entera, la
+   * toma con su carpeta; o el clip (con el modo de arriba al soltar) */
+  const moverAbajo = async (clave: string, z: { ini: number; fin: number }, d: number): Promise<string | null> => {
+    const c = clipDeClave(clave);
+    if (c) {
+      const paso = Math.max(-c.inicio, Math.round(d));
+      if (!paso) return "Ya está al principio de la canción: no puede entrar antes.";
+      return onCambiar(conModo({ clips: clips.map((x) => (x.id === c.id ? { ...x, inicio: x.inicio + paso } : x)) }, new Set([c.id])));
+    }
+    const t = tomaDeClave(clave);
+    if (!t) return yaNoEsta;
+    if (z.ini > 0 || z.fin < t.frames) {
+      const paso = Math.max(-(t.desde + z.ini), Math.round(d));
+      if (!paso) return "Ya está al principio de la canción: no puede entrar antes.";
+      return onEditar(t.id, { tipo: "mover", ini: z.ini, fin: z.fin, d: paso });
+    }
+    const juntas = tomas.filter((x) => grupoDeToma(x) === grupoDeToma(t));
+    const paso = Math.max(-Math.min(...juntas.map((x) => x.desde)), Math.round(d));
+    if (!paso) return "Ya está al principio de la canción: no puede entrar antes.";
+    const m = juntas.map((x) => bloqueo(filaDeToma(x.id))).find((x) => !!x);
+    if (m) return m;
+    onSitioFuera(juntas.map((x) => ({ id: x.id, desde: x.desde + paso })));
+    return null;
+  };
+
   return (
     <div
-      className={`vp${verAuto ? " ver-auto" : ""}${tomaNotas ? " con-notas" : ""}${conAlt ? " con-alt" : ""}${grupo ? " arrastrando" : ""}${herramienta === "bucle" || herramienta === "estirar" ? ` herr-${herramienta}` : ""}`}
+      className={`vp${verAuto ? " ver-auto" : ""}${abajo ? " con-notas" : ""}${conAlt ? " con-alt" : ""}${grupo ? " arrastrando" : ""}${herramienta === "bucle" || herramienta === "estirar" ? ` herr-${herramienta}` : ""}`}
       role="dialog"
       aria-modal="true"
       aria-label={`Vista de pistas de ${nombre}`}
@@ -4747,6 +4931,7 @@ export default function VistaPistas({
       {tomaNotas && (
         <EditorNotas
           key={tomaNotas.id}
+          pestanas={pestanasAbajo}
           nombre={tomaNotas.nombre}
           nombreVoz={nombreVoz(vozDe(tomaNotas))}
           color={colorVoz(vozDe(tomaNotas))}
@@ -4758,7 +4943,33 @@ export default function VistaPistas({
           cargar={(p) => onNotas(tomaNotas.id, p)}
           onAplicar={(sesion, receta, p) => onAfinarNotas(tomaNotas.id, sesion, receta, p)}
           onIr={onIr}
-          onCerrar={() => setNotasDe(null)}
+          onCerrar={() => setAbajo(null)}
+        />
+      )}
+      {verCorte && abajo && (
+        <EditorCorte
+          key={abajo.fila}
+          pestanas={pestanasAbajo}
+          titulo={filaCorte.nombre}
+          color={filaCorte.color}
+          piezas={piezasCorte}
+          foco={abajo.clave}
+          duracion={duracion}
+          posicion={posicion}
+          rejilla={rejillaCorte}
+          nombreRejilla={nombreRejillaCorte}
+          onIr={onIr}
+          onElegir={(c) => c && setAbajo((a) => (a && a.clave !== c ? { ...a, clave: c } : a))}
+          onCortar={cortarAbajo}
+          onRecortar={recortarAbajo}
+          onBorrar={borrarAbajo}
+          onMover={moverAbajo}
+          onFundido={(clave, f) => onCambiar(conFundidos(clave, f))}
+          deshacer={deshacer}
+          rehacer={rehacer}
+          onDeshacer={onDeshacer}
+          onRehacer={onRehacer}
+          onCerrar={() => setAbajo(null)}
         />
       )}
 

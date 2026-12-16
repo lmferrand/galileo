@@ -9,7 +9,7 @@
 // de golpe o deslizando. Cada cambio se oye al momento en la misma toma (la voz que grabaste se guarda
 // aparte: «Como estaba» vuelve a ella), y ↶ ↷ deshacen y rehacen dentro del afinador (lib/pistas/notasVoz).
 
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as EventoPuntero } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as EventoPuntero, type ReactNode } from "react";
 import { nombreNota, type Notacion } from "@/lib/notas";
 import { enEscala, nombreTonalidad, type Tonalidad } from "@/lib/pistas/afinarVoz";
 import { FORMA_IGUAL, formaIgual, hayCambios, metasDeNotas, movidasDeDestinos, SEG_PUNTO, subidas, tonalidadDeEscala, type FormaNota, type NotaVoz } from "@/lib/pistas/notasVoz";
@@ -33,6 +33,8 @@ export interface DatosNotas {
 }
 
 interface Props {
+  /** Las pestañas «Afinar» / «Cortar» (las pone la vista de pistas) */
+  pestanas?: ReactNode;
   nombre: string;
   nombreVoz: string;
   color: string;
@@ -134,7 +136,7 @@ function MandoNota(p: {
   );
 }
 
-export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, posicion, notacion, afinada, cargar, onAplicar, onIr, onCerrar }: Props) {
+export default function EditorNotas({ pestanas, nombre, nombreVoz, color, ondas, empieza, posicion, notacion, afinada, cargar, onAplicar, onIr, onCerrar }: Props) {
   usePasoAtras(true, 8, onCerrar);
   const [datos, setDatos] = useState<DatosNotas | null>(null);
   const [cargando, setCargando] = useState<number | null>(0);
@@ -498,6 +500,7 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
   return (
     <section className="vp-notas" style={{ "--color": color, "--fila": `${FILA}px` } as CSSProperties} aria-label={`Afinador de ${nombre}`}>
       <header className="vp-notas-barra">
+        {pestanas}
         <span className="vp-notas-titulo">
           <b>Afinar «{nombre}»</b>
           <span>{nombreVoz}</span>

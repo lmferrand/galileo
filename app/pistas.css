@@ -5903,6 +5903,138 @@ button.vp-cab-elige:focus-visible {
   }
 }
 
+/* ---- El editor de abajo: pestañas «Afinar» / «Cortar» y «Cortar», la fila en grande ---- */
+.vp-abajo-pestanas {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 18px;
+  border: 1px solid #0b0705;
+  background: #120c08;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+.vp-abajo-pestanas button {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  color: var(--texto-2);
+  font: 600 12.5px/1 var(--f-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.vp-abajo-pestanas button.activa {
+  background: linear-gradient(#e7c98f, #c9a25d);
+  color: #2a1a0c;
+  box-shadow: inset 0 1px 0 rgba(255, 248, 230, 0.6), 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+.vp-abajo-pestanas button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.vp-abajo-pestanas button:focus-visible,
+.vp-corte-herr button:focus-visible {
+  outline: 2px solid var(--vp-ambar);
+  outline-offset: 1px;
+}
+/* ✋ Mover / ✂ Cortar: dos teclas de baquelita */
+.vp-corte-herr {
+  display: inline-flex;
+  gap: 3px;
+}
+.vp-corte-herr button {
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 16px;
+  border: 1px solid #0b0705;
+  background: linear-gradient(#3d3026, #2a2019);
+  box-shadow: inset 0 1px 0 rgba(255, 236, 205, 0.12);
+  color: var(--texto-2);
+  font: 600 12.5px/1 var(--f-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.vp-corte-herr button.activo {
+  background: linear-gradient(#f2c879, #d29a3e);
+  color: #2a1a0c;
+  box-shadow: inset 0 1px 0 rgba(255, 248, 230, 0.55);
+}
+.vp-cortar .vp-notas-zoom .vp-corte-encuadrar {
+  font-size: 15px;
+}
+.vp-corte-linea,
+.vp-corte-borrar {
+  white-space: nowrap;
+}
+.vp-corte-borrar:not(:disabled) {
+  color: #f0a08a;
+}
+.vp-cortar .vp-notas-ayuda.aviso {
+  color: #f0a08a;
+}
+/* La fila en grande: se desplaza de lado (con la rueda, la regla o dos dedos) */
+.vp-corte-caja {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background: repeating-linear-gradient(90deg, rgba(255, 236, 205, 0.015) 0 1px, transparent 1px 48px), #150e09;
+  cursor: default;
+  scrollbar-color: #5a4636 #150e09;
+}
+.vp-corte-caja.con-tijera {
+  cursor: crosshair;
+}
+.vp-corte-caja.moviendo {
+  cursor: grabbing;
+}
+.vp-corte-lienzo {
+  position: relative;
+  height: 100%;
+}
+.vp-corte-onda {
+  position: sticky;
+  left: 0;
+  display: block;
+}
+.vp-corte-linea-roja {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #f3e6c8;
+  box-shadow: 0 0 6px rgba(243, 230, 200, 0.5);
+  pointer-events: none;
+}
+@media (max-width: 760px) {
+  /* (las pestañas, una fila entera arriba) */
+  .vp-notas-barra > .vp-abajo-pestanas {
+    order: -1;
+    flex: 1 1 100%;
+  }
+  .vp-abajo-pestanas button {
+    flex: 1;
+    padding: 0 10px;
+  }
+  .vp-cortar .vp-notas-barra > .vp-corte-herr {
+    order: 4;
+  }
+  .vp-cortar .vp-notas-barra > .vp-notas-iman {
+    order: 5;
+  }
+  .vp-cortar .vp-notas-barra > .vp-corte-linea {
+    order: 6;
+  }
+  .vp-cortar .vp-notas-barra > .vp-corte-borrar {
+    order: 7;
+  }
+}
+
 /* ---- El Puntero (como en un estudio): clips de las pistas que se eligen, se mueven, se copian y se recortan ---- */
 .vp-region.vp-clip {
   pointer-events: auto;
