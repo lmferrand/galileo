@@ -6186,3 +6186,68 @@ button.vp-cab-elige:focus-visible {
     max-width: 128px;
   }
 }
+
+/* Bucle y estirar: cada vuelta con su onda y una raya donde empieza; lo que duraría estirado; el asa del bucle */
+.vp-vuelta {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.vp-vuelta.sigue {
+  border-left: 1px dashed color-mix(in oklab, var(--texto) 55%, transparent);
+}
+.vp-vuelta.sigue .vp-onda {
+  opacity: 0.72;
+}
+.vp-region-marca {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.vp-estirado-vivo {
+  position: absolute;
+  inset: 0;
+  border: 2px dashed color-mix(in oklab, var(--texto) 70%, transparent);
+  border-radius: inherit;
+  background: repeating-linear-gradient(90deg, transparent 0 10px, color-mix(in oklab, var(--texto) 8%, transparent) 10px 12px);
+  pointer-events: none;
+}
+.vp-asa-bucle {
+  --asa-f: 12px;
+  position: absolute;
+  top: 2px;
+  right: 0;
+  width: var(--asa-f);
+  height: var(--asa-f);
+  border-radius: 50%;
+  background: var(--texto);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--fondo) 70%, transparent);
+  cursor: ew-resize;
+  opacity: 0;
+  transition: opacity var(--duracion-corta, 120ms) ease;
+  z-index: 4;
+}
+.vp-region:hover .vp-asa-bucle,
+.vp-region.sel .vp-asa-bucle {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .vp-asa-bucle {
+    --asa-f: 18px;
+    opacity: 1;
+  }
+}
+.vp-bucle-info p {
+  margin: 6px 0 4px;
+}
+/* Los cursores de Bucle y Estirar (y Alt en las asas con la mano) */
+.vp.herr-bucle .vp-region,
+.vp.herr-estirar .vp-region,
+.vp.herr-estirar .vp-bloque {
+  cursor: ew-resize;
+}
+.vp.con-alt .vp-region .vp-esquina.der,
+.vp.con-alt .vp-bloque .vp-esquina.der {
+  cursor: col-resize;
+}

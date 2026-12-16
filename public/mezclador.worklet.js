@@ -84,6 +84,45 @@ function ponerEncima(lista, juntos) {
     c.encima = e;
   }
 }
+// ---- Bucle (lo mismo que lib/pistas/fundidos: leerEnBucle) ----
+// Un clip con bucle repite lo que se repite (`semilla` fotogramas desde `lectura`) hasta su largo, empezando
+// `desfase` dentro. En cada unión de una vuelta con la siguiente, sus últimos 5 ms se cruzan con el sonido de
+// justo antes de lo que se repite (que sigue sin costura en la vuelta nueva); sin sonido antes, se apaga en
+// 5 ms y la siguiente entra en otros 5 ms.
+const UNION = BORDE;
+const LB = { a: 0, wa: 1, b: -1, wb: 0 };
+/** Rellena LB con lo que suena en `dentro` (puede tener decimales) de un clip con bucle */
+function leerBucle(c, dentro) {
+  const S = c.semilla;
+  let r = (c.desfase + dentro) % S;
+  if (r < 0) r += S;
+  LB.a = c.lectura + r;
+  LB.wa = 1;
+  LB.b = -1;
+  LB.wb = 0;
+  const falta = S - r;
+  if (falta <= UNION && dentro + falta < c.largo) {
+    const x = (UNION - falta + 1) / (UNION + 1);
+    if (c.lectura >= UNION) {
+      LB.b = c.lectura - falta;
+      LB.wa = Math.cos((x * Math.PI) / 2);
+      LB.wb = Math.sin((x * Math.PI) / 2);
+    } else LB.wa = falta / (UNION + 1);
+  } else if (r < UNION && dentro > r && c.lectura < UNION) LB.wa = (r + 1) / (UNION + 1);
+}
+/** Lo que lee primero un clip y si su sonido sigue después de lo último que lee (para los bordes cortados) */
+function bordesDe(c, total) {
+  const S = c.semilla;
+  const primero = S ? c.lectura + c.desfase : c.lectura;
+  const ultimo = S ? c.lectura + ((c.desfase + c.largo - 1) % S) : c.lectura + c.largo - 1;
+  return { entra: primero > 0 && !c.pi && !c.fe, sale: ultimo + 1 < total && !c.pd && !c.fs };
+}
+/** El bucle de un clip, en orden (sin bucle: semilla 0) */
+function conBucle(c, largo) {
+  const S = Math.round(+c.semilla || 0);
+  if (!(S > 0)) return { semilla: 0, desfase: 0 };
+  return { semilla: S, desfase: ((Math.round(+c.desfase || 0) % S) + S) % S, largo };
+}
 const MASCARA = FIFO - 1;
 
 /** La voz de una toma (0 a 3; sin dato, la 1.ª) */
@@ -259,6 +298,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
                   pi: !!c.pi,
                   pd: !!c.pd,
                   ...conFundidos(c, largo),
+                  ...conBucle(c, largo),
                 };
               });
               ponerEncima(lista, this.juntos);
@@ -285,24 +325,36 @@ class MezcladorPistas extends AudioWorkletProcessor {
         const L = new Float32Array(n);
         const R = new Float32Array(n);
         const ps = this.pistas;
-        const lista = (m.clips || []).map((c) => ({ ...c, ...conFundidos(c, c.largo) }));
+        const lista = (m.clips || []).map((c) => ({ ...c, ...conFundidos(c, c.largo), ...conBucle(c, c.largo) }));
         ponerEncima(lista, this.juntos);
         for (const c of lista) {
           const d = c.fuente < this.baseUnidas || !this.baseUnidas ? ps[c.fuente] : this.unidas[c.fuente - this.baseUnidas];
           if (!d) continue;
           const total = d.length >> 1;
-          const entra = c.lectura > 0 && !c.pi && !c.fe;
-          const sale = c.lectura + c.largo < total && !c.pd && !c.fs;
+          const { entra, sale } = bordesDe(c, total);
           const desde = Math.max(0, m.ini - c.inicio);
-          const hasta = Math.min(c.largo, total - c.lectura, m.ini + n - c.inicio);
+          const hasta = Math.min(c.largo, c.semilla ? Infinity : total - c.lectura, m.ini + n - c.inicio);
           for (let q = desde; q < hasta; q++) {
             let e = 1 / 32768;
             if (entra && q < BORDE) e *= (q + 1) / (BORDE + 1);
             if (sale && c.largo - q <= BORDE) e *= Math.min(1, (c.largo - q) / (BORDE + 1));
             if (c.fe || c.fs) e *= propiaF(c, c.inicio + q);
             for (let j = 0; j < c.encima.length; j++) e *= dejaF(c, c.encima[j], c.inicio + q);
-            const a = (c.lectura + q) * 2;
             const o = c.inicio + q - m.ini;
+            if (c.semilla) {
+              leerBucle(c, q);
+              if (LB.a >= total) continue;
+              let vl = d[LB.a * 2] * LB.wa;
+              let vr = d[LB.a * 2 + 1] * LB.wa;
+              if (LB.b >= 0) {
+                vl += d[LB.b * 2] * LB.wb;
+                vr += d[LB.b * 2 + 1] * LB.wb;
+              }
+              L[o] += vl * e;
+              R[o] += vr * e;
+              continue;
+            }
+            const a = (c.lectura + q) * 2;
             L[o] += d[a] * e;
             R[o] += d[a + 1] * e;
           }
@@ -473,8 +525,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
       const total = d.length >> 1;
       const fin = c.inicio + c.largo;
       if (fin <= pA || c.inicio > pB) continue;
-      const entra = c.lectura > 0 && !c.pi && !c.fe;
-      const sale = c.lectura + c.largo < total && !c.pd && !c.fs;
+      const { entra, sale } = bordesDe(c, total);
       // Los que lo pisan aquí (si uno lo tapa entero, no se oye) y si cae en uno de sus fundidos
       const sobre = this.pisan(c, pA, pB);
       if (sobre === null) continue;
@@ -486,7 +537,18 @@ class MezcladorPistas extends AudioWorkletProcessor {
         const p = (n0 + i * r) * paso;
         const dentro = p - c.inicio;
         if (dentro < 0 || p >= fin) continue;
-        const pf = c.lectura + dentro;
+        let wa = 1;
+        let pf = c.lectura + dentro;
+        let pb = -1;
+        let wb = 0;
+        if (c.semilla) {
+          // (con bucle: la vuelta en que va y, cerca de una unión, el cruce con lo de antes de lo que se repite)
+          leerBucle(c, dentro);
+          pf = LB.a;
+          wa = LB.wa;
+          pb = LB.b;
+          wb = LB.wb;
+        }
         if (pf >= total - 1) continue;
         const q = pf | 0;
         const f = pf - q;
@@ -496,8 +558,17 @@ class MezcladorPistas extends AudioWorkletProcessor {
         if (sale && fin - p <= BORDE) e *= Math.min(1, (fin - p) / (BORDE + 1));
         if (conF) e *= propiaF(c, p);
         for (let o = 0; o < sobre.length; o++) e *= dejaF(c, sobre[o], p);
-        TL[i] += e * (d[a] + (d[a + 2] - d[a]) * f);
-        TR[i] += e * (d[a + 1] + (d[a + 3] - d[a + 1]) * f);
+        let vl = (d[a] + (d[a + 2] - d[a]) * f) * wa;
+        let vr = (d[a + 1] + (d[a + 3] - d[a + 1]) * f) * wa;
+        if (pb >= 0) {
+          const qb = pb | 0;
+          const fb = pb - qb;
+          const b = qb * 2;
+          vl += (d[b] + (d[b + 2] - d[b]) * fb) * wb;
+          vr += (d[b + 1] + (d[b + 3] - d[b + 1]) * fb) * wb;
+        }
+        TL[i] += e * vl;
+        TR[i] += e * vr;
       }
     }
   }

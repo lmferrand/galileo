@@ -31,10 +31,11 @@ import {
   type TomaCancion,
   type Trozo,
 } from "@/lib/pistas/tipos";
-import { clipRecortado, idClip, limitarBorde, tomaRecortada } from "@/lib/pistas/clips";
+import { clipConBucle, clipRecortado, idClip, limitarBorde, MAX_BUCLE, MINIMO_CLIP, tomaRecortada, vueltasSueltas } from "@/lib/pistas/clips";
+import { ESTIRAR_MAX, ESTIRAR_MIN } from "@/lib/pistas/estirar";
 import { idNuevo } from "@/lib/pistas/tomas";
 import { aislarClips, aislarTomas, copiaDeToma, cortesIguales, juntarClips, MIN_TROZO, moverRango, partesIguales, partirClipsEn, quitarRango, type Rango } from "@/lib/pistas/rango";
-import { CRUZADO_CORTO, cruzar, curva, type Curva, type Fundidos } from "@/lib/pistas/fundidos";
+import { CRUZADO_CORTO, cruzar, curva, vueltasDe, type Curva, type Fundidos } from "@/lib/pistas/fundidos";
 import { borrarCerrando, correrDesde, MODOS_ARRASTRE, resolverSolapes, type Ambito, type ModoArrastre } from "@/lib/pistas/modos";
 import type { ClickCancion, Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
@@ -131,6 +132,8 @@ interface Props {
   onDeshacer: () => Promise<string | null>;
   /** Une en un sonido nuevo (J) clips de una fila que no se pueden juntar sin más, o tomas sueltas de una voz */
   onUnir: (c: { clips?: string[]; tomas?: string[] }) => Promise<string | null>;
+  /** Estira un clip de pista o una toma suelta hasta `largo` fotogramas, cambiando su sonido (conservando el tono o como una cinta) */
+  onEstirar: (clave: string, largo: number, tono: boolean, alProgreso: (hecho: number) => void) => Promise<string | null>;
   onRehacer: () => Promise<string | null>;
   /** La marca de inicio (⚑, en segundos): el espacio toca desde ella y, al parar, vuelve; null = sin marca */
   inicio: number | null;
@@ -557,9 +560,11 @@ interface Arrastre {
   desfase?: number;
   /** Un fundido: de entrada (fe), de salida (fs) o cruzado entre dos (cruce: `otra`, el de al lado; `junta`, dónde se tocan) */
   fundido?: { lado: "fe" | "fs" | "cruce"; clave: string; otra?: string; junta?: number };
+  /** Bucle o estirar: lo que agarras (p: o t:), dónde empieza y lo que dura al empezar */
+  alargar?: { clave: string; inicio: number; largo: number };
 }
 type Toque = "carpeta" | "dentro" | "suelta" | "clip";
-type Modo = "mover" | "barrer" | "fijo" | "asa" | "trozo" | "cortar" | "grupo" | "fundido";
+type Modo = "mover" | "barrer" | "fijo" | "asa" | "trozo" | "cortar" | "grupo" | "fundido" | "bucle" | "estirar";
 
 // ---- Lo que se guarda en el aparato del editor: cómo se suelta, el imán y las zonas del Puntero ----
 const CLAVE_PREF = "galileo:vista:editor";
@@ -578,8 +583,22 @@ interface PrefEditor {
   /** Con el Puntero: asas de fundido en las esquinas de arriba, y rango en la mitad de abajo */
   zonaFundido: boolean;
   zonaRango: boolean;
+  /** Al estirar: conservando el tono (si no, cambia la velocidad y el tono, como una cinta) */
+  tono: boolean;
 }
-const PREF_INICIAL: PrefEditor = { modo: "solapar", imanActivo: true, division: 2, rejilla: true, cabezal: true, marcas: true, bordes: true, relativo: false, zonaFundido: true, zonaRango: false };
+const PREF_INICIAL: PrefEditor = {
+  modo: "solapar",
+  imanActivo: true,
+  division: 2,
+  rejilla: true,
+  cabezal: true,
+  marcas: true,
+  bordes: true,
+  relativo: false,
+  zonaFundido: true,
+  zonaRango: false,
+  tono: true,
+};
 function leerPrefEditor(): PrefEditor {
   try {
     const x = JSON.parse(localStorage.getItem(CLAVE_PREF) ?? "null") as Partial<PrefEditor> | null;
@@ -654,7 +673,7 @@ interface Grupo {
   empuje?: boolean;
 }
 /** Las herramientas, como en un estudio: mover (la mano), cortar (la tijera) y elegir lo mejor de cada toma */
-type Herramienta = "mover" | "cortar" | "rango" | "fundido" | "mejor";
+type Herramienta = "mover" | "cortar" | "rango" | "fundido" | "bucle" | "estirar" | "mejor";
 /** Un bloque: `ts`, lo que se mueve con él (la carpeta entera o él solo) */
 interface ComoBloque {
   ts: TomaCancion[];
@@ -727,6 +746,7 @@ export default function VistaPistas({
   deshacer,
   rehacer,
   onUnir,
+  onEstirar,
   onDeshacer,
   onRehacer,
   voces,
@@ -869,6 +889,10 @@ export default function VistaPistas({
   const [pieza, setPieza] = useState<{ id: string; ini: number; fin: number } | null>(null);
   /** El borde que vas sacando o metiendo con un asa (fotogramas; de una toma o de un clip de pista) */
   const [recorte, setRecorte] = useState<{ id: string; lado: "izq" | "der"; d: number } | null>(null);
+  /** Mientras se arrastra el bucle o el estirado de algo: lo que duraría */
+  const [alargue, setAlargue] = useState<{ clave: string; tipo: "bucle" | "estirar"; largo: number } | null>(null);
+  /** Mientras se estira de verdad (puede tardar): por dónde va */
+  const [estirando, setEstirando] = useState<{ clave: string; hecho: number } | null>(null);
   const [editando, setEditando] = useState(false);
   const [nota, setNota] = useState<string | null>(null);
   /** Lo elegido con el Puntero (clips de pistas, tomas sueltas, carpetas): se mueve, se copia y se borra junto */
@@ -1330,7 +1354,7 @@ export default function VistaPistas({
     const [a, b] = x1.inicio <= x2.inicio ? [x1, x2] : [x2, x1];
     const pieza = (x: Fundible) =>
       x.clip
-        ? { inicio: x.inicio, largo: x.largo, lectura: x.clip.lectura, total: totalDe(x.clip.fuente), ...x.f }
+        ? { inicio: x.inicio, largo: x.largo, lectura: x.clip.lectura, semilla: x.clip.semilla, desfase: x.clip.desfase, total: totalDe(x.clip.fuente), ...x.f }
         : { inicio: x.inicio, largo: x.largo, lectura: lecturaDeToma(x.toma!), total: totalDeToma(x.toma!), ...x.f };
     const r = cruzar(pieza(a), pieza(b), largo);
     if (typeof r === "string") return setAviso(r);
@@ -1440,6 +1464,70 @@ export default function VistaPistas({
     );
   };
   /** Los fundidos de lo elegido, con números y su curva (como en el inspector de un estudio) */
+  /** Cuántas vueltas da un clip con bucle y lo que dura cada una */
+  const textoVueltas = (c: ClipPista) => {
+    const S = c.semilla ?? c.largo;
+    return `${(c.largo / S).toFixed(1).replace(".", ",")} vueltas de ${tiempoMs(S / FRECUENCIA)}`;
+  };
+  /** Lo que se puede hacer con el bucle o el estirado de un clip elegido */
+  const inspectorBucle = (c: ClipPista) => {
+    const S = c.semilla;
+    const e = c.estiro;
+    if (!S && !e) return null;
+    const clave = `p:${c.id}`;
+    const separar = () => {
+      const nuevos = vueltasSueltas(c, idClip);
+      void onCambiar({ clips: clips.flatMap((x) => (x.id === c.id ? nuevos : [x])) }).then((m) => {
+        if (m) return setAviso(m);
+        setSel(nuevos.map((x) => `p:${x.id}`));
+        setNota(`Cada vuelta es ya un trozo suelto (${nuevos.length}). Ctrl + Z lo deshace.`);
+      });
+    };
+    const sinBucle = () =>
+      void onCambiar({ clips: clips.map((x) => (x.id === c.id ? clipConBucle(x, (S ?? x.largo) - (x.desfase ?? 0)) : x)) }).then((m) =>
+        m ? setAviso(m) : setNota("Ya no se repite: queda la primera vuelta. Ctrl + Z lo deshace."),
+      );
+    const sinEstirar = () => {
+      if (!e || estirando) return;
+      setEstirando({ clave, hecho: 0 });
+      void onEstirar(clave, Math.round(c.largo / e.factor), e.tono, () => undefined).then((m) => {
+        setEstirando(null);
+        if (m) return setAviso(m);
+        setNota("Como estaba antes de estirarlo. Ctrl + Z lo deshace.");
+      });
+    };
+    return (
+      <div className="vp-bucle-info">
+        {S && (
+          <p>
+            <span aria-hidden="true">↻ </span>Se repite: {textoVueltas(c)}.
+          </p>
+        )}
+        {e && (
+          <p>
+            <span aria-hidden="true">⇔ </span>Estirado ×{e.factor.toFixed(2).replace(".", ",")} de lo que duraba ({e.tono ? "conserva el tono" : "como una cinta"}).
+          </p>
+        )}
+        <div className="vp-pie-botones compacto">
+          {S && (
+            <>
+              <button type="button" className="boton-secundario" onClick={separar} disabled={editando}>
+                Separar las vueltas
+              </button>
+              <button type="button" className="boton-secundario" onClick={sinBucle} disabled={editando}>
+                Quitar el bucle
+              </button>
+            </>
+          )}
+          {e && (
+            <button type="button" className="boton-secundario" onClick={sinEstirar} disabled={editando || !!estirando}>
+              Quitar el estirado
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
   const inspectorFundidos = (clave: string) => {
     const p = fundible(clave);
     if (!p) return null;
@@ -1751,7 +1839,7 @@ export default function VistaPistas({
   const bordeEn = (a: Arrastre, x: number, libre: boolean) => {
     const t = a.clip ? null : tomas.find((y) => y.id === a.id);
     const v = a.clip
-      ? { inicio: a.clip.inicio, lectura: a.clip.lectura, largo: a.clip.largo, total: totalDe(a.clip.fuente) }
+      ? { inicio: a.clip.inicio, lectura: a.clip.lectura, largo: a.clip.largo, total: totalDe(a.clip.fuente), semilla: a.clip.semilla }
       : t
         ? { inicio: t.desde, lectura: lecturaDeToma(t), largo: t.frames, total: totalDeToma(t) }
         : null;
@@ -1775,6 +1863,75 @@ export default function VistaPistas({
     if (conGuia) setGuia(im.guia);
     return Math.max(0, Math.round(f + im.d));
   };
+  /** Cuánto se ha estirado ya un clip (1: nada); las tomas, siempre 1 */
+  const factorDe = (clave: string) => (clave.startsWith("p:") ? (clips.find((c) => `p:${c.id}` === clave)?.estiro?.factor ?? 1) : 1);
+  /** Empieza a arrastrar el final de algo para que se repita (bucle) o para estirarlo */
+  const empezarAlargar = (e: EventoPuntero<HTMLDivElement>, modo: "bucle" | "estirar", clave: string, base: { id: string; carpeta: string | null; toque: Toque; grupo: string }) => {
+    const c = clave.startsWith("p:") ? clips.find((x) => `p:${x.id}` === clave) : null;
+    const t = c ? null : tomas.find((x) => `t:${x.id}` === clave);
+    if (modo === "bucle" && !c) {
+      setAviso("El bucle va en los trozos de las pistas (las filas de arriba). Una toma se repite copiándola: Alt + arrastrar o D.");
+      sinClic.current = true;
+      return;
+    }
+    if (!c && !t) {
+      setAviso("Solo se estiran tomas sueltas: las de una carpeta, no.");
+      sinClic.current = true;
+      return;
+    }
+    if (t && (t.trozos || tomas.some((o) => o.id !== t.id && grupoDeToma(o) === grupoDeToma(t)))) {
+      setAviso("Solo se estiran tomas sueltas: las de una carpeta, no.");
+      sinClic.current = true;
+      return;
+    }
+    if (estirando) return setAviso("Espera a que acabe de estirar lo de antes.");
+    setSel([clave]);
+    empezar(e, { ...base, modo, ids: [], desde0: [], alargar: { clave, inicio: c ? c.inicio : t!.desde, largo: c ? c.largo : t!.frames } });
+  };
+  /** Bucle o estirar: lo que duraría con el puntero en `x` (su final se pega a lo que haya cerca; con Mayús, libre), dentro de sus topes */
+  const largoEn = (a: Arrastre, x: number, libre: boolean) => {
+    const g = a.alargar;
+    if (!g || pxs <= 0) return g?.largo ?? 0;
+    let fin = g.inicio + g.largo + (dxDe(a, x) / pxs) * FRECUENCIA;
+    const im = imantar([fin], libre, new Set([g.clave]));
+    fin += im.d;
+    setGuia(im.guia);
+    const largo = Math.round(fin - g.inicio);
+    if (a.modo === "estirar") {
+      // (hasta la mitad o el doble de lo que duraba antes de estirarlo nunca)
+      const f0 = factorDe(g.clave);
+      return Math.max(Math.ceil((g.largo * ESTIRAR_MIN) / f0), Math.min(Math.floor((g.largo * ESTIRAR_MAX) / f0), largo));
+    }
+    return Math.max(MINIMO_CLIP, Math.min(MAX_BUCLE, largo));
+  };
+  /** Suelta un bucle (el clip se repite hasta ahí) o un estirado (se estira de verdad: puede tardar un poco) */
+  const soltarAlargue = (a: Arrastre, largo: number) => {
+    const g = a.alargar;
+    if (!g || largo === g.largo) return;
+    if (a.modo === "bucle") {
+      const c = clips.find((x) => `p:${x.id}` === g.clave);
+      if (!c) return;
+      const nuevo = clipConBucle(c, largo);
+      void onCambiar(conModo({ clips: clips.map((x) => (x.id === c.id ? nuevo : x)) }, new Set([c.id]))).then((m) => {
+        if (m) return setAviso(m);
+        setNota(nuevo.semilla ? `Se repite: ${textoVueltas(nuevo)}. Ctrl + Z lo deshace.` : "Ya no se repite. Ctrl + Z lo deshace.");
+      });
+      return;
+    }
+    const tono = pref.tono;
+    const f = (largo / g.largo) * factorDe(g.clave);
+    setEstirando({ clave: g.clave, hecho: 0 });
+    setNota(null);
+    void onEstirar(g.clave, largo, tono, (hecho) => setEstirando({ clave: g.clave, hecho })).then((m) => {
+      setEstirando(null);
+      if (m) return setAviso(m);
+      setNota(
+        Math.abs(f - 1) < 0.002
+          ? "Como estaba: sin estirar. Ctrl + Z lo deshace."
+          : `Estirado a ×${f.toFixed(2).replace(".", ",")} de lo que duraba (${tono ? "conserva el tono" : "cambia la velocidad y el tono"}). Ctrl + Z lo deshace.`,
+      );
+    });
+  };
   const mover = (e: EventoPuntero<HTMLDivElement>) => {
     const a = arrastre.current;
     if (!a) return;
@@ -1793,6 +1950,7 @@ export default function VistaPistas({
       setGrupo(g);
     } else if (a.modo === "barrer") setBarrido({ toma: a.id, de: fotogramaEn(a, a.x0), a: fotogramaEn(a, e.clientX) });
     else if (a.modo === "asa" && a.lado) setRecorte({ id: a.clip?.id ?? a.id, lado: a.lado, d: bordeEn(a, e.clientX, e.shiftKey) });
+    else if ((a.modo === "bucle" || a.modo === "estirar") && a.alargar) setAlargue({ clave: a.alargar.clave, tipo: a.modo, largo: largoEn(a, e.clientX, e.shiftKey) });
     else if (a.modo === "trozo" && a.trozo) setArrastreTrozo({ id: a.id, ...a.trozo, d: pasoTrozo(a, e.clientX) });
     else if (a.modo === "fundido") setFundidoVivo(fundidoEn(a, e.clientX));
     else setMovida({ ids: a.ids, dx, minimo: Math.min(...a.desde0) });
@@ -1812,8 +1970,14 @@ export default function VistaPistas({
     setMovida(null);
     setBarrido(null);
     setRecorte(null);
+    setAlargue(null);
     setArrastreTrozo(null);
     if (!a) return;
+    if (a.modo === "bucle" || a.modo === "estirar") {
+      sinClic.current = true;
+      if (a.movido) soltarAlargue(a, largoEn(a, e.clientX, e.shiftKey));
+      return;
+    }
     if (a.modo === "grupo" && a.movido) {
       if (g) soltarGrupo(g);
       return;
@@ -1962,6 +2126,7 @@ export default function VistaPistas({
     setMovida(null);
     setBarrido(null);
     setRecorte(null);
+    setAlargue(null);
     setRect(null);
     const g = gestoRango.current;
     gestoRango.current = null;
@@ -2103,12 +2268,15 @@ export default function VistaPistas({
     const clave = claveDe(t0, o);
     const izq = (desdeDe(t) / FRECUENCIA) * pxs;
     const copiando = grupo?.copia && grupo.claves.includes(clave);
+    // (estirándola: lo que duraría y, mientras se estira de verdad, por dónde va)
+    const al = alargue?.clave === clave && alargue.tipo === "estirar" ? alargue : null;
+    const est = estirando?.clave === clave ? estirando : null;
     return (
       <Fragment key={t0.id}>
         {copiando && <div className="vp-sombra" style={{ left: izq, width: Math.max(4, (t.frames / FRECUENCIA) * pxs) }} aria-hidden="true" />}
         <div
           className={`vp-bloque${o.clase ?? ""}${t.aparte ? " aparte" : ""}${t.silencio ? " callada" : ""}${elegida?.id === t.id && elegida.carpeta === o.carpeta ? " elegida" : ""}${movida?.ids.includes(t.id) ? " moviendo" : ""}${claseArrastre(clave)}`}
-          style={{ left: izq, width: Math.max(4, (t.frames / FRECUENCIA) * pxs), "--izq": `${izq}px`, ...estiloArrastre(clave) } as CSSProperties}
+          style={{ left: izq, width: Math.max(4, ((al ? al.largo : t.frames) / FRECUENCIA) * pxs), "--izq": `${izq}px`, ...estiloArrastre(clave) } as CSSProperties}
           data-unidad={clave}
           onPointerDown={(e) => {
             // En un asa (o una esquina de abajo), se recorta ese borde. Con la tijera, se corta donde tocas.
@@ -2122,6 +2290,9 @@ export default function VistaPistas({
             const trozo = agarrada ?? (!o.carpeta && piezaSel?.id === t.id && en >= piezaSel.ini && en < piezaSel.fin ? { ini: piezaSel.ini, fin: piezaSel.fin } : undefined);
             const base = { id: t.id, grupo: grupoDeToma(t), toque: o.toque };
             const fdo = (e.target as HTMLElement).dataset.fundido;
+            // (Bucle y Estirar: la herramienta, o Alt en la esquina de abajo a la derecha para estirar)
+            if (herramienta === "bucle" || herramienta === "estirar") return empezarAlargar(e, herramienta, o.carpeta ? `c:${o.carpeta}` : clave, { ...base, carpeta: null });
+            if (lado === "der" && e.altKey && !o.carpeta) return empezarAlargar(e, "estirar", clave, { ...base, carpeta: null });
             if ((fdo === "fe" || fdo === "fs") && !o.carpeta) return empezar(e, { ...base, carpeta: null, modo: "fundido", ids: [t.id], desde0: [t.desde], fundido: { lado: fdo, clave } });
             if (herramienta === "fundido") return empezarFundido(e, o.carpeta ? `c:${o.carpeta}` : clave, { ...base, carpeta: null, ids: [t.id], desde0: [t.desde] });
             // (con la mano y la zona de rango puesta: en la mitad de abajo, lejos de las esquinas, se marca un rango)
@@ -2170,6 +2341,15 @@ export default function VistaPistas({
           <span className="vp-bloque-nombre">{o.rotulo}</span>
           {o.cuenta && <span className="vp-cuenta">{o.cuenta}</span>}
           {grupo?.clave === clave && <span className="vp-desplazado">{textoDesplazado(grupo)}</span>}
+          {al && (
+            <>
+              <span className="vp-estirado-vivo" aria-hidden="true" />
+              <span className="vp-desplazado">
+                ×{(al.largo / t0.frames).toFixed(2).replace(".", ",")} · dura {tiempoMs(al.largo / FRECUENCIA)}
+              </span>
+            </>
+          )}
+          {est && <span className="vp-desplazado">Estirando… {Math.round(est.hecho * 100)} %</span>}
           {!o.carpeta && !t.trozos && (
             <>
               {(t.cortes ?? []).map((c) => (
@@ -2218,12 +2398,17 @@ export default function VistaPistas({
   const nombreFuente = (f: number) => (f >= PISTAS.length ? "Unido" : (pistas.find((p) => p.id === PISTAS[f]?.id)?.nombre ?? PISTAS[f]?.nombre ?? "Pista"));
   /** Un clip de una pista en su fila: se elige, se mueve (con Alt, se copia), se recorta por sus esquinas y se corta con la tijera */
   const clipVista = (c0: ClipPista) => {
-    const c = recorte?.id === c0.id ? clipRecortado(c0, recorte.lado, recorte.d, totalDe(c0.fuente)) : c0;
     const clave = `p:${c0.id}`;
+    // (mientras se arrastra: recortado, con su bucle hasta donde va, o lo que duraría estirado)
+    const al = alargue?.clave === clave ? alargue : null;
+    const c = recorte?.id === c0.id ? clipRecortado(c0, recorte.lado, recorte.d, totalDe(c0.fuente)) : al?.tipo === "bucle" ? clipConBucle(c0, al.largo) : c0;
     const izq = (c.inicio / FRECUENCIA) * pxs;
-    const ancho = Math.max(3, (c.largo / FRECUENCIA) * pxs);
+    const ancho = Math.max(3, ((al?.tipo === "estirar" ? al.largo : c.largo) / FRECUENCIA) * pxs);
     const o = ondasFuentes[c.fuente];
-    const nombreC = nombreFuente(c.fuente);
+    const nombreC = nombreFuente(c.estiro ? c.estiro.fuente : c.fuente);
+    const est = estirando?.clave === clave ? estirando : null;
+    // Con bucle: cada vuelta con su onda (las que se ven) y una raya donde empieza cada una
+    const vueltas = c.semilla ? vueltasDe(c).filter((v) => (v.inicio + v.largo) / FRECUENCIA >= verIni && v.inicio / FRECUENCIA <= verFin) : null;
     return (
       <Fragment key={c0.id}>
         {grupo?.copia && grupo.claves.includes(clave) && <div className="vp-sombra" style={{ left: izq, width: ancho }} aria-hidden="true" />}
@@ -2236,12 +2421,17 @@ export default function VistaPistas({
           aria-pressed={sel.includes(clave)}
           onPointerDown={(e) => {
             if (herramienta === "rango" || (e.ctrlKey && e.pointerType === "mouse")) return;
-            const lado = (e.target as HTMLElement).dataset.lado;
+            const dato = (e.target as HTMLElement).dataset;
+            const lado = dato.lado;
             const base = { id: c0.id, carpeta: null, toque: "clip" as const, grupo: "" };
-            const fdo = (e.target as HTMLElement).dataset.fundido;
+            const fdo = dato.fundido;
+            // (primero la herramienta que tengas; con la mano, las asas: Alt + la de salida, bucle; Alt + la esquina de abajo a la derecha, estirar)
+            if (herramienta === "bucle" || herramienta === "estirar") return empezarAlargar(e, herramienta, clave, base);
+            if (herramienta === "fundido") return empezarFundido(e, clave, { ...base, ids: [], desde0: [] });
+            if (dato.bucle !== undefined || (fdo === "fs" && e.altKey)) return empezarAlargar(e, "bucle", clave, base);
+            if (lado === "der" && e.altKey) return empezarAlargar(e, "estirar", clave, base);
             if (fdo === "fe" || fdo === "fs") return empezar(e, { ...base, modo: "fundido", ids: [], desde0: [], fundido: { lado: fdo, clave } });
             if (lado === "izq" || lado === "der") return empezar(e, { ...base, modo: "asa", lado, ids: [], desde0: [], clip: c0 });
-            if (herramienta === "fundido") return empezarFundido(e, clave, { ...base, ids: [], desde0: [] });
             if (herramienta === "mover" && pref.zonaRango && !e.shiftKey && e.clientY - e.currentTarget.getBoundingClientRect().top > e.currentTarget.getBoundingClientRect().height / 2)
               return empezarRango(e, "nuevo");
             if (herramienta === "cortar") return empezar(e, { ...base, modo: "cortar", ids: [], desde0: [], clip: c0, copia: e.altKey });
@@ -2257,11 +2447,40 @@ export default function VistaPistas({
           onPointerCancel={cancelar}
           onLostPointerCapture={() => arrastre.current && cancelar()}
         >
-          <span className="vp-region-nombre">{nombreC}</span>
-          {o && <Onda ondas={o} pxs={pxs} desde={c.inicio / FRECUENCIA} lectura={c.lectura / FRECUENCIA} largo={c.largo / FRECUENCIA} ini={verIni} fin={verFin} />}
+          <span className="vp-region-nombre">
+            {c.semilla && <span aria-hidden="true">↻ </span>}
+            {nombreC}
+            {c.estiro && <span className="vp-region-marca"> ×{c.estiro.factor.toFixed(2).replace(".", ",")}</span>}
+          </span>
+          {o &&
+            (vueltas ? (
+              vueltas.map((v, i) => (
+                <div
+                  key={v.inicio}
+                  className={`vp-vuelta${v.inicio > c.inicio ? " sigue" : ""}`}
+                  style={{ left: ((v.inicio - c.inicio) / FRECUENCIA) * pxs, width: (v.largo / FRECUENCIA) * pxs }}
+                  aria-hidden="true"
+                >
+                  {i < 64 && <Onda ondas={o} pxs={pxs} desde={v.inicio / FRECUENCIA} lectura={v.lectura / FRECUENCIA} largo={v.largo / FRECUENCIA} ini={verIni} fin={verFin} />}
+                </div>
+              ))
+            ) : (
+              <Onda ondas={o} pxs={pxs} desde={c.inicio / FRECUENCIA} lectura={c.lectura / FRECUENCIA} largo={c.largo / FRECUENCIA} ini={verIni} fin={verFin} />
+            ))}
           {grupo?.clave === clave && <span className="vp-desplazado">{textoDesplazado(grupo)}</span>}
           {recorte?.id === c0.id && <span className="vp-desplazado">Dura {tiempoMs(c.largo / FRECUENCIA)}</span>}
+          {al?.tipo === "bucle" && <span className="vp-desplazado">{c.semilla ? textoVueltas(c) : `Sin repetir · ${tiempoMs(c.largo / FRECUENCIA)}`}</span>}
+          {al?.tipo === "estirar" && (
+            <>
+              <span className="vp-estirado-vivo" aria-hidden="true" />
+              <span className="vp-desplazado">
+                ×{((al.largo / c0.largo) * (c0.estiro?.factor ?? 1)).toFixed(2).replace(".", ",")} · dura {tiempoMs(al.largo / FRECUENCIA)}
+              </span>
+            </>
+          )}
+          {est && <span className="vp-desplazado">Estirando… {Math.round(est.hecho * 100)} %</span>}
           {capaFundidos(clave, c.largo, c)}
+          {herramienta === "mover" && !pref.zonaFundido && <span className="vp-asa-bucle" data-bucle="" title="Arrastra para que se repita (bucle)" aria-hidden="true" />}
           <span className="vp-esquina izq" data-lado="izq" title="Arrastra para recortar o recuperar el principio" aria-hidden="true" />
           <span className="vp-esquina der" data-lado="der" title="Arrastra para recortar o recuperar el final" aria-hidden="true" />
         </div>
@@ -2880,6 +3099,8 @@ export default function VistaPistas({
       } else if (e.key === "1") setHerramienta("mover");
       else if (e.key === "2") setHerramienta("cortar");
       else if (e.key === "4") setHerramienta("fundido");
+      else if (e.key === "5") setHerramienta("bucle");
+      else if (e.key === "6") setHerramienta("estirar");
       else if (k === "g") {
         e.preventDefault();
         ponerPref({ imanActivo: !pref.imanActivo });
@@ -2904,7 +3125,7 @@ export default function VistaPistas({
   }, []);
 
   // Arrastrando cerca de un borde de la vista, la vista se desplaza sola (y lo arrastrado sigue al puntero)
-  const arrastrando = !!grupo || !!recorte || marcando;
+  const arrastrando = !!grupo || !!recorte || !!alargue || marcando;
   const alDesplazar = useRef<() => void>(() => undefined);
   useEffect(() => {
     alDesplazar.current = () => {
@@ -2917,6 +3138,7 @@ export default function VistaPistas({
         grupoAhora.current = g;
         setGrupo(g);
       } else if (a.modo === "asa" && a.lado) setRecorte({ id: a.clip?.id ?? a.id, lado: a.lado, d: bordeEn(a, p.x, p.libre) });
+      else if ((a.modo === "bucle" || a.modo === "estirar") && a.alargar) setAlargue({ clave: a.alargar.clave, tipo: a.modo, largo: largoEn(a, p.x, p.libre) });
     };
   });
   useEffect(() => {
@@ -2941,7 +3163,12 @@ export default function VistaPistas({
   const verSeleccion = elegidas.length > 1 || (elegidas.length === 1 && !!elegidas[0].clip);
 
   return (
-    <div className={`vp${tomaNotas ? " con-notas" : ""}${conAlt ? " con-alt" : ""}${grupo ? " arrastrando" : ""}`} role="dialog" aria-modal="true" aria-label={`Vista de pistas de ${nombre}`}>
+    <div
+      className={`vp${tomaNotas ? " con-notas" : ""}${conAlt ? " con-alt" : ""}${grupo ? " arrastrando" : ""}${herramienta === "bucle" || herramienta === "estirar" ? ` herr-${herramienta}` : ""}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Vista de pistas de ${nombre}`}
+    >
       <header className="vp-cabecera vp-control">
         <button type="button" className="boton-texto vp-listo" onClick={onCerrar}>
           Listo
@@ -3063,6 +3290,8 @@ export default function VistaPistas({
               { h: "cortar", icono: "✂", nombre: "Cortar", ayuda: "Toca donde quieras cortar (con Alt, en trozos iguales). Tecla 2" },
               { h: "rango", icono: "⇹", nombre: "Rango", ayuda: "Arrastra para marcar un trozo de tiempo en una o varias filas (o Ctrl + arrastrar con cualquier herramienta). Tecla 3" },
               { h: "fundido", icono: "◢", nombre: "Fundido", ayuda: "Arrastra desde un borde: fundido de entrada o de salida; junto al de al lado, fundido cruzado. Alt + clic lo quita. Tecla 4" },
+              { h: "bucle", icono: "↻", nombre: "Bucle", ayuda: "Arrastra un trozo de pista hacia la derecha para que se repita (hacia la izquierda, quitas vueltas). Tecla 5" },
+              { h: "estirar", icono: "⇔", nombre: "Estirar", ayuda: "Arrastra un trozo de pista o una toma suelta para que dure más o menos: el sonido se estira de verdad. Tecla 6" },
               { h: "mejor", icono: "★", nombre: "Lo mejor", ayuda: "En una carpeta abierta, pasa el dedo por los trozos buenos de cada toma" },
             ] as const
           ).map((x) => (
@@ -3083,7 +3312,11 @@ export default function VistaPistas({
                         ? "⇹ Rango: arrastra sobre una o varias filas para marcar un trozo de tiempo. Luego: Supr lo borra, Mayús + Supr cierra el hueco, arrastra su franja para moverlo (con Alt, copiarlo)."
                         : x.h === "fundido"
                           ? "◢ Fundido: en la mitad izquierda de un trozo, arrastra para el fundido de entrada; en la derecha, el de salida. Junto al trozo de al lado, un fundido cruzado. Alt + clic lo quita."
-                          : "★ Lo mejor: abre una carpeta y pasa el dedo por los trozos buenos de cada toma; toca uno iluminado para quitarlo.",
+                          : x.h === "bucle"
+                            ? "↻ Bucle: arrastra un trozo de pista hacia la derecha y lo que se ve se repite, vuelta tras vuelta (la última puede quedar a medias). Hacia la izquierda quitas vueltas."
+                            : x.h === "estirar"
+                              ? `⇔ Estirar: arrastra un trozo de pista o una toma suelta para que dure más o menos (de la mitad al doble). El sonido se estira de verdad, ${pref.tono ? "conservando el tono" : "cambiando la velocidad y el tono, como una cinta"} (se cambia en ⚙).`
+                              : "★ Lo mejor: abre una carpeta y pasa el dedo por los trozos buenos de cada toma; toca uno iluminado para quitarlo.",
                 );
               }}
             >
@@ -3184,10 +3417,20 @@ export default function VistaPistas({
               <fieldset>
                 <legend>Con la mano (✋)</legend>
                 <label>
-                  <input type="checkbox" checked={pref.zonaFundido} onChange={(e) => ponerPref({ zonaFundido: e.target.checked })} /> Asas de fundido en las esquinas de arriba
+                  <input type="checkbox" checked={pref.zonaFundido} onChange={(e) => ponerPref({ zonaFundido: e.target.checked })} /> Asas de fundido en las esquinas de arriba (sin ellas, la de arriba
+                  a la derecha es la del bucle)
                 </label>
                 <label>
                   <input type="checkbox" checked={pref.zonaRango} onChange={(e) => ponerPref({ zonaRango: e.target.checked })} /> La mitad de abajo de un trozo marca un rango
+                </label>
+              </fieldset>
+              <fieldset>
+                <legend>Al estirar (⇔)</legend>
+                <label>
+                  <input type="radio" name="vp-tono" checked={pref.tono} onChange={() => ponerPref({ tono: true })} /> Conserva el tono: cambia lo que dura, la nota no
+                </label>
+                <label>
+                  <input type="radio" name="vp-tono" checked={!pref.tono} onChange={() => ponerPref({ tono: false })} /> Cambia la velocidad y el tono, como una cinta
                 </label>
               </fieldset>
               <button type="button" className="boton-secundario" onClick={() => setVerAjustes(false)}>
@@ -3615,6 +3858,7 @@ export default function VistaPistas({
               </button>
             </div>
             {elegidas.length === 1 && inspectorFundidos(elegidas[0].clave)}
+            {elegidas.length === 1 && elegidas[0].clip && inspectorBucle(elegidas[0].clip)}
             <p className="vp-ayuda">
               {nota ??
                 "Arrastra para moverlo, también a otra fila; con Alt, sale una copia. Las esquinas de abajo recortan o recuperan; las de arriba, fundidos. Mayús + clic elige más; las flechas lo empujan 10 ms; S corta en la línea, D duplica, J une; Ctrl + Z deshace."}

@@ -214,7 +214,13 @@ export async function limpiarAudiosSueltos(id: string): Promise<number> {
     // números de los demás no cambien)
     const lista = cancion.fuentesClips ?? [];
     if (lista.some(Boolean)) {
-      const enUso = new Set((cancion.clipsPistas ?? []).map((c) => c.fuente - PISTAS.length).filter((i) => i >= 0));
+      // (también el sonido de antes de un clip estirado: con él se quita el estirado o se vuelve a estirar)
+      const enUso = new Set(
+        (cancion.clipsPistas ?? [])
+          .flatMap((c) => [c.fuente, c.estiro?.fuente ?? -1])
+          .map((f) => f - PISTAS.length)
+          .filter((i) => i >= 0),
+      );
       const nueva = lista.map((clave, i) => (clave && !enUso.has(i) ? null : clave));
       nueva.forEach((clave, i) => {
         if (!clave && lista[i]) {

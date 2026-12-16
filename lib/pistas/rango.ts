@@ -11,7 +11,7 @@
 // entera); una toma suelta que cruza un borde se parte en dos tomas del mismo archivo; una carpeta o
 // «Lo mejor» que cruza un borde no se puede partir (se dice por qué).
 
-import { sinFundidos } from "./fundidos";
+import { desdeDentro, normalizarBucle, sinFundidos } from "./fundidos";
 import { grupoDeToma, lecturaDeToma, totalDeToma, vozDe, type ClipPista, type TomaCancion } from "./tipos";
 
 /** Lo más corto que deja la tijera (≈1,5 ms): cortar justo en un borde no crea trozos vacíos */
@@ -30,10 +30,8 @@ export function partirClip(c: ClipPista, en: number, idDerecha: string): [ClipPi
   const k = Math.round(en - c.inicio);
   if (k < MIN_TROZO || c.largo - k < MIN_TROZO) return null;
   // (el fundido de entrada se queda en el de la izquierda y el de salida en el de la derecha)
-  return [
-    { ...sinFundidos(c, "fs"), largo: k },
-    { ...sinFundidos(c, "fe"), id: idDerecha, inicio: c.inicio + k, lectura: c.lectura + k, largo: c.largo - k },
-  ];
+  // (con bucle, la de la derecha sigue en la vuelta en que se cortó, leyendo justo donde iba)
+  return [normalizarBucle({ ...sinFundidos(c, "fs"), largo: k }), { ...desdeDentro(sinFundidos(c, "fe"), k), id: idDerecha }];
 }
 
 /** Parte en `en` los clips que lo cruzan y cumplen `cual`; devuelve la lista nueva y cuántos se partieron */
@@ -255,6 +253,8 @@ export function copiaDeToma(t: TomaCancion, d: number, id: string, creada: numbe
  */
 export function juntarClips(cs: ClipPista[]): ClipPista | null {
   if (cs.length < 2) return null;
+  // (los que tienen bucle no: se unen mezclando, como los de sonidos distintos)
+  if (cs.some((c) => c.semilla)) return null;
   const o = [...cs].sort((a, b) => a.inicio - b.inicio);
   const desfase = o[0].inicio - o[0].lectura;
   let fin = o[0].inicio + o[0].largo;

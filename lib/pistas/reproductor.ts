@@ -301,7 +301,7 @@ export class Reproductor {
 
   // ---------- Los clips de las pistas (lib/pistas/clips) ----------
   /** Lo que suena en cada fila (orden de PISTAS): sus clips; null, cada pista entera en su fila */
-  ponerClips(porFila: ({ inicio: number; lectura: number; largo: number; fuente: number; pi?: boolean; pd?: boolean } & Fundidos)[][] | null) {
+  ponerClips(porFila: ({ inicio: number; lectura: number; largo: number; fuente: number; pi?: boolean; pd?: boolean; semilla?: number; desfase?: number } & Fundidos)[][] | null) {
     this.nodo?.port.postMessage({ tipo: "clips", lista: porFila });
   }
 
@@ -312,7 +312,11 @@ export class Reproductor {
   }
 
   /** Une unos clips de una fila en un sonido nuevo, tal cual suenan (lo hace el hilo de audio, que tiene las pistas) */
-  unirClips(clips: { inicio: number; lectura: number; largo: number; fuente: number; pi?: boolean; pd?: boolean }[], ini: number, frames: number): Promise<Int16Array> {
+  unirClips(
+    clips: ({ inicio: number; lectura: number; largo: number; fuente: number; pi?: boolean; pd?: boolean; semilla?: number; desfase?: number } & Fundidos)[],
+    ini: number,
+    frames: number,
+  ): Promise<Int16Array> {
     const nodo = this.nodo;
     if (!nodo) return Promise.reject(new Error("Las pistas aún no están listas."));
     const id = ++this.nUnion;

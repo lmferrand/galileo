@@ -7,6 +7,10 @@
 //   contrario (un fundido cruzado); sin fundido, el de debajo se va en 5 ms para que no chasquee. Si el de
 //   debajo ya acaba con su propio fundido mientras el de encima entra, se va solo con el suyo.
 // - Con «suenan los dos» (Cancion.juntos), nadie tapa a nadie: se suman, cada uno con sus fundidos.
+// - Un clip con bucle (ClipPista.semilla) repite lo que se repite hasta su largo. En cada unión de una vuelta con
+//   la siguiente, los últimos 5 ms de la vuelta se cruzan con el sonido de justo antes de lo que se repite (que
+//   sigue sin costura en el principio de la vuelta nueva); si no hay sonido antes, la vuelta se apaga en 5 ms y
+//   la siguiente entra en otros 5 ms. Los fundidos del clip son los de su principio y su final, no los de cada vuelta.
 
 import { FRECUENCIA } from "./tipos";
 
@@ -102,10 +106,111 @@ export function tapaEntre(o: Pieza, a: number, b: number): boolean {
   return a >= o.inicio + Math.max(fe, BORDE_PISADA) && b < o.inicio + o.largo - Math.max(fs, BORDE_PISADA);
 }
 
+// ---- Bucle: un clip que repite lo que se repite (su semilla) ----
+
+/** Lo que dura la unión entre dos vueltas de un bucle (5 ms), al escuchar, al unir y al exportar */
+export const UNION_BUCLE = BORDE_PISADA;
+
+/** Lo que hace falta para leer un clip (con bucle o sin él) */
+export interface Lectura {
+  inicio: number;
+  lectura: number;
+  largo: number;
+  semilla?: number;
+  desfase?: number;
+}
+
+/** Lo que dura lo que se repite (0: no tiene bucle) */
+export const semillaDe = (c: Pick<Lectura, "semilla">) => (c.semilla && c.semilla > 0 ? Math.round(c.semilla) : 0);
+
+/** Dónde lee de su sonido el fotograma q del clip (sin contar las uniones de un bucle) */
+export function leeEn(c: Lectura, q: number): number {
+  const S = semillaDe(c);
+  return S ? c.lectura + (((((c.desfase ?? 0) + q) % S) + S) % S) : c.lectura + q;
+}
+
+/** El primer fotograma de su sonido que se oye y, si el sonido sigue sin costura después del último, el siguiente (NaN si acaba en una unión de su bucle) */
+export const primeroQueLee = (c: Lectura) => leeEn(c, 0);
+export function siguienteAlFinal(c: Lectura): number {
+  const S = semillaDe(c);
+  if (!S) return c.lectura + c.largo;
+  const r = ((c.desfase ?? 0) + c.largo) % S;
+  return r === 0 ? NaN : c.lectura + r;
+}
+
+/** Lo que suena en un fotograma de un bucle: dónde lee (a) y cuánto (wa) y, cerca de una unión, el sonido de justo antes de lo que se repite (b, wb; b < 0: nada) */
+const LEIDO = { a: 0, wa: 1, b: -1, wb: 0 };
+export function leerEnBucle(c: Lectura, q: number): typeof LEIDO {
+  const S = semillaDe(c);
+  const r = ((((c.desfase ?? 0) + q) % S) + S) % S;
+  LEIDO.a = c.lectura + r;
+  LEIDO.wa = 1;
+  LEIDO.b = -1;
+  LEIDO.wb = 0;
+  const falta = S - r;
+  if (falta <= UNION_BUCLE && q + falta < c.largo) {
+    // (se acerca la unión con la vuelta siguiente)
+    const x = (UNION_BUCLE - falta + 1) / (UNION_BUCLE + 1);
+    if (c.lectura >= UNION_BUCLE) {
+      LEIDO.b = c.lectura - falta;
+      LEIDO.wa = Math.cos((x * Math.PI) / 2);
+      LEIDO.wb = Math.sin((x * Math.PI) / 2);
+    } else LEIDO.wa = falta / (UNION_BUCLE + 1);
+  } else if (r < UNION_BUCLE && q > r && c.lectura < UNION_BUCLE) LEIDO.wa = (r + 1) / (UNION_BUCLE + 1);
+  return LEIDO;
+}
+
+/** El clip, con su bucle en orden: el desfase dentro de lo que se repite y, si ya no da ni una vuelta, sin bucle (lee seguido) */
+export function normalizarBucle<T extends Lectura>(c: T): T {
+  const S = semillaDe(c);
+  if (!S) {
+    if (c.semilla === undefined && c.desfase === undefined) return c;
+    const r = { ...c };
+    delete r.semilla;
+    delete r.desfase;
+    return r;
+  }
+  const dz = ((Math.round(c.desfase ?? 0) % S) + S) % S;
+  if (dz + c.largo <= S) {
+    const r = { ...c, lectura: c.lectura + dz };
+    delete r.semilla;
+    delete r.desfase;
+    return r;
+  }
+  const r: T = { ...c, semilla: S, desfase: dz };
+  if (!dz) delete r.desfase;
+  return r;
+}
+
+/** El clip empezando `k` fotogramas después (k < 0: antes), leyendo lo que toca (con bucle, sigue en su vuelta) */
+export function desdeDentro<T extends Lectura>(c: T, k: number): T {
+  if (!k) return c;
+  const S = semillaDe(c);
+  if (S) return normalizarBucle({ ...c, inicio: c.inicio + k, largo: c.largo - k, desfase: (c.desfase ?? 0) + k });
+  return { ...c, inicio: c.inicio + k, lectura: c.lectura + k, largo: c.largo - k };
+}
+
+/** Cada vuelta de un clip (con bucle; sin él, una sola): dónde empieza en la canción, desde dónde lee y cuánto dura */
+export function vueltasDe(c: Lectura, max = 4000): { inicio: number; lectura: number; largo: number }[] {
+  const S = semillaDe(c);
+  if (!S) return [{ inicio: c.inicio, lectura: c.lectura, largo: c.largo }];
+  const r: { inicio: number; lectura: number; largo: number }[] = [];
+  for (let q = 0; q < c.largo && r.length < max;) {
+    const k = leeEn(c, q) - c.lectura;
+    const n = Math.min(S - k, c.largo - q);
+    r.push({ inicio: c.inicio + q, lectura: c.lectura + k, largo: n });
+    q += n;
+  }
+  return r;
+}
+
 /** Un trozo que se suma: su sonido (Int16 estéreo intercalado), desde dónde lo lee y sus bordes cortados */
 export interface PiezaConSonido extends Pieza {
   datos: Int16Array | null | undefined;
   lectura: number;
+  /** Con bucle (ClipPista.semilla y desfase) */
+  semilla?: number;
+  desfase?: number;
   /** ¿Lleva el fundido corto de 5 ms al entrar o al salir? (un borde cortado, que no sigue en otro clip) */
   entra?: boolean;
   sale?: boolean;
@@ -123,7 +228,8 @@ export function sumarPieza(L: Float32Array, R: Float32Array, c: PiezaConSonido, 
   const { fe, fs } = fundidosDe(c);
   const entra = !!c.entra && fe === 0;
   const sale = !!c.sale && fs === 0;
-  const hasta = Math.min(c.largo, total - c.lectura, n - c.inicio);
+  const S = semillaDe(c);
+  const hasta = S ? Math.min(c.largo, n - c.inicio) : Math.min(c.largo, total - c.lectura, n - c.inicio);
   const kl = gl / 32768;
   const kr = gr / 32768;
   for (let q = Math.max(0, desde - c.inicio); q < hasta; q++) {
@@ -134,6 +240,20 @@ export function sumarPieza(L: Float32Array, R: Float32Array, c: PiezaConSonido, 
     if (fe || fs) e *= propia(c, p);
     for (let j = 0; j < encima.length && e > 0; j++) e *= deja(c, encima[j], p);
     if (e <= 0) continue;
+    if (S) {
+      // (con bucle: la vuelta en que va y, cerca de una unión, el cruce con el sonido de antes de lo que se repite)
+      const l = leerEnBucle(c, q);
+      if (l.a >= total) continue;
+      let vl = d[l.a * 2] * l.wa;
+      let vr = d[l.a * 2 + 1] * l.wa;
+      if (l.b >= 0) {
+        vl += d[l.b * 2] * l.wb;
+        vr += d[l.b * 2 + 1] * l.wb;
+      }
+      L[p - desde] += vl * kl * e;
+      R[p - desde] += vr * kr * e;
+      continue;
+    }
     const a = (c.lectura + q) * 2;
     L[p - desde] += d[a] * kl * e;
     R[p - desde] += d[a + 1] * kr * e;
@@ -145,7 +265,7 @@ export function sumarPieza(L: Float32Array, R: Float32Array, c: PiezaConSonido, 
  * fotogramas: cada uno se alarga hacia el otro lo que haga falta (sacando sonido que tenía escondido, hasta
  * donde haya) y los dos se cruzan con igual potencia. Devuelve los dos nuevos o un motivo.
  */
-export function cruzar<T extends Pieza & { lectura: number; total: number }>(a: T, b: T, largo: number): [T, T] | string {
+export function cruzar<T extends Pieza & Lectura & { total: number }>(a: T, b: T, largo: number): [T, T] | string {
   if (b.inicio < a.inicio) return cruzar(b, a, largo);
   const ya = a.inicio + a.largo - b.inicio;
   if (ya < -Math.round(FRECUENCIA * 0.05)) return "Para cruzarlos, tienen que estar seguidos (o pisarse).";
@@ -153,15 +273,16 @@ export function cruzar<T extends Pieza & { lectura: number; total: number }>(a: 
   const quiero = Math.max(BORDE_PISADA, Math.round(largo));
   const falta = Math.max(0, quiero - ya);
   // (mitad y mitad; si a uno no le queda sonido escondido, el otro pone el resto)
-  const libreA = Math.max(0, a.total - a.lectura - a.largo);
-  const libreB = Math.max(0, Math.min(b.lectura, b.inicio));
+  // (con bucle, sigue dando vueltas: no se le acaba el sonido)
+  const libreA = semillaDe(a) ? Infinity : Math.max(0, a.total - a.lectura - a.largo);
+  const libreB = Math.max(0, semillaDe(b) ? b.inicio : Math.min(b.lectura, b.inicio));
   let ea = Math.min(libreA, Math.ceil(falta / 2));
   const eb = Math.min(libreB, falta - ea);
   ea = Math.min(libreA, falta - eb);
   const solape = ya + ea + eb;
   if (solape < BORDE_PISADA) return "No queda sonido escondido en sus bordes para cruzarlos: recorta un poco uno de los dos y vuelve a probar.";
   const na: T = { ...a, largo: a.largo + ea, fs: solape, cs: "potencia" };
-  const nb: T = { ...b, inicio: b.inicio - eb, lectura: b.lectura - eb, largo: b.largo + eb, fe: solape, ce: "potencia" };
+  const nb: T = { ...desdeDentro(b, -eb), fe: solape, ce: "potencia" };
   return [na, nb];
 }
 

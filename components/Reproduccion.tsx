@@ -10,8 +10,9 @@ import EstudioMesa from "./EstudioMesa";
 import type { PistasMesa } from "./ConsolaMesa";
 import { useHorizontal } from "@/lib/horizontal";
 import { actualizarCancion, borrarTomaCancion, guardarSonidoUnido, guardarTomaCancion, leerCancion, leerSonidoUnido, limpiarAudiosSueltos, renombrarCancion } from "@/lib/pistas/almacen";
-import { clipsDeCancion, clipsPorFila, idClip, largoConClips, sonDeFabrica, tomaRecortada } from "@/lib/pistas/clips";
-import { encimaDe, sumarPieza, type Fundidos } from "@/lib/pistas/fundidos";
+import { clipsDeCancion, clipsPorFila, idClip, largoConClips, MINIMO_CLIP, sonDeFabrica, tomaRecortada } from "@/lib/pistas/clips";
+import { ESTIRAR_MAX, ESTIRAR_MIN, estirarSonido, MARGEN_ESTIRAR } from "@/lib/pistas/estirar";
+import { encimaDe, normalizarBucle, sumarPieza, type Fundidos } from "@/lib/pistas/fundidos";
 import { crearWav, leerWav } from "@/lib/pistas/wav";
 import { afinarVoz, analizarVoz, nombreAfinada, tonalidadDe, type Analisis, type Tonalidad } from "@/lib/pistas/afinarVoz";
 import { alturas, cambiarNotas, notasDeVoz, type NotaVoz } from "@/lib/pistas/notasVoz";
@@ -1070,7 +1071,16 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
           const g = gananciaDeToma(orden[i]);
           if (!g) continue;
           const d = await fuenteDe(orden[i]);
-          sumarPieza(L, R, { ...piezas[i], datos: d, lectura: 0 }, encima[i].map((k) => piezas[k]), g, g, 0, ini);
+          sumarPieza(
+            L,
+            R,
+            { ...piezas[i], datos: d, lectura: 0 },
+            encima[i].map((k) => piezas[k]),
+            g,
+            g,
+            0,
+            ini,
+          );
         }
       } catch (e) {
         return motivoDe(e, "No se ha podido leer esa toma.");
@@ -1106,6 +1116,108 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       fuentesTomas.current.set(`${id}:${fuenteDeToma(ficha)}`, datos);
       apuntarPaso(antes);
       await sincronizarTomas([...tomasAhora.current.filter((t) => !ids.has(t.id)), ficha]);
+      return null;
+    });
+
+  /**
+   * Estira (o encoge) un clip de pista o una toma suelta hasta `largo` fotogramas, cambiando su sonido de verdad
+   * (lib/pistas/estirar): conservando el tono o, si no, como una cinta. Un clip se estira siempre desde su
+   * sonido de antes de estirar (Estiro), así no pierde calidad al estirarlo varias veces; estirarlo a lo que
+   * duraba lo deja como estaba. Con bucle, se estira lo que se repite. Un solo paso para deshacer.
+   */
+  const estirarAqui = (clave: string, largo: number, tono: boolean, alProgreso: (hecho: number) => void): Promise<string | null> =>
+    enCola(async () => {
+      const id = cancion.id;
+      const antes = fotoEstado();
+      if (clave.startsWith("p:")) {
+        const c = clipsAhora.current.find((x) => `p:${x.id}` === clave);
+        const r = rep.current;
+        if (!c || !r) return null;
+        const k = largo / c.largo;
+        const S = c.semilla && c.semilla > 0 ? c.semilla : 0;
+        // Lo que había antes de estirar (si ya estaba estirado, en su sonido de antes)
+        const e = c.estiro;
+        const f0 = e?.factor ?? 1;
+        const oFuente = e ? e.fuente : c.fuente;
+        const oLectura = e ? e.lectura + Math.round(c.lectura / f0) : c.lectura;
+        const oLargo = Math.max(MINIMO_CLIP, Math.round((S || c.largo) / f0));
+        const f = f0 * k;
+        if (f < ESTIRAR_MIN * 0.995 || f > ESTIRAR_MAX * 1.005) return `Se puede estirar hasta el doble o encoger hasta la mitad de lo que duraba (ahora iría a ×${f.toFixed(2).replace(".", ",")}).`;
+        const escala = (v: number | undefined) => (v ? Math.max(0, Math.round(v * k)) : undefined);
+        const fundidos = { fe: escala(c.fe), fs: escala(c.fs) };
+        // A lo que duraba: el de antes, sin estirar
+        if (Math.abs(f - 1) < 0.002) {
+          const vuelta: ClipPista = { ...c, ...fundidos, fuente: oFuente, lectura: oLectura, largo: Math.max(MINIMO_CLIP, Math.round(c.largo / f0)) };
+          delete vuelta.estiro;
+          if (S) Object.assign(vuelta, { semilla: oLargo, desfase: Math.round((c.desfase ?? 0) / f0) % oLargo });
+          apuntarPaso(antes);
+          ponerClipsAqui(clipsAhora.current.map((x) => (x.id === c.id ? normalizarBucle(vuelta) : x)));
+          return null;
+        }
+        const totalO = oFuente < PISTAS.length ? cancion.frames : (framesUnidas[oFuente - PISTAS.length] ?? 0);
+        const margen = Math.max(0, Math.min(MARGEN_ESTIRAR, totalO - oLectura - oLargo));
+        if (oLargo + margen > FRECUENCIA * 60 * 20) return "Es demasiado largo para estirarlo de una vez: córtalo antes en trozos más cortos.";
+        let datos: Int16Array;
+        let fuente: number;
+        const n = Math.max(MINIMO_CLIP, Math.round(oLargo * f));
+        try {
+          // (el sonido tal cual, sin fundidos: lo lee el hilo de audio, que tiene las pistas)
+          const crudo = await r.unirClips([{ inicio: 0, lectura: oLectura, largo: oLargo + margen, fuente: oFuente, pi: true, pd: true }], 0, oLargo + margen);
+          if (idVivo.current !== id) return null;
+          datos = await estirarSonido(crudo, f, tono, n, alProgreso);
+          if (idVivo.current !== id) return null;
+          fuente = await guardarSonidoUnido(id, idNuevo(), crearWav(datos, FRECUENCIA));
+        } catch (e) {
+          return motivoDe(e, "No se ha podido estirar.");
+        }
+        if (idVivo.current !== id || fuente < PISTAS.length) return null;
+        const i = fuente - PISTAS.length;
+        setFramesUnidas((fr) => Object.assign([...fr], { [i]: n }));
+        setOndasPistas((o) => (o ? Object.assign([...o], { [fuente]: ondasDe(datos) }) : o));
+        r.ponerUnida(PISTAS.length, i, datos);
+        const nuevo: ClipPista = {
+          ...c,
+          ...fundidos,
+          fuente,
+          lectura: 0,
+          largo: Math.max(MINIMO_CLIP, Math.round(largo)),
+          estiro: { fuente: oFuente, lectura: oLectura, largo: oLargo, factor: f, tono },
+        };
+        if (S) Object.assign(nuevo, { semilla: n, desfase: Math.round(((c.desfase ?? 0) / f0) * f) % n });
+        else nuevo.largo = Math.min(nuevo.largo, n);
+        apuntarPaso(antes);
+        ponerClipsAqui(clipsAhora.current.map((x) => (x.id === c.id ? normalizarBucle(nuevo) : x)));
+        return null;
+      }
+      // Una toma suelta: su sonido estirado, como una versión nueva de la toma (la de antes sigue guardada para deshacer)
+      const t = tomasAhora.current.find((x) => `t:${x.id}` === clave);
+      if (!t) return null;
+      if (t.trozos || tomasAhora.current.some((o) => o.id !== t.id && grupoDeToma(o) === grupoDeToma(t)))
+        return "Solo se estiran tomas sueltas: las de una carpeta, no (elige la buena y sácala, o únelas antes).";
+      if (t.proyecto) return "Una toma compartida en el proyecto no se estira: quítala del proyecto antes.";
+      const k = largo / t.frames;
+      if (k < ESTIRAR_MIN * 0.995 || k > ESTIRAR_MAX * 1.005) return "Una toma se puede estirar hasta el doble o encoger hasta la mitad de lo que dura.";
+      if (Math.abs(k - 1) < 0.002) return null;
+      const lectura = lecturaDeToma(t);
+      let datos: Int16Array;
+      try {
+        // (su archivo entero: lo que suena y, si hay, un poco de después para que acabe limpio)
+        const d = await enteraDe(t);
+        if (!d) return "No se ha podido leer esa toma.";
+        const margen = Math.max(0, Math.min(MARGEN_ESTIRAR, (d.length >> 1) - lectura - t.frames));
+        datos = await estirarSonido(d.subarray(lectura * 2, (lectura + t.frames + margen) * 2), k, tono, Math.round(t.frames * k), alProgreso);
+      } catch (e) {
+        return motivoDe(e, "No se ha podido estirar la toma.");
+      }
+      if (idVivo.current !== id) return null;
+      const escala = (v: number | undefined) => (v ? Math.max(0, Math.round(v * k)) : undefined);
+      const cortes = (t.cortes ?? []).map((x) => Math.round(x * k)).filter((x) => x >= MINIMO_CLIP && x <= datos.length / 2 - MINIMO_CLIP);
+      apuntarPaso(antes);
+      try {
+        await guardarConSonido(t, datos, { fe: escala(t.fe), fs: escala(t.fs), cortes: cortes.length ? cortes : undefined });
+      } catch (e) {
+        return motivoDe(e, "No se ha podido guardar la toma estirada.");
+      }
       return null;
     });
 
@@ -2052,6 +2164,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onCiclo={ponerCiclo}
         onTocarTramo={tocarTramo}
         onUnir={(c) => unirAqui(c)}
+        onEstirar={(clave, largo, tono, alProgreso) => estirarAqui(clave, largo, tono, alProgreso)}
         onCambiar={cambiarEstado}
         posicion={posicion}
         tocando={tocando}

@@ -86,6 +86,27 @@ export interface ClipPista extends Fundidos {
   lectura: number;
   /** Lo que dura (fotogramas) */
   largo: number;
+  /**
+   * Bucle: lo que se repite (fotogramas de su sonido, desde `lectura`). El clip lo repite, vuelta tras vuelta,
+   * hasta su `largo` (la última vuelta puede quedar a medias). Sin él, el clip lee seguido.
+   */
+  semilla?: number;
+  /** Con bucle: en qué punto de lo que se repite empieza el clip (0 ≤ desfase < semilla; al cortar dentro de una vuelta) */
+  desfase?: number;
+  /** Estirado: lo que había antes de estirarlo (para quitarlo o estirarlo otra vez sin perder calidad) */
+  estiro?: Estiro;
+}
+
+/** Un clip estirado: de qué sonido salió su sonido estirado y cómo */
+export interface Estiro {
+  /** El sonido de antes (índice de PISTAS o un sonido unido), desde dónde y cuánto (lo que se estiró) */
+  fuente: number;
+  lectura: number;
+  largo: number;
+  /** Cuánto se estiró: lo que dura ahora ÷ lo que duraba (2 = el doble de largo) */
+  factor: number;
+  /** ¿Conserva el tono? (si no, cambia la velocidad y el tono, como una cinta) */
+  tono: boolean;
 }
 
 /** Un trozo de una toma (fotogramas de la canción, donde está esa toma): de `desde` a `hasta` */

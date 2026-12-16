@@ -10,7 +10,7 @@
 // Las carpetas de tomas y «Lo mejor» no se parten: se quedan como están (al sonar, manda el de encima).
 
 import { MINIMO_CLIP } from "./clips";
-import { sinFundidos } from "./fundidos";
+import { desdeDentro, normalizarBucle, sinFundidos } from "./fundidos";
 import { partirToma, tomaCorrida } from "./rango";
 import { grupoDeToma, vozDe, type ClipPista, type TomaCancion } from "./tipos";
 
@@ -41,11 +41,8 @@ function tomaSuelta(t: TomaCancion, tomas: TomaCancion[]): boolean {
 function clipSinTramo(c: ClipPista, a: number, b: number, nuevoId: () => string): ClipPista[] {
   const fin = c.inicio + c.largo;
   const r: ClipPista[] = [];
-  if (a - c.inicio >= MINIMO_CLIP) r.push({ ...sinFundidos(c, "fs"), largo: a - c.inicio });
-  if (fin - b >= MINIMO_CLIP) {
-    const k = b - c.inicio;
-    r.push({ ...sinFundidos(c, "fe"), id: r.length ? nuevoId() : c.id, inicio: b, lectura: c.lectura + k, largo: fin - b });
-  }
+  if (a - c.inicio >= MINIMO_CLIP) r.push(normalizarBucle({ ...sinFundidos(c, "fs"), largo: a - c.inicio }));
+  if (fin - b >= MINIMO_CLIP) r.push({ ...desdeDentro(sinFundidos(c, "fe"), b - c.inicio), id: r.length ? nuevoId() : c.id });
   return r;
 }
 
@@ -161,9 +158,7 @@ export function correrDesde(clips: ClipPista[], tomas: TomaCancion[], desde: num
   const cs = clips.map((c) => (!fuera.has(c.id) && c.inicio >= desde && (!ambito.pistas || ambito.pistas.has(c.pista)) ? { ...c, inicio: Math.max(0, c.inicio + d) } : c));
   const principio = new Map<string, number>();
   for (const t of tomas) principio.set(grupoDeToma(t), Math.min(principio.get(grupoDeToma(t)) ?? Infinity, t.desde));
-  const ts = tomas.map((t) =>
-    !fuera.has(t.id) && (principio.get(grupoDeToma(t)) ?? t.desde) >= desde && (!ambito.voces || ambito.voces.has(vozDe(t))) ? tomaCorrida(t, d) : t,
-  );
+  const ts = tomas.map((t) => (!fuera.has(t.id) && (principio.get(grupoDeToma(t)) ?? t.desde) >= desde && (!ambito.voces || ambito.voces.has(vozDe(t))) ? tomaCorrida(t, d) : t));
   return { clips: cs, tomas: ts };
 }
 
