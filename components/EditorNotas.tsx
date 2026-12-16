@@ -1,23 +1,33 @@
 "use client";
 
-// El editor de notas de una toma de voz (abajo de la vista de pistas, como los editores de tono de los
-// estudios): a la izquierda un teclado; a la derecha, cada nota que cantas es una barra a su altura, con
-// la línea de cómo se mueve tu voz y la onda detrás. Arrastras una nota arriba o abajo para llevarla a
-// otro semitono; la «Corrección» lleva las demás al centro de su nota buena de la escala. Al terminar,
-// sale una toma nueva («… afinada»), sin borrar la original (lib/pistas/notasVoz).
+// El afinador de una toma de voz (abajo de la vista de pistas, como los editores de tono de los estudios):
+// a la izquierda un teclado; a la derecha, cada nota que cantas es una barra a su altura, con la línea de
+// cómo se mueve tu voz y la onda detrás. Arrastras una nota arriba o abajo poco a poco (en céntimos) o, con
+// «Imán a la nota», de semitono en semitono; la «Corrección» lleva las demás al centro de su nota buena de
+// la escala. Cada cambio se oye al momento en la misma toma (la voz que grabaste se guarda aparte: «Como
+// estaba» vuelve a ella), y ↶ ↷ deshacen y rehacen dentro del afinador (lib/pistas/notasVoz).
 
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as EventoPuntero } from "react";
 import { nombreNota, type Notacion } from "@/lib/notas";
 import { enEscala, nombreTonalidad, notaCercana, type Tonalidad } from "@/lib/pistas/afinarVoz";
-import { hayCambios, SEG_PUNTO, type NotaVoz } from "@/lib/pistas/notasVoz";
+import { hayCambios, movidasDeDestinos, SEG_PUNTO, tonalidadDeEscala, type NotaVoz } from "@/lib/pistas/notasVoz";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
+import { idNuevo } from "@/lib/pistas/tomas";
+import type { RecetaAfinar } from "@/lib/pistas/tipos";
 import { usePasoAtras } from "@/lib/atras";
 import type { Ondas } from "@/lib/pistas/onda";
 
+type RecetaAuto = Extract<RecetaAfinar, { tipo: "auto" }>;
 export interface DatosNotas {
   alturas: Float32Array;
   notas: NotaVoz[];
   tonalidad: Tonalidad;
+  /** Lo que ya hiciste en el afinador con esta toma (al volver a abrirlo) */
+  inicial: { destinos: (number | null)[]; correccion: number; escala: string } | null;
+  /** Afinada con «Afinar la voz» (no nota a nota) */
+  auto: RecetaAuto | null;
+  /** Fotograma de su archivo en que empieza la voz analizada */
+  desde: number;
 }
 
 interface Props {
@@ -29,18 +39,38 @@ interface Props {
   empieza: number;
   posicion: Posicion;
   notacion: Notacion;
+  /** Si la toma suena ahora afinada (con lo que sea) */
+  afinada: boolean;
   cargar: (progreso: (p: number) => void) => Promise<DatosNotas | string>;
-  onCrear: (notas: NotaVoz[], destinos: (number | null)[], correccion: number, tonalidad: Tonalidad, progreso: (p: number) => void) => Promise<string | null>;
+  /** Afina la toma con esta receta (null: como la grabaste); `sesion`: este rato en el afinador */
+  onAplicar: (sesion: string, receta: RecetaAfinar | null, progreso: (p: number) => void) => Promise<string | null>;
   onIr: (s: number) => void;
   onCerrar: () => void;
 }
 
+/** Lo que se puede deshacer y rehacer: las notas movidas, la corrección, la escala y si sigue lo de «Afinar la voz» */
+interface Estado {
+  destinos: (number | null)[];
+  correccion: number;
+  elegida: string;
+  auto: boolean;
+}
+
 /** «Do4», «La3» (octava científica: el Do central es Do4) */
 const nombreConOctava = (m: number, notacion: Notacion) => `${nombreNota(m, notacion)}${Math.floor(Math.round(m) / 12) - 1}`;
+/** Los céntimos de una altura respecto a su semitono más cercano: «+35 c», «−8 c» o nada */
+const centimos = (m: number) => {
+  const c = Math.round((m - Math.round(m)) * 100);
+  return c ? `${c > 0 ? "+" : "−"}${Math.abs(c)} c` : "";
+};
+/** «Mi4 +35 c» */
+const textoAltura = (m: number, notacion: Notacion) => `${nombreConOctava(m, notacion)}${centimos(m) ? ` ${centimos(m)}` : ""}`;
 const NEGRAS = new Set([1, 3, 6, 8, 10]);
 const esNegra = (m: number) => NEGRAS.has(((m % 12) + 12) % 12);
+const CLAVE_IMAN = "galileo:afinador:iman";
+const textoFuerza = (f: number) => (f < 0.2 ? "Natural" : f < 0.45 ? "Suave" : f < 0.7 ? "Firme" : f < 0.9 ? "Fuerte" : "Robot");
 
-export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, posicion, notacion, cargar, onCrear, onIr, onCerrar }: Props) {
+export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, posicion, notacion, afinada, cargar, onAplicar, onIr, onCerrar }: Props) {
   usePasoAtras(true, 8, onCerrar);
   const [datos, setDatos] = useState<DatosNotas | null>(null);
   const [cargando, setCargando] = useState<number | null>(0);
@@ -49,11 +79,20 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
   const [correccion, setCorreccion] = useState(0);
   /** "sola": la que se oye; "cromatica"; o "tonica:modo" */
   const [elegida, setElegida] = useState("sola");
+  /** Sigue sonando lo de «Afinar la voz» (hasta que cambies algo aquí) */
+  const [conAuto, setConAuto] = useState(false);
   const [sel, setSel] = useState<number | null>(null);
-  const [creando, setCreando] = useState<number | null>(null);
+  /** Afinando la toma: lo que va (de 0 a 1) */
+  const [afinando, setAfinando] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1);
+  /** Con imán, las notas van de semitono en semitono; sin él, poco a poco (Mayús hace lo contrario) */
+  const [iman, setIman] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem(CLAVE_IMAN) === "1");
+  const [historia, setHistoria] = useState<{ atras: Estado[]; adelante: Estado[] }>({ atras: [], adelante: [] });
+  /** Mientras arrastras una nota, las filas no se mueven */
+  const [fijo, setFijo] = useState<{ alto: number; bajo: number } | null>(null);
   const caja = useRef<HTMLDivElement>(null);
   const [ancho, setAncho] = useState(800);
+  const [sesion] = useState(() => idNuevo());
 
   // Escuchar la toma una vez (se guarda: la segunda vez sale al momento)
   const cargarUltimo = useRef(cargar);
@@ -69,7 +108,10 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
         setCargando(null);
         if (typeof r === "string") return setAviso(r);
         setDatos(r);
-        setDestinos(r.notas.map(() => null));
+        setDestinos(r.inicial?.destinos ?? r.notas.map(() => null));
+        setCorreccion(r.inicial?.correccion ?? 0);
+        setElegida(r.inicial?.escala ?? r.auto?.escala ?? "sola");
+        setConAuto(!!r.auto);
       });
     return () => {
       vivo = false;
@@ -84,13 +126,7 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
     return () => ro.disconnect();
   }, [datos]);
 
-  const tonalidad: Tonalidad | null = !datos
-    ? null
-    : elegida === "sola"
-      ? datos.tonalidad
-      : elegida === "cromatica"
-        ? { tonica: 0, modo: "cromatica" }
-        : { tonica: Number(elegida.split(":")[0]), modo: elegida.split(":")[1] as Tonalidad["modo"] };
+  const tonalidad: Tonalidad | null = datos ? tonalidadDeEscala(elegida, datos.tonalidad) : null;
 
   // La geometría: segundos a píxeles y notas a filas
   const puntos = datos?.alturas.length ?? 0;
@@ -108,6 +144,10 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
     alto += Math.ceil(falta / 2);
     bajo -= Math.floor(falta / 2);
   }
+  if (fijo) {
+    alto = fijo.alto;
+    bajo = fijo.bajo;
+  }
   const filas: number[] = [];
   for (let m = alto; m >= bajo; m--) filas.push(m);
   const FILA = typeof window !== "undefined" && window.matchMedia("(max-width: 600px)").matches ? 13 : 15;
@@ -115,26 +155,147 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
   const anchoLienzo = Math.max(1, dur * pxs);
   const altoLienzo = filas.length * FILA;
 
-  // Arrastrar una nota arriba o abajo (por semitonos)
-  const arrastre = useRef<{ i: number; y: number; desde: number; movido: boolean } | null>(null);
-  const ponerDestino = (i: number, d: number | null) => setDestinos((ds) => ds.map((x, j) => (j === i ? d : x)));
+  // ---- Cada cambio se oye al momento: la toma se rehace con lo último (si llegan varios seguidos, solo el último) ----
+  const ahora: Estado = { destinos, correccion, elegida, auto: conAuto };
+  const recetaDe = (e: Estado): RecetaAfinar | null => {
+    if (!datos) return null;
+    if (e.auto && datos.auto) return datos.auto;
+    if (!hayCambios(e.destinos, e.correccion)) return null;
+    return { tipo: "notas", escala: e.elegida, correccion: Math.max(0, Math.min(1, e.correccion)), notas: movidasDeDestinos(datos.notas, e.destinos, datos.desde) };
+  };
+  const enCurso = useRef(false);
+  const pendiente = useRef<{ receta: RecetaAfinar | null } | null>(null);
+  const pedir = (e: Estado) => {
+    pendiente.current = { receta: recetaDe(e) };
+    if (enCurso.current) return;
+    enCurso.current = true;
+    void (async () => {
+      while (pendiente.current) {
+        const { receta } = pendiente.current;
+        pendiente.current = null;
+        setAfinando(0);
+        const motivo = await onAplicar(sesion, receta, (p) => setAfinando(p));
+        setAviso(motivo);
+      }
+      setAfinando(null);
+      enCurso.current = false;
+    })();
+  };
+  const poner = (e: Estado) => {
+    setDestinos(e.destinos);
+    setCorreccion(e.correccion);
+    setElegida(e.elegida);
+    setConAuto(e.auto);
+  };
+  /** Un cambio hecho: se apunta lo de antes para ↶, se queda el nuevo y se oye */
+  const hacer = (nuevo: Estado, antes: Estado = ahora) => {
+    setHistoria((h) => ({ atras: [...h.atras, antes].slice(-100), adelante: [] }));
+    poner(nuevo);
+    pedir(nuevo);
+  };
+  const deshacer = () => {
+    const e = historia.atras.at(-1);
+    if (!e) return;
+    setHistoria((h) => ({ atras: h.atras.slice(0, -1), adelante: [...h.adelante, ahora] }));
+    poner(e);
+    pedir(e);
+  };
+  const rehacer = () => {
+    const e = historia.adelante.at(-1);
+    if (!e) return;
+    setHistoria((h) => ({ atras: [...h.atras, ahora], adelante: h.adelante.slice(0, -1) }));
+    poner(e);
+    pedir(e);
+  };
+  // (Ctrl + Z / Ctrl + Y dentro del afinador: la vista no las coge mientras está abierto)
+  const teclas = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  useEffect(() => {
+    teclas.current = (e: KeyboardEvent) => {
+      const o = e.target;
+      if (o instanceof HTMLElement && (o.isContentEditable || o.tagName === "TEXTAREA" || (o.tagName === "INPUT" && (o as HTMLInputElement).type !== "range"))) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) deshacer();
+      else if (k === "y" || (k === "z" && e.shiftKey)) rehacer();
+      else return;
+      e.preventDefault();
+    };
+  });
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => teclas.current(e);
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  // La corrección: se ve al moverla y se oye al soltarla (un solo paso por cada vez que la mueves)
+  const gestoCorreccion = useRef<{ antes: Estado; t: ReturnType<typeof setTimeout> | null } | null>(null);
+  const moverCorreccion = (v: number) => {
+    const g = gestoCorreccion.current ?? { antes: ahora, t: null };
+    gestoCorreccion.current = g;
+    if (g.t) clearTimeout(g.t);
+    setCorreccion(v);
+    setConAuto(false);
+    const nuevo: Estado = { ...ahora, correccion: v, auto: false };
+    g.t = setTimeout(() => {
+      gestoCorreccion.current = null;
+      hacer(nuevo, g.antes);
+    }, 350);
+  };
+  const cambiarEscala = (v: string) => {
+    // (sin corrección, la escala solo cambia lo que se ve: nada que rehacer)
+    if (correccion <= 0.001 || conAuto) return setElegida(v);
+    hacer({ ...ahora, elegida: v });
+  };
+  const ponerIman = (v: boolean) => {
+    setIman(v);
+    try {
+      localStorage.setItem(CLAVE_IMAN, v ? "1" : "0");
+    } catch {
+      /* sin guardar: vale para esta vez */
+    }
+  };
+
+  // Arrastrar una nota arriba o abajo: poco a poco (céntimos) o, con imán, de semitono en semitono
+  const arrastre = useRef<{ i: number; y: number; desde: number; movido: boolean; antes: Estado } | null>(null);
+  const conDestino = (ds: (number | null)[], i: number, d: number | null) => ds.map((x, j) => (j === i ? d : x));
+  /** La altura a la que puede ir una nota (hasta una octava arriba o abajo de la que cantaste, y dentro de las filas) */
+  const limitar = (i: number, m: number) => {
+    const c = datos?.notas[i]?.centro ?? m;
+    return Math.max(Math.max(bajo, c - 12), Math.min(Math.min(alto, c + 12), m));
+  };
   const alPulsar = (e: EventoPuntero<HTMLButtonElement>, i: number) => {
-    if (!datos || creando !== null) return;
+    if (!datos) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     setSel(i);
-    arrastre.current = { i, y: e.clientY, desde: destinos[i] ?? Math.round(metas[i]), movido: false };
+    const conImanAhora = iman !== e.shiftKey;
+    arrastre.current = { i, y: e.clientY, desde: conImanAhora ? Math.round(metas[i]) : metas[i], movido: false, antes: ahora };
+    setFijo({ alto, bajo });
   };
   const alMover = (e: EventoPuntero<HTMLButtonElement>) => {
     const a = arrastre.current;
     if (!a) return;
-    const d = Math.round((a.y - e.clientY) / FILA);
     if (!a.movido && Math.abs(a.y - e.clientY) < 4) return;
     a.movido = true;
-    ponerDestino(a.i, Math.max(bajo, Math.min(alto, a.desde + d)));
+    const d = (a.y - e.clientY) / FILA;
+    const m = iman !== e.shiftKey ? Math.round(a.desde + d) : a.desde + d;
+    setDestinos((ds) => conDestino(ds, a.i, limitar(a.i, m)));
+    setConAuto(false);
   };
-  const alSoltar = () => {
+  const alSoltar = (e: EventoPuntero<HTMLButtonElement>) => {
+    const a = arrastre.current;
     arrastre.current = null;
+    setFijo(null);
+    if (!a?.movido) return;
+    const d = (a.y - e.clientY) / FILA;
+    const m = limitar(a.i, iman !== e.shiftKey ? Math.round(a.desde + d) : a.desde + d);
+    hacer({ ...a.antes, destinos: conDestino(a.antes.destinos, a.i, m), auto: false }, a.antes);
+  };
+  const cancelarArrastre = () => {
+    const a = arrastre.current;
+    arrastre.current = null;
+    setFijo(null);
+    if (a?.movido) poner(a.antes);
   };
 
   // La línea de la nota que cantas, dentro de cada nota: la de antes, apagada, y la que sonará, en color
@@ -180,21 +341,29 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
   const xLinea = usePosicion(posicion, (s) => Math.round((s - empieza) * pxs));
 
   const cambios = hayCambios(destinos, correccion);
-  const crear = async () => {
-    if (!datos || !tonalidad) return;
-    setAviso(null);
-    setCreando(0);
-    const motivo = await onCrear(datos.notas, destinos, correccion, tonalidad, (p) => setCreando(p));
-    setCreando(null);
-    if (motivo) setAviso(motivo);
-  };
+  /** «Como estaba»: hay algo afinado (aquí o antes) */
+  const hayAlgo = afinada || cambios || conAuto;
   const notaSel = sel !== null && datos ? datos.notas[sel] : null;
 
+  const ayuda = (() => {
+    if (aviso) return aviso;
+    if (cargando !== null) return `Escuchando tu voz… ${Math.round(cargando * 100)} %`;
+    if (afinando !== null) return `Afinando… ${Math.round(afinando * 100)} %`;
+    if (notaSel && sel !== null) {
+      const meta = metas[sel];
+      const movida = destinos[sel] !== null;
+      return `Cantaste ${textoAltura(notaSel.centro, notacion)}${movida ? ` → ahora ${textoAltura(meta, notacion)}` : ""}. Arrástrala arriba o abajo; ↑ ↓ de semitono en semitono, Mayús + ↑ ↓ de 10 en 10 céntimos; «0» la deja como la cantaste.`;
+    }
+    if (conAuto && datos?.auto)
+      return `Suena afinada con «Afinar la voz» (${nombreTonalidad(tonalidadDeEscala(datos.auto.escala, datos.tonalidad), notacion)}, ${textoFuerza(datos.auto.fuerza)}). Si mueves una nota o la corrección, se afina aquí desde tu voz tal como la grabaste.`;
+    return `Arrastra una nota arriba o abajo: ${iman ? "va de semitono en semitono" : "va poco a poco, en céntimos"} (Mayús, al revés). Se oye al soltarla, en la misma toma. Toca el fondo para oír desde ahí.`;
+  })();
+
   return (
-    <section className="vp-notas" style={{ "--color": color, "--fila": `${FILA}px` } as CSSProperties} aria-label={`Notas de ${nombre}`}>
+    <section className="vp-notas" style={{ "--color": color, "--fila": `${FILA}px` } as CSSProperties} aria-label={`Afinador de ${nombre}`}>
       <header className="vp-notas-barra">
         <span className="vp-notas-titulo">
-          <b>Notas de «{nombre}»</b>
+          <b>Afinar «{nombre}»</b>
           <span>{nombreVoz}</span>
         </span>
         <label className="vp-notas-mando vp-notas-correccion" title="Lleva cada nota que no hayas movido al centro de su nota buena de la escala">
@@ -204,10 +373,10 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
             className="metro-barra"
             min={0}
             max={100}
-            step={5}
+            step={1}
             value={Math.round(correccion * 100)}
-            disabled={!datos || creando !== null}
-            onChange={(e) => setCorreccion(Number(e.target.value) / 100)}
+            disabled={!datos}
+            onChange={(e) => moverCorreccion(Number(e.target.value) / 100)}
             style={{ "--hecho": `${correccion * 100}%` } as CSSProperties}
             aria-valuetext={`${Math.round(correccion * 100)} %`}
           />
@@ -215,7 +384,7 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
         </label>
         <label className="vp-notas-mando vp-notas-escala">
           <span>Escala</span>
-          <select value={elegida} disabled={!datos || creando !== null} onChange={(e) => setElegida(e.target.value)}>
+          <select value={elegida} disabled={!datos} onChange={(e) => cambiarEscala(e.target.value)}>
             <option value="sola">{datos ? `La que se oye: ${nombreTonalidad(datos.tonalidad, notacion)}` : "Escuchando…"}</option>
             <option value="cromatica">{nombreTonalidad({ tonica: 0, modo: "cromatica" }, notacion)}</option>
             {(["mayor", "menor"] as const).map((modo) =>
@@ -227,6 +396,16 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
             )}
           </select>
         </label>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={iman}
+          className={`vp-notas-iman${iman ? " activo" : ""}`}
+          onClick={() => ponerIman(!iman)}
+          title="Con imán, las notas van de semitono en semitono; sin él, poco a poco (en céntimos). Mayús, al arrastrar, hace lo contrario."
+        >
+          Imán a la nota
+        </button>
         <span className="vp-notas-zoom">
           <button type="button" onClick={() => setZoom((z) => Math.max(0.5, z / 1.5))} aria-label="Alejar las notas" disabled={zoom <= 0.5}>
             −
@@ -235,31 +414,35 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
             +
           </button>
         </span>
+        <span className="vp-notas-pasos">
+          <button type="button" onClick={deshacer} disabled={!historia.atras.length} aria-label="Atrás en el afinador (Ctrl + Z)" title="Atrás (Ctrl + Z)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 14 4 9l5-5" />
+              <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+            </svg>
+          </button>
+          <button type="button" onClick={rehacer} disabled={!historia.adelante.length} aria-label="Adelante en el afinador (Ctrl + Y)" title="Adelante (Ctrl + Y)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m15 14 5-5-5-5" />
+              <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+            </svg>
+          </button>
+        </span>
         <button
           type="button"
           className="boton-texto vp-notas-como"
-          disabled={!cambios || creando !== null}
-          onClick={() => {
-            setDestinos((ds) => ds.map(() => null));
-            setCorreccion(0);
-          }}
+          disabled={!datos || !hayAlgo}
+          onClick={() => hacer({ destinos: destinos.map(() => null), correccion: 0, elegida, auto: false })}
+          title="Tu voz tal como la grabaste (se puede deshacer con ↶)"
         >
           Como estaba
         </button>
-        <button type="button" className="boton-principal vp-notas-crear" disabled={!cambios || creando !== null || !tonalidad} onClick={() => void crear()}>
-          {creando !== null ? `Creando… ${Math.round(creando * 100)} %` : "Crear toma con estas notas"}
-        </button>
-        <button type="button" className="vp-notas-cerrar" onClick={onCerrar} aria-label="Cerrar el editor de notas">
+        <button type="button" className="vp-notas-cerrar" onClick={onCerrar} aria-label="Cerrar el afinador">
           ✕
         </button>
       </header>
-      <p className="vp-notas-ayuda" aria-live="polite">
-        {aviso ??
-          (cargando !== null
-            ? `Escuchando tu voz… ${Math.round(cargando * 100)} %`
-            : notaSel
-              ? `${nombreConOctava(notaSel.centro, notacion)} cantado ${notaSel.centro - Math.round(notaSel.centro) >= 0 ? "+" : "−"}${Math.abs(Math.round((notaSel.centro - Math.round(notaSel.centro)) * 100))} céntimos${destinos[sel!] !== null ? ` → ${nombreConOctava(destinos[sel!]!, notacion)}` : ""}. Arrástrala arriba o abajo, o usa las flechas; «0» la deja como estaba.`
-              : "Arrastra una nota arriba o abajo para cambiarla de nota. Toca el fondo para oír desde ahí.")}
+      <p className={`vp-notas-ayuda${afinando !== null ? " afinando" : ""}`} aria-live="polite">
+        {ayuda}
       </p>
       <div className="vp-notas-cuerpo" ref={caja}>
         {datos && (
@@ -310,25 +493,26 @@ export default function EditorNotas({ nombre, nombreVoz, color, ondas, empieza, 
                       type="button"
                       className={`vp-nota${sel === i ? " sel" : ""}${movida ? " movida" : ""}`}
                       style={{ left: x, width: w, top: yDe(meta) - FILA / 2 + 1 }}
-                      aria-label={`Nota ${i + 1}: ${nombreConOctava(n.centro, notacion)}${movida ? `, llevada a ${nombreConOctava(meta, notacion)}` : ""}`}
+                      aria-label={`Nota ${i + 1}: ${textoAltura(n.centro, notacion)}${movida ? `, llevada a ${textoAltura(meta, notacion)}` : ""}`}
                       onPointerDown={(e) => alPulsar(e, i)}
                       onPointerMove={alMover}
                       onPointerUp={alSoltar}
-                      onPointerCancel={alSoltar}
+                      onPointerCancel={cancelarArrastre}
                       onFocus={() => setSel(i)}
                       onKeyDown={(e) => {
-                        if (creando !== null) return;
                         if (e.key === "ArrowUp" || e.key === "ArrowDown") {
                           e.preventDefault();
-                          const base = destinos[i] ?? Math.round(meta);
-                          ponerDestino(i, Math.max(bajo, Math.min(alto, base + (e.key === "ArrowUp" ? 1 : -1))));
-                        } else if (e.key === "0" || e.key === "Delete" || e.key === "Backspace") {
+                          const lado = e.key === "ArrowUp" ? 1 : -1;
+                          // (de semitono en semitono, al de al lado; con Mayús, 10 céntimos)
+                          const m = e.shiftKey ? meta + lado * 0.1 : lado > 0 ? Math.floor(meta + 1e-6) + 1 : Math.ceil(meta - 1e-6) - 1;
+                          hacer({ ...ahora, destinos: conDestino(destinos, i, limitar(i, Math.round(m * 1000) / 1000)), auto: false });
+                        } else if ((e.key === "0" || e.key === "Delete" || e.key === "Backspace") && destinos[i] !== null) {
                           e.preventDefault();
-                          ponerDestino(i, null);
+                          hacer({ ...ahora, destinos: conDestino(destinos, i, null), auto: false });
                         }
                       }}
                     >
-                      {w > 38 ? nombreConOctava(meta, notacion) : ""}
+                      {w > 38 ? textoAltura(meta, notacion) : ""}
                     </button>
                   </span>
                 );

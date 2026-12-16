@@ -62,6 +62,26 @@ export interface TomaCancion extends Fundidos {
   fuente?: string;
   lectura?: number;
   total?: number;
+  /**
+   * Afinada en su sitio (el afinador): suena el archivo afinado (`fuente`), del mismo largo que el que
+   * grabaste, que se guarda aparte (`afinado.fuente`) para «Como estaba»; `afinado.receta`: lo que hiciste,
+   * para volver a abrir el afinador igual y rehacer la voz siempre desde la original.
+   */
+  afinado?: AfinadoToma;
+}
+
+/** Una nota llevada a otra altura en el afinador: `t`, su centro (puntos de 10 ms desde el principio del archivo); `a`, la altura a la que va (nota MIDI, con céntimos) */
+export interface NotaMovida {
+  t: number;
+  a: number;
+}
+/** Lo que se hizo en el afinador: notas a mano (y la corrección del resto), o «Afinar la voz» (tonalidad y fuerza) */
+export type RecetaAfinar =
+  { tipo: "notas"; escala: string; correccion: number; notas: NotaMovida[] } | { tipo: "auto"; escala: string; tonica: number; modo: "mayor" | "menor" | "cromatica"; fuerza: number };
+export interface AfinadoToma {
+  /** El archivo de la voz tal como la grabaste */
+  fuente: string;
+  receta: RecetaAfinar;
 }
 
 /** La clave del audio de una toma en el aparato (lib/pistas/almacen) */

@@ -191,6 +191,14 @@ export async function borrarTomaCancion(id: string, toma: string) {
   await hecho(tx);
 }
 
+/** Borra el audio de una toma (uno que ya no usa ninguna ficha: el de un paso del afinador que se ha quedado atrás) */
+export async function borrarAudioToma(id: string, fuente: string) {
+  const db = await abrir();
+  const tx = db.transaction("audios", "readwrite");
+  tx.objectStore("audios").delete(claveToma(id, fuente));
+  await hecho(tx);
+}
+
 /** Al abrir una canción: borra el audio de tomas que ya no usa ninguna ficha (borradas, o versiones de antes de un cambio) */
 export async function limpiarAudiosSueltos(id: string): Promise<number> {
   const db = await abrir();
@@ -200,7 +208,8 @@ export async function limpiarAudiosSueltos(id: string): Promise<number> {
   pet.onsuccess = () => {
     const cancion = pet.result as Cancion | undefined;
     if (!cancion) return;
-    const usados = new Set((cancion.tomas ?? []).map((t) => claveToma(id, fuenteDeToma(t))));
+    // (también la voz sin afinar de las afinadas: «Como estaba» la necesita)
+    const usados = new Set((cancion.tomas ?? []).flatMap((t) => [claveToma(id, fuenteDeToma(t)), ...(t.afinado ? [claveToma(id, t.afinado.fuente)] : [])]));
     const claves = tx.objectStore("audios").getAllKeys(IDBKeyRange.bound(`${id}:toma:`, `${id}:toma:\uffff`));
     claves.onsuccess = () => {
       for (const k of claves.result) {

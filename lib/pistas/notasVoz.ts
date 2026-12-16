@@ -1,10 +1,12 @@
-// Las notas de una toma de voz, para el editor de notas de la vista de pistas (como los editores de tono
-// de los estudios): la voz se parte en notas (lo que cantas seguido en una misma altura), cada nota se
-// puede subir o bajar a otro semitono arrastrándola, y la «Corrección» lleva cada nota al centro de la
-// nota buena de la tonalidad. Se vuelve a pegar con el mismo PSOLA que el afinador (lib/pistas/afinarVoz):
-// tu voz tal cual, solo que en otra nota. El vibrato y las subidas de cada nota se quedan.
+// Las notas de una toma de voz, para el afinador de la vista de pistas (como los editores de tono de los
+// estudios): la voz se parte en notas (lo que cantas seguido en una misma altura), cada nota se puede
+// subir o bajar arrastrándola, poco a poco (en céntimos) o de semitono en semitono, y la «Corrección»
+// lleva cada nota al centro de la nota buena de la tonalidad. Se vuelve a pegar con el mismo PSOLA que
+// «Afinar la voz» (lib/pistas/afinarVoz): tu voz tal cual, solo que en otra nota. El vibrato y las subidas
+// de cada nota se quedan.
 
-import { marcasDeVoz, notaCercana, pegarVoz, respirar, type Analisis, type Tonalidad } from "./afinarVoz";
+import { marcasDeVoz, notaCercana, pegarVoz, PASO_ANALISIS, respirar, type Analisis, type Tonalidad } from "./afinarVoz";
+import type { NotaMovida } from "./tipos";
 
 /** Una nota cantada: de qué punto a qué punto (cada punto, 10 ms) y su altura (MIDI con decimales) */
 export interface NotaVoz {
@@ -135,4 +137,39 @@ export async function cambiarNotas(
   progreso?.(0.2);
   await respirar();
   return pegarVoz(datos, analisis.f0, marcas, n, (t) => t, veces, progreso, 0.2);
+}
+
+/** La tonalidad de una escala del afinador: «sola» (la que se oye, `sola`), «cromatica» o «tónica:modo» */
+export function tonalidadDeEscala(escala: string, sola: Tonalidad): Tonalidad {
+  if (escala === "sola") return sola;
+  if (escala === "cromatica") return { tonica: 0, modo: "cromatica" };
+  const [t, m] = escala.split(":");
+  const tonica = Number(t);
+  return Number.isFinite(tonica) && (m === "mayor" || m === "menor") ? { tonica: ((tonica % 12) + 12) % 12, modo: m } : sola;
+}
+
+/**
+ * Las notas movidas guardadas (centro en puntos desde el principio del archivo), en las notas de esta voz:
+ * cada nota coge la movida cuyo centro cae dentro de ella (la más cercana a su centro). `desde`: el
+ * fotograma del archivo en que empieza la voz analizada.
+ */
+export function destinosDeMovidas(notas: NotaVoz[], movidas: NotaMovida[], desde: number): (number | null)[] {
+  const p0 = desde / PASO_ANALISIS;
+  return notas.map((n) => {
+    const c = p0 + (n.ini + n.fin) / 2;
+    let mejor: NotaMovida | null = null;
+    for (const m of movidas) if (m.t >= p0 + n.ini && m.t < p0 + n.fin && (!mejor || Math.abs(m.t - c) < Math.abs(mejor.t - c))) mejor = m;
+    return mejor && Number.isFinite(mejor.a) ? mejor.a : null;
+  });
+}
+
+/** Al revés: las notas movidas de esta voz, para guardarlas (centro en puntos desde el principio del archivo) */
+export function movidasDeDestinos(notas: NotaVoz[], destinos: (number | null)[], desde: number): NotaMovida[] {
+  const p0 = desde / PASO_ANALISIS;
+  const r: NotaMovida[] = [];
+  notas.forEach((n, i) => {
+    const d = destinos[i];
+    if (d !== null && d !== undefined && Number.isFinite(d)) r.push({ t: Math.round((p0 + (n.ini + n.fin) / 2) * 100) / 100, a: Math.round(d * 1000) / 1000 });
+  });
+  return r;
 }

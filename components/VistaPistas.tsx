@@ -13,7 +13,8 @@
 // su cabecera (tocándola: grabar en ella, su volumen, su lado, callarla) y, debajo, sus carpetas.
 // Se acerca con dos dedos, con Ctrl + rueda o con − y + (hasta 1 píxel por milisegundo, con la onda al
 // detalle) y las tomas se empujan de milisegundo en milisegundo con ◀ ▶ para que caigan a tiempo.
-// «Afinar la voz» (lib/pistas/afinarVoz) hace una toma nueva afinada en la tonalidad, en su carpeta.
+// «Afinar la voz» (lib/pistas/afinarVoz) y el afinador nota a nota (EditorNotas) afinan la misma toma, en
+// su sitio; la voz que grabaste se guarda aparte y «Como estaba» vuelve a ella.
 
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
 import {
@@ -28,6 +29,7 @@ import {
   totalDeToma,
   vozDe,
   type ClipPista,
+  type RecetaAfinar,
   type TomaCancion,
   type Trozo,
 } from "@/lib/pistas/tipos";
@@ -43,14 +45,13 @@ import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
 import { conCorte, piezasDe, trozoMovido, type Edicion } from "@/lib/pistas/editar";
 import { ONDA_DETALLE_POR_SEGUNDO, ONDA_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
-import { nombreAfinada, nombreTonalidad, type Modo as ModoEscala, type Tonalidad } from "@/lib/pistas/afinarVoz";
+import { nombreTonalidad, type Modo as ModoEscala, type Tonalidad } from "@/lib/pistas/afinarVoz";
 import { esCopiaAlRitmo, puntosRejilla, REJILLAS, type Rejilla } from "@/lib/pistas/alRitmo";
 import { leerPreferencias } from "@/lib/preferencias";
 import type { Notacion } from "@/lib/notas";
 import { IconoMarca } from "./TransporteMesa";
 import InspectorPistas, { type CanalInspector } from "./InspectorPistas";
 import EditorNotas, { type DatosNotas } from "./EditorNotas";
-import type { NotaVoz } from "@/lib/pistas/notasVoz";
 import { leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 import { atajosDeFabrica, choques, guardarAtajos, leerAtajos, MENU_HERRAMIENTAS, ORDENES, ordenDe, RESERVADAS, teclasDe, textoTeclas, type IdOrden, type MapaAtajos } from "@/lib/pistas/atajos";
 import { guardarArchivo } from "@/lib/pistas/exportar";
@@ -119,12 +120,12 @@ interface Props {
   onEditar: (id: string, e: Edicion) => Promise<string | null>;
   /** La tonalidad en la que se canta en una toma (para proponerla al afinar) */
   onTonalidad: (id: string) => Promise<Tonalidad | null>;
-  /** Afinar la voz de una toma: sale una toma nueva afinada en su carpeta, que pasa a sonar */
-  onAfinar: (id: string, tonalidad: Tonalidad, fuerza: number, progreso: (p: number) => void) => Promise<string | null>;
-  /** Las notas que se cantan en una toma (para el editor de notas); el motivo si no se puede */
+  /** «Afinar la voz»: la misma toma, afinada en la tonalidad (`escala`: «sola», «cromatica» o «tónica:modo») con esa fuerza */
+  onAfinar: (id: string, escala: string, tonalidad: Tonalidad, fuerza: number, progreso: (p: number) => void) => Promise<string | null>;
+  /** Las notas que se cantan en una toma, sin afinar (para el afinador); el motivo si no se puede */
   onNotas: (id: string, progreso: (p: number) => void) => Promise<DatosNotas | string>;
-  /** Cambiar las notas de una toma: sale una toma nueva afinada en su carpeta, que pasa a sonar */
-  onCambiarNotas: (id: string, notas: NotaVoz[], destinos: (number | null)[], correccion: number, tonalidad: Tonalidad, progreso: (p: number) => void) => Promise<string | null>;
+  /** El afinador: afina la toma en su sitio con esta receta (null: como la grabaste); `sesion`, cada vez que se abre */
+  onAfinarNotas: (id: string, sesion: string, receta: RecetaAfinar | null, progreso?: (p: number) => void) => Promise<string | null>;
   /** El pulso de la base (las líneas del compás y la cuadrícula con imán); null si aún no se sabe */
   pulso: ClickCancion | null;
   buscandoPulso: "no" | "buscando" | "sin";
@@ -831,7 +832,7 @@ export default function VistaPistas({
   onTonalidad,
   onAfinar: onAfinarFuera,
   onNotas,
-  onCambiarNotas: onCambiarNotasFuera,
+  onAfinarNotas: onAfinarNotasFuera,
   pulso,
   buscandoPulso,
   onBuscarPulso,
@@ -947,7 +948,7 @@ export default function VistaPistas({
   const onIgualar: Props["onIgualar"] = (g, si) => conAviso(bloqueo(filaDeGrupo(g)), () => onIgualarFuera(g, si));
   const onEditar: Props["onEditar"] = (id, e) => conAviso(bloqueo(filaDeToma(id)), () => onEditarFuera(id, e));
   const onAfinar: Props["onAfinar"] = (id, ...r) => conAviso(bloqueo(filaDeToma(id)), () => onAfinarFuera(id, ...r));
-  const onCambiarNotas: Props["onCambiarNotas"] = (id, ...r) => conAviso(bloqueo(filaDeToma(id)), () => onCambiarNotasFuera(id, ...r));
+  const onAfinarNotas: Props["onAfinarNotas"] = (id, ...r) => conAviso(bloqueo(filaDeToma(id)), () => onAfinarNotasFuera(id, ...r));
   const onBorrar: Props["onBorrar"] = (id) => conAviso(bloqueo(filaDeToma(id)), () => onBorrarFuera(id));
   const onEstirar: Props["onEstirar"] = (clave, ...r) => conAviso(bloqueo(filaDeClave(clave)), () => onEstirarFuera(clave, ...r));
   const onUnir: Props["onUnir"] = (c) =>
@@ -1355,13 +1356,11 @@ export default function VistaPistas({
     setAviso(null);
     setNota(null);
     setAfinando(0);
-    const motivo = await onAfinar(a.id, ton, a.fuerza, (p) => setAfinando(p));
+    const motivo = await onAfinar(a.id, a.elegida, ton, a.fuerza, (p) => setAfinando(p));
     setAfinando(null);
     if (motivo) return setAviso(motivo);
     setAfinar(null);
-    setElegida(null);
-    abrirCarpeta(grupoDeToma(t), true);
-    setNota(`«${nombreAfinada(t.nombre)}» suena ahora (${nombreTonalidad(ton, notacion)}). La original sigue en su carpeta: tócala para comparar.`);
+    setNota(`«${t.nombre}» suena ahora afinada (${nombreTonalidad(ton, notacion)}, ${textoFuerza(a.fuerza)}). «Como estaba» la deja como la grabaste.`);
   };
 
   // ---- La herramienta de arriba: ✋ mover, ✂ cortar o ★ elegir lo mejor de cada toma ----
@@ -4160,7 +4159,14 @@ export default function VistaPistas({
         <Pantalla posicion={posicion} pulso={pulso} buscandoPulso={buscandoPulso} onBuscarPulso={onBuscarPulso} tono={tono} leyendoTono={leyendoTono} onTono={leerTono} notacion={notacion} />
         <div className="vp-mandos">
           {deshacer > 0 && (
-            <button type="button" className="boton-redondo vp-deshacer" onClick={() => void editar(null, null)} disabled={editando} aria-label="Deshacer (Ctrl + Z)" title="Deshacer (Ctrl + Z)">
+            <button
+              type="button"
+              className="boton-redondo vp-deshacer"
+              onClick={() => void editar(null, null)}
+              disabled={editando || !!tomaNotas}
+              aria-label="Deshacer (Ctrl + Z)"
+              title="Deshacer (Ctrl + Z)"
+            >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M9 14 4 9l5-5" />
                 <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
@@ -4172,7 +4178,7 @@ export default function VistaPistas({
               type="button"
               className="boton-redondo vp-deshacer"
               onClick={() => void rehacerAhora()}
-              disabled={editando}
+              disabled={editando || !!tomaNotas}
               aria-label="Rehacer (Ctrl + Y)"
               title="Rehacer (Ctrl + Y o Ctrl + Mayús + Z)"
             >
@@ -4740,7 +4746,7 @@ export default function VistaPistas({
 
       {tomaNotas && (
         <EditorNotas
-          key={`${tomaNotas.id}:${tomaNotas.ver ?? ""}`}
+          key={tomaNotas.id}
           nombre={tomaNotas.nombre}
           nombreVoz={nombreVoz(vozDe(tomaNotas))}
           color={colorVoz(vozDe(tomaNotas))}
@@ -4748,17 +4754,9 @@ export default function VistaPistas({
           empieza={tomaNotas.desde / FRECUENCIA}
           posicion={posicion}
           notacion={notacion}
+          afinada={!!tomaNotas.afinado}
           cargar={(p) => onNotas(tomaNotas.id, p)}
-          onCrear={async (ns, ds, c, ton, p) => {
-            const t = tomaNotas;
-            const motivo = await onCambiarNotas(t.id, ns, ds, c, ton, p);
-            if (motivo) return motivo;
-            setNotasDe(null);
-            setElegida(null);
-            abrirCarpeta(grupoDeToma(t), true);
-            setNota(`«${nombreAfinada(t.nombre)}» suena ahora con las notas cambiadas. La original sigue en su carpeta: tócala para comparar.`);
-            return null;
-          }}
+          onAplicar={(sesion, receta, p) => onAfinarNotas(tomaNotas.id, sesion, receta, p)}
           onIr={onIr}
           onCerrar={() => setNotasDe(null)}
         />
@@ -5023,9 +5021,7 @@ export default function VistaPistas({
                     Cancelar
                   </button>
                 </div>
-                <p className="vp-ayuda">
-                  Natural corrige despacio y deja tu vibrato; Robot salta de nota al instante. Sale una toma nueva afinada en la misma carpeta y la original se queda para comparar.
-                </p>
+                <p className="vp-ayuda">Natural corrige despacio y deja tu vibrato; Robot salta de nota al instante. Se afina la misma toma; «Como estaba» la deja como la grabaste.</p>
               </div>
             ) : (
               <div className="vp-pie-botones vp-editar">
@@ -5035,6 +5031,22 @@ export default function VistaPistas({
                 <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirAfinar(tomaSel)}>
                   Afinar la voz
                 </button>
+                {tomaSel.afinado && (
+                  <button
+                    type="button"
+                    className="boton-texto"
+                    disabled={editando}
+                    title="Tu voz tal como la grabaste (↶ lo deshace)"
+                    onClick={() =>
+                      void onAfinarNotas(tomaSel.id, `como:${Date.now()}`, null).then((m) => {
+                        if (m) setAviso(m);
+                        else setNota(`«${tomaSel.nombre}» suena como la grabaste.`);
+                      })
+                    }
+                  >
+                    Como estaba
+                  </button>
+                )}
                 <button type="button" className="boton-texto vp-borrar" disabled={editando} onClick={() => void borrarToma(tomaSel)}>
                   Borrar «{tomaSel.nombre}» entera
                 </button>

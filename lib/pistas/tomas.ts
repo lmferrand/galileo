@@ -60,9 +60,7 @@ export async function leerTomasDeCancion(id: string): Promise<{ fichas: TomaCanc
  */
 export function ventanaDe(entera: Int16Array, ficha: TomaCancion): { datos: Int16Array; ficha: TomaCancion } {
   const total = entera.length >> 1;
-  const a = Math.min(lecturaDeToma(ficha), total);
-  const pide = ficha.lectura === undefined && ficha.total === undefined ? total - a : ficha.frames;
-  const b = Math.max(a, Math.min(total, a + Math.max(0, Math.round(pide))));
+  const { a, b } = limitesVentana(total, ficha);
   const puesta: TomaCancion = { ...ficha, frames: b - a, ...(ficha.lectura !== undefined || ficha.total !== undefined ? { total } : {}) };
   if (a === 0 && b === total) return { datos: entera, ficha: puesta };
   const datos = entera.slice(a * 2, b * 2);
@@ -81,6 +79,13 @@ export function ventanaDe(entera: Int16Array, ficha: TomaCancion): { datos: Int1
     }
   }
   return { datos, ficha: puesta };
+}
+
+/** De qué fotograma a qué fotograma de su archivo (de `total`) suena una toma */
+export function limitesVentana(total: number, ficha: TomaCancion): { a: number; b: number } {
+  const a = Math.min(lecturaDeToma(ficha), total);
+  const pide = ficha.lectura === undefined && ficha.total === undefined ? total - a : ficha.frames;
+  return { a, b: Math.max(a, Math.min(total, a + Math.max(0, Math.round(pide)))) };
 }
 
 /** El sonido de una toma guardada: lo que suena de ella (su ventana en su archivo) */
