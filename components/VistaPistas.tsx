@@ -28,6 +28,8 @@ import { leerPreferencias } from "@/lib/preferencias";
 import type { Notacion } from "@/lib/notas";
 import { IconoMarca } from "./TransporteMesa";
 import InspectorPistas, { type CanalInspector } from "./InspectorPistas";
+import EditorNotas, { type DatosNotas } from "./EditorNotas";
+import type { NotaVoz } from "@/lib/pistas/notasVoz";
 import { leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 
 export interface FilaPista {
@@ -78,6 +80,10 @@ interface Props {
   onTonalidad: (id: string) => Promise<Tonalidad | null>;
   /** Afinar la voz de una toma: sale una toma nueva afinada en su carpeta, que pasa a sonar */
   onAfinar: (id: string, tonalidad: Tonalidad, fuerza: number, progreso: (p: number) => void) => Promise<string | null>;
+  /** Las notas que se cantan en una toma (para el editor de notas); el motivo si no se puede */
+  onNotas: (id: string, progreso: (p: number) => void) => Promise<DatosNotas | string>;
+  /** Cambiar las notas de una toma: sale una toma nueva afinada en su carpeta, que pasa a sonar */
+  onCambiarNotas: (id: string, notas: NotaVoz[], destinos: (number | null)[], correccion: number, tonalidad: Tonalidad, progreso: (p: number) => void) => Promise<string | null>;
   /** El pulso de la base (las líneas del compás y la cuadrícula con imán); null si aún no se sabe */
   pulso: ClickCancion | null;
   buscandoPulso: "no" | "buscando" | "sin";
@@ -522,6 +528,8 @@ export default function VistaPistas({
   onEditar,
   onTonalidad,
   onAfinar,
+  onNotas,
+  onCambiarNotas,
   pulso,
   buscandoPulso,
   onBuscarPulso,
@@ -831,6 +839,15 @@ export default function VistaPistas({
   const [afinar, setAfinar] = useState<{ id: string; sola: Tonalidad | null; elegida: string; fuerza: number } | null>(null);
   /** Afinando: lo que va (de 0 a 1) */
   const [afinando, setAfinando] = useState<number | null>(null);
+  // El editor de notas (abajo): la toma que se edita
+  const [notasDe, setNotasDe] = useState<string | null>(null);
+  const tomaNotas = notasDe ? (tomas.find((x) => x.id === notasDe) ?? null) : null;
+  const abrirNotas = (t: TomaCancion) => {
+    setAviso(null);
+    setNota(null);
+    setAfinar(null);
+    setNotasDe(t.id);
+  };
   const abrirAfinar = (t: TomaCancion) => {
     setAviso(null);
     setNota(null);
@@ -1235,6 +1252,7 @@ export default function VistaPistas({
       onPointerMove={mover}
       onPointerUp={soltar}
       onPointerCancel={cancelar}
+      onDoubleClick={() => herramienta === "mover" && abrirNotas(t)}
       role="button"
       tabIndex={0}
       aria-label={o.etiqueta}
@@ -1418,7 +1436,7 @@ export default function VistaPistas({
   };
 
   return (
-    <div className="vp" role="dialog" aria-modal="true" aria-label={`Vista de pistas de ${nombre}`}>
+    <div className={`vp${tomaNotas ? " con-notas" : ""}`} role="dialog" aria-modal="true" aria-label={`Vista de pistas de ${nombre}`}>
       <header className="vp-cabecera vp-control">
         <button type="button" className="boton-texto vp-listo" onClick={onCerrar}>
           Listo
@@ -1782,6 +1800,32 @@ export default function VistaPistas({
         </div>
       </div>
 
+      {tomaNotas && (
+        <EditorNotas
+          key={`${tomaNotas.id}:${tomaNotas.ver ?? ""}`}
+          nombre={tomaNotas.nombre}
+          nombreVoz={nombreVoz(vozDe(tomaNotas))}
+          color={colorVoz(vozDe(tomaNotas))}
+          ondas={ondas[claveOnda(tomaNotas)]}
+          empieza={tomaNotas.desde / FRECUENCIA}
+          posicion={posicion}
+          notacion={notacion}
+          cargar={(p) => onNotas(tomaNotas.id, p)}
+          onCrear={async (ns, ds, c, ton, p) => {
+            const t = tomaNotas;
+            const motivo = await onCambiarNotas(t.id, ns, ds, c, ton, p);
+            if (motivo) return motivo;
+            setNotasDe(null);
+            setElegida(null);
+            abrirCarpeta(grupoDeToma(t), true);
+            setNota(`«${nombreAfinada(t.nombre)}» suena ahora con las notas cambiadas. La original sigue en su carpeta: tócala para comparar.`);
+            return null;
+          }}
+          onIr={onIr}
+          onCerrar={() => setNotasDe(null)}
+        />
+      )}
+
       <footer className="vp-pie" aria-live="polite">
         {tomaSel ? (
           <>
@@ -1953,6 +1997,9 @@ export default function VistaPistas({
               </div>
             ) : (
               <div className="vp-pie-botones vp-editar">
+                <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirNotas(tomaSel)}>
+                  ♪ Editar notas
+                </button>
                 <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirAfinar(tomaSel)}>
                   Afinar la voz
                 </button>

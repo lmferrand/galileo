@@ -202,23 +202,30 @@ export function tonalidadDe({ f0 }: Analisis, la4 = 440): Tonalidad {
  * corrige se suaviza con un tiempo que da la fuerza: así, en «natural», el vibrato y las subidas rápidas
  * se quedan y solo se corrige hacia dónde va la nota; en «robot» se clava al instante.
  */
+/** Si una nota (MIDI) es de la tonalidad */
+export function enEscala(m: number, tonalidad: Tonalidad): boolean {
+  return ESCALAS[tonalidad.modo].some((g) => (g + tonalidad.tonica) % 12 === ((Math.round(m) % 12) + 12) % 12);
+}
+
+/** La nota de la tonalidad (MIDI entero) más cercana a una nota cantada (MIDI con decimales) */
+export function notaCercana(m: number, tonalidad: Tonalidad): number {
+  const r = Math.round(m);
+  for (let d = 0; d <= 6; d++) {
+    // (de las dos que estén a la misma distancia, la más cercana de verdad)
+    const a = r - d;
+    const b = r + d;
+    const va = enEscala(a, tonalidad);
+    const vb = enEscala(b, tonalidad);
+    if (va && vb) return Math.abs(m - a) <= Math.abs(m - b) ? a : b;
+    if (va) return a;
+    if (vb) return b;
+  }
+  return r;
+}
+
 export function correcciones({ f0 }: Analisis, tonalidad: Tonalidad, fuerza: number, la4 = 440): Float32Array {
-  const escala = new Set(ESCALAS[tonalidad.modo].map((g) => (g + tonalidad.tonica) % 12));
-  const vale = (m: number) => escala.has(((m % 12) + 12) % 12);
-  const cercana = (m: number) => {
-    const r = Math.round(m);
-    for (let d = 0; d <= 6; d++) {
-      // (de las dos que estén a la misma distancia, la más cercana de verdad)
-      const a = r - d;
-      const b = r + d;
-      const va = vale(a);
-      const vb = vale(b);
-      if (va && vb) return Math.abs(m - a) <= Math.abs(m - b) ? a : b;
-      if (va) return a;
-      if (vb) return b;
-    }
-    return r;
-  };
+  const vale = (m: number) => enEscala(m, tonalidad);
+  const cercana = (m: number) => notaCercana(m, tonalidad);
   const f = Math.max(0, Math.min(1, fuerza));
   const tiempo = 0.2 * Math.pow(1 - f, 1.5);
   const seguir = tiempo > 0 ? Math.exp(-PASO / FRECUENCIA / tiempo) : 0;

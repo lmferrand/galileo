@@ -12,6 +12,7 @@ import { useHorizontal } from "@/lib/horizontal";
 import { actualizarCancion, borrarTomaCancion, guardarTomaCancion, leerAudioToma, renombrarCancion } from "@/lib/pistas/almacen";
 import { crearWav, leerWav } from "@/lib/pistas/wav";
 import { afinarVoz, analizarVoz, nombreAfinada, tonalidadDe, type Analisis, type Tonalidad } from "@/lib/pistas/afinarVoz";
+import { alturas, cambiarNotas, notasDeVoz, type NotaVoz } from "@/lib/pistas/notasVoz";
 import { esCopiaAlRitmo } from "@/lib/pistas/alRitmo";
 import { leerPreferencias } from "@/lib/preferencias";
 import { callarSonido, comoBorrar, conCorte, fichaMovida, fichaRecortada, MINIMO, recortarSonido, type Edicion } from "@/lib/pistas/editar";
@@ -928,7 +929,6 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     enCola(async () => {
       const t = tomasAhora.current.find((x) => x.id === idToma);
       if (!t) return null;
-      const id = cancion.id;
       const la4 = leerPreferencias().la4;
       let afinada: Int16Array;
       try {
@@ -939,32 +939,66 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       } catch (err) {
         return motivoDe(err, "No se ha podido afinar esa toma.");
       }
-      if (idVivo.current !== id) return null;
-      const ficha: TomaCancion = {
-        id: idNuevo(),
-        nombre: nombreAfinada(t.nombre),
-        desde: t.desde,
-        frames: afinada.length >> 1,
-        volumen: t.volumen,
-        silencio: false,
-        creada: Date.now(),
-        grupo: grupoDeToma(t),
-        aparte: true,
-        ...(t.movida ? { movida: t.movida } : {}),
-        ...(t.voz ? { voz: t.voz } : {}),
-        ...(t.cortes?.length ? { cortes: t.cortes } : {}),
-      };
-      try {
-        await guardarTomaCancion(id, ficha, crearWav(afinada, FRECUENCIA), MAX_TOMAS_CANCION);
-      } catch (err) {
-        return motivoDe(err, "No se ha podido guardar la toma afinada.");
-      }
-      if (idVivo.current !== id) return null;
-      fuentesTomas.current.set(`${id}:${ficha.id}:`, afinada);
-      ponerTomas([...tomasAhora.current, ficha]);
-      apuntarFichas(tomasAhora.current);
-      return sonarToma(ficha.id, true);
+      return guardarAfinada(t, afinada, Date.now());
     });
+  /** Las notas que cantas en una toma, para el editor de notas: su altura cada 10 ms, las notas y la tonalidad */
+  const notasToma = async (idToma: string, progreso: (p: number) => void): Promise<{ alturas: Float32Array; notas: NotaVoz[]; tonalidad: Tonalidad } | string> => {
+    const t = tomasAhora.current.find((x) => x.id === idToma);
+    if (!t) return "Esa toma ya no está.";
+    try {
+      const a = await analisisDe(t, progreso);
+      const la4 = leerPreferencias().la4;
+      const notas = notasDeVoz(a, la4);
+      if (!notas.length) return "No se oye ninguna nota clara en esta toma.";
+      return { alturas: alturas(a.f0, la4), notas, tonalidad: tonalidadDe(a, la4) };
+    } catch (err) {
+      return motivoDe(err, "No se ha podido escuchar esa toma.");
+    }
+  };
+  /** Cambia las notas de una toma (las movidas y la corrección): sale una toma nueva («… afinada») que pasa a sonar */
+  const cambiarNotasToma = (idToma: string, notas: NotaVoz[], destinos: (number | null)[], correccion: number, tonalidad: Tonalidad, progreso: (p: number) => void): Promise<string | null> =>
+    enCola(async () => {
+      const t = tomasAhora.current.find((x) => x.id === idToma);
+      if (!t) return null;
+      let afinada: Int16Array;
+      try {
+        const datos = await fuenteDe(t);
+        const a = await analisisDe(t, (p) => progreso(p * 0.4));
+        afinada = await cambiarNotas(datos, a, notas, destinos, correccion, tonalidad, (p) => progreso(0.4 + p * 0.6));
+      } catch (err) {
+        return motivoDe(err, "No se han podido cambiar las notas de esa toma.");
+      }
+      return guardarAfinada(t, afinada, Date.now());
+    });
+  /** Guarda la voz afinada de una toma como toma nueva en su carpeta, que pasa a sonar (la original se queda apartada) */
+  const guardarAfinada = async (t: TomaCancion, afinada: Int16Array, creada: number): Promise<string | null> => {
+    const id = cancion.id;
+    if (idVivo.current !== id) return null;
+    const ficha: TomaCancion = {
+      id: idNuevo(),
+      nombre: nombreAfinada(t.nombre),
+      desde: t.desde,
+      frames: afinada.length >> 1,
+      volumen: t.volumen,
+      silencio: false,
+      creada,
+      grupo: grupoDeToma(t),
+      aparte: true,
+      ...(t.movida ? { movida: t.movida } : {}),
+      ...(t.voz ? { voz: t.voz } : {}),
+      ...(t.cortes?.length ? { cortes: t.cortes } : {}),
+    };
+    try {
+      await guardarTomaCancion(id, ficha, crearWav(afinada, FRECUENCIA), MAX_TOMAS_CANCION);
+    } catch (err) {
+      return motivoDe(err, "No se ha podido guardar la toma afinada.");
+    }
+    if (idVivo.current !== id) return null;
+    fuentesTomas.current.set(`${id}:${ficha.id}:`, afinada);
+    ponerTomas([...tomasAhora.current, ficha]);
+    apuntarFichas(tomasAhora.current);
+    return sonarToma(ficha.id, true);
+  };
   /** Quita «Al ritmo» de toda la canción: en cada carpeta vuelve a sonar la toma de la que salió y las copias «… al ritmo» se borran */
   const quitarAlRitmo = (): Promise<string | null> =>
     enCola(async () => {
@@ -1808,6 +1842,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onEditar={editarToma}
         onTonalidad={tonalidadToma}
         onAfinar={afinarToma}
+        onNotas={notasToma}
+        onCambiarNotas={cambiarNotasToma}
         pulso={click}
         buscandoPulso={buscandoPulso}
         onBuscarPulso={() => void sacarElPulso(false)}
