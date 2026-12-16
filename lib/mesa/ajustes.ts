@@ -250,6 +250,12 @@ function reverbGuardada(g: unknown, base: AjustesCanal["reverb"]): AjustesCanal[
   };
 }
 
+/**
+ * Aviso de que los ajustes guardados (efectos de las pistas o el volumen general) se han cambiado
+ * fuera de la Mesa (en la vista de pistas): la Mesa, si está abierta debajo, los vuelve a leer.
+ */
+export const EVENTO_AJUSTES = "galileo:ajustes-cambiados";
+
 export function leerAjustesMesa(): AjustesMesa {
   try {
     const p = JSON.parse(localStorage.getItem(CLAVE) ?? "null") as (Partial<AjustesMesa> & { v?: number }) | null;

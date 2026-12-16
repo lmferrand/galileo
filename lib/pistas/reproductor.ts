@@ -218,6 +218,11 @@ export class Reproductor {
     this.canales[i]?.aplicar(paraPista(a));
   }
 
+  /** Lo que suena por el canal de una pista, para dibujar su espectro (ecualizador de la vista de pistas) */
+  espectroPista(i: number): AnalyserNode | null {
+    return this.canales[i]?.espectro ?? null;
+  }
+
   /** El volumen general de la Mesa, que también manda en la canción. */
   volumenGeneral(v: number) {
     if (this.general && this.ctx) this.general.gain.setTargetAtTime(v, this.ctx.currentTime, 0.03);

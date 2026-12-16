@@ -41,6 +41,7 @@ import {
 import { tomaA, type Toma } from "@/lib/mesa/toma";
 import { ondaDe, ondasDe, type Ondas } from "@/lib/pistas/onda";
 import VistaPistas from "./VistaPistas";
+import { conMaestros, EVENTO_AJUSTES, generalCancion, guardarAjustesMesa, guardarAjustesPistas, leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 import { IconoMarca } from "./TransporteMesa";
 import { leerPistasDeCancion, pulsoDeCancion } from "@/lib/pistas/cargar";
 import {
@@ -1779,6 +1780,31 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onVoz={cambiarVoz}
         onQuitarVoz={quitarVoz}
         canalesVoces={canalesVoces}
+        mezcla={{
+          volumen,
+          silencio,
+          solo,
+          onVolumen: (i, v) => setVolumen((vs) => vs.map((x, j) => (j === i ? v : x))),
+          onSilencio: (i) => setSilencio((s) => cambiar(s, i)),
+          onSolo: (i) => setSolo((s) => cambiar(s, i)),
+          // (se guarda, suena al momento y, si la Mesa está abierta debajo, se entera)
+          onAjustes: (i: number, a: AjustesCanal) => {
+            const lista = leerAjustesPistas(PISTAS.length);
+            lista[i] = a;
+            guardarAjustesPistas(lista);
+            rep.current?.aplicarPista(i, conMaestros(a, leerAjustesMesa().maestros));
+            window.dispatchEvent(new Event(EVENTO_AJUSTES));
+          },
+          onGeneral: (v: number) => {
+            const a = { ...leerAjustesMesa(), general: v };
+            guardarAjustesMesa(a);
+            rep.current?.volumenGeneral(generalCancion(a));
+            window.dispatchEvent(new Event(EVENTO_AJUSTES));
+          },
+          niveles: () => rep.current?.niveles() ?? null,
+          reducciones: () => rep.current?.reducciones() ?? [],
+          espectro: (i: number) => rep.current?.espectroPista(i) ?? null,
+        }}
         onEditar={editarToma}
         onTonalidad={tonalidadToma}
         onAfinar={afinarToma}

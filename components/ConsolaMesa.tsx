@@ -24,6 +24,7 @@ import {
   AJUSTES_INICIALES,
   AJUSTES_PISTA,
   conMaestros,
+  EVENTO_AJUSTES,
   generalCancion,
   guardarAjustesMesa,
   guardarAjustesPistas,
@@ -523,6 +524,21 @@ export default function ConsolaMesa({
     pistas.volumenGeneral(generalCancion(nuevo));
     if (reverbODelay) ajustesPistas.forEach((c, i) => pistas.aplicar(i, conMaestros(c, nuevo.maestros)));
   };
+  // La vista de pistas también cambia los efectos de las pistas y el volumen general (con la Mesa
+  // debajo): al avisar, se vuelven a leer de lo guardado y las entradas se ponen al día
+  const alCambiarFuera = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    alCambiarFuera.current = () => {
+      setAjustes(null);
+      setAjustesPistas(null);
+      mesa.aplicar(conSolo(leerAjustesMesa()));
+    };
+  });
+  useEffect(() => {
+    const f = () => alCambiarFuera.current();
+    window.addEventListener(EVENTO_AJUSTES, f);
+    return () => window.removeEventListener(EVENTO_AJUSTES, f);
+  }, []);
   // La pantalla enseña el mando que se mueve y, al rato, vuelve a lo suyo
   const leer = (donde: string, texto: string) => {
     setLectura({ donde, texto });

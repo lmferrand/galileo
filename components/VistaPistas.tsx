@@ -27,6 +27,8 @@ import { esCopiaAlRitmo, puntosRejilla, REJILLAS, type Rejilla } from "@/lib/pis
 import { leerPreferencias } from "@/lib/preferencias";
 import type { Notacion } from "@/lib/notas";
 import { IconoMarca } from "./TransporteMesa";
+import InspectorPistas, { type CanalInspector } from "./InspectorPistas";
+import { leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 
 export interface FilaPista {
   id: string;
@@ -107,8 +109,30 @@ interface Props {
   onQuitarVoz: (i: number) => void;
   /** El canal de la Mesa (pista libre: 0 a 5) por el que va cada voz; −1: con las demás tomas */
   canalesVoces: number[];
+  /** La mezcla de cada canal de pista (orden de PISTAS), para el inspector */
+  mezcla: MezclaVista;
   onCerrar: () => void;
 }
+
+/** Lo que el inspector necesita de la mezcla: volumen, M, S y efectos de cada canal de pista, niveles y salida */
+export interface MezclaVista {
+  /** Como en Pistas: el multiplicador del canal es su cuadrado */
+  volumen: number[];
+  silencio: boolean[];
+  solo: boolean[];
+  onVolumen: (i: number, v: number) => void;
+  onSilencio: (i: number) => void;
+  onSolo: (i: number) => void;
+  /** Los efectos de un canal cambian: se guardan, suenan y la Mesa se entera */
+  onAjustes: (i: number, a: AjustesCanal) => void;
+  /** El volumen general (multiplicador) */
+  onGeneral: (v: number) => void;
+  niveles: () => { pistas: number[]; general: number; izq: number; der: number } | null;
+  reducciones: () => number[];
+  espectro: (i: number) => AnalyserNode | null;
+}
+
+type SelCanal = { k: "pista"; id: string } | { k: "voz"; v: number };
 
 // ——— El aspecto de estudio: cada pista con su icono y su color de cinta, y la pantalla de arriba ———
 
@@ -513,6 +537,7 @@ export default function VistaPistas({
   onVoz,
   onQuitarVoz,
   canalesVoces,
+  mezcla,
   onCerrar,
 }: Props) {
   // (por encima de todo lo de la Mesa: se puede abrir encima de ella)
@@ -748,6 +773,54 @@ export default function VistaPistas({
   const tomasDeVoz = (v: number) => tomas.filter((t) => vozDe(t) === v && !t.trozos).length;
   const nombreVoz = (v: number) => voces[v]?.nombre.trim() || `Voz ${v + 1}`;
   const tomaSel = elegida ? (tomas.find((t) => t.id === elegida.id) ?? null) : null;
+
+  // ——— El inspector: la tira de canal de la pista elegida (al tocar su nombre) y la Salida ———
+  const [inspector, setInspector] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 1000px)").matches);
+  const [selCanal, setSelCanal] = useState<SelCanal | null>(null);
+  const [canales, setCanales] = useState<AjustesCanal[]>(() => leerAjustesPistas(PISTAS.length));
+  const [general, setGeneral] = useState(() => leerAjustesMesa().general);
+  const selInsp: SelCanal | null =
+    selCanal && (selCanal.k === "pista" ? pistas.some((p) => p.id === selCanal.id) : selCanal.v < voces.length)
+      ? selCanal
+      : tomaSel
+        ? { k: "voz", v: vozDe(tomaSel) }
+        : pistas[0]
+          ? { k: "pista", id: pistas[0].id }
+          : voces.length
+            ? { k: "voz", v: 0 }
+            : null;
+  const esSel = (x: SelCanal) => !!selInsp && selInsp.k === x.k && (x.k === "pista" ? selInsp.k === "pista" && selInsp.id === x.id : selInsp.k === "voz" && selInsp.v === x.v);
+  let canalInsp: CanalInspector | null = null;
+  if (selInsp) {
+    const ci = selInsp.k === "pista" ? PISTAS.findIndex((p) => p.id === selInsp.id) : (canalesVoces[selInsp.v] ?? -1);
+    const v = selInsp.k === "voz" ? selInsp.v : -1;
+    const nombreCanal = selInsp.k === "pista" ? (pistas.find((p) => p.id === selInsp.id)?.nombre ?? "") : nombreVoz(v);
+    canalInsp = {
+      nombre: nombreCanal,
+      color: selInsp.k === "pista" ? COLOR_TIPO[tipoDePista(selInsp.id, nombreCanal)] : colorVoz(v),
+      ajustes: ci >= 0 ? (canales[ci] ?? null) : null,
+      onAjustes: (f) => {
+        if (ci < 0 || !canales[ci]) return;
+        const a = f(canales[ci]);
+        setCanales((cs) => cs.map((x, j) => (j === ci ? a : x)));
+        mezcla.onAjustes(ci, a);
+      },
+      volumen: ci >= 0 ? (mezcla.volumen[ci] ?? 1) ** 2 : (voces[v]?.volumen ?? 1),
+      onVolumen: (x) => (ci >= 0 ? mezcla.onVolumen(ci, Math.sqrt(x)) : onVoz(v, { volumen: Math.min(1.5, x) })),
+      silencio: ci >= 0 ? !!mezcla.silencio[ci] : !!voces[v]?.silencio,
+      onSilencio: () => (ci >= 0 ? mezcla.onSilencio(ci) : onVoz(v, { silencio: !voces[v]?.silencio })),
+      solo: ci >= 0 ? !!mezcla.solo[ci] : false,
+      onSolo: () => {
+        if (ci >= 0) mezcla.onSolo(ci);
+        else setNota("Esta voz no tiene canal propio: su solo no se puede poner aquí.");
+      },
+      nivel: () => (ci >= 0 ? (mezcla.niveles()?.pistas[ci] ?? 0) : 0),
+      reduccion: () => (ci >= 0 ? (mezcla.reducciones()[ci] ?? 0) : 0),
+      espectro: () => (ci >= 0 ? mezcla.espectro(ci) : null),
+      sinCanal: ci < 0 ? "Esta voz va junto con las demás tomas (en la Mesa no le queda un canal libre): aquí tiene su volumen, pero no sus efectos." : undefined,
+    };
+  }
+  const elegirCanal = (x: SelCanal) => setSelCanal(x);
   const piezaSel = pieza && tomaSel && !elegida?.carpeta && pieza.id === tomaSel.id && piezasDe(tomaSel).some((x) => x.ini === pieza.ini && x.fin === pieza.fin) ? pieza : null;
   /** La elegida se puede editar (no una carpeta entera ni «Lo mejor», que se hace con trozos de las demás) */
   const editable = !!tomaSel && !elegida?.carpeta && !tomaSel.trozos;
@@ -1432,6 +1505,19 @@ export default function VistaPistas({
       </header>
 
       <div className="vp-herramientas" role="toolbar" aria-label="Herramientas">
+        <button
+          type="button"
+          className="vp-insp-boton"
+          aria-pressed={inspector}
+          onClick={() => setInspector((x) => !x)}
+          title="Inspector: la tira de canal y los efectos de la pista elegida (toca el nombre de una pista)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 11v6M12 7.6v.2" />
+          </svg>
+          <span>Inspector</span>
+        </button>
         <div className="vp-rejilla" role="group" aria-label="Herramienta">
           {(
             [
@@ -1474,199 +1560,224 @@ export default function VistaPistas({
         </label>
       </div>
 
-      <div className={`vp-cuerpo con-${herramienta}`}>
-        <div className="vp-nombres">
-          <div className="vp-regla-hueco">
-            {pulso && (
-              <span className="vp-tempo" title={`El ritmo de la base: ${Math.round(pulso.bpm)} golpes por minuto`}>
-                ♩ {Math.round(pulso.bpm)}
-              </span>
-            )}
-          </div>
-          {pistas.map((p, i) => {
-            const tipo = tipoDePista(p.id, p.nombre);
-            return (
-              <div key={p.id} className={`vp-cab${p.apagada ? " apagada" : ""}`} style={{ "--color": COLOR_TIPO[tipo] } as CSSProperties}>
-                <span className="vp-cab-num">{i + 1}</span>
-                <span className="vp-cab-icono">
-                  <IconoPista tipo={tipo} />
+      <div className={`vp-medio${inspector ? " con-inspector" : ""}`}>
+        {inspector && canalInsp && (
+          <InspectorPistas
+            canal={canalInsp}
+            general={general}
+            onGeneral={(v) => {
+              setGeneral(v);
+              mezcla.onGeneral(v);
+            }}
+            nivelSalida={() => {
+              const n = mezcla.niveles();
+              return { izq: n?.izq ?? 0, der: n?.der ?? 0 };
+            }}
+            tocando={tocando}
+            onCerrar={() => setInspector(false)}
+          />
+        )}
+        <div className={`vp-cuerpo con-${herramienta}`}>
+          <div className="vp-nombres">
+            <div className="vp-regla-hueco">
+              {pulso && (
+                <span className="vp-tempo" title={`El ritmo de la base: ${Math.round(pulso.bpm)} golpes por minuto`}>
+                  ♩ {Math.round(pulso.bpm)}
                 </span>
-                <span className="vp-cab-nombre" title={p.nombre}>
-                  {p.nombre}
-                </span>
-                <span className="vp-cab-botones">
-                  <button
-                    type="button"
-                    className="vp-ms m"
-                    aria-pressed={p.silencio}
-                    onClick={p.onSilencio}
-                    aria-label={p.silencio ? `Volver a oír ${p.nombre}` : `Callar ${p.nombre}`}
-                    title="Callar (M)"
-                  >
-                    M
-                  </button>
-                  <button type="button" className="vp-ms s" aria-pressed={p.solo} onClick={p.onSolo} aria-label={p.solo ? `Quitar el solo de ${p.nombre}` : `Solo ${p.nombre}`} title="Solo (S)">
-                    S
-                  </button>
-                  <input
-                    type="range"
-                    className="vp-cab-vol"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={Math.min(1, p.volumen)}
-                    onChange={(e) => p.onVolumen(Number(e.target.value))}
-                    aria-label={`Volumen de ${p.nombre}`}
-                    style={{ "--hecho": `${Math.min(1, p.volumen) * 100}%` } as CSSProperties}
-                  />
-                </span>
-              </div>
-            );
-          })}
-          {filas.map((f) =>
-            "voz" in f ? (
-              <div
-                key={f.clave}
-                className={`vp-voz-hueco vp-cab vp-cab-voz${vozSel === f.voz ? " elegida" : ""}${voces[f.voz].silencio ? " apagada" : ""}${vozRec === f.voz ? " rec" : ""}`}
-                style={{ "--color": colorVoz(f.voz) } as CSSProperties}
-              >
-                <span className="vp-cab-num">{pistas.length + f.voz + 1}</span>
-                <span className="vp-cab-icono">
-                  <IconoPista tipo="voz" />
-                </span>
-                <button
-                  type="button"
-                  className="vp-cab-nombre vp-cab-boton"
-                  onClick={() => elegirVoz(f.voz)}
-                  aria-label={`${nombreVoz(f.voz)}${vozRec === f.voz ? ", REC graba aquí" : ""}: toca para su nombre, su volumen y su lado`}
-                >
-                  {nombreVoz(f.voz)}
-                  <small>{vozRec === f.voz ? "REC graba aquí" : tomasDeVoz(f.voz) === 1 ? "1 toma" : `${tomasDeVoz(f.voz)} tomas`}</small>
-                </button>
-                <span className="vp-cab-botones">
-                  <button
-                    type="button"
-                    className="vp-ms m"
-                    aria-pressed={voces[f.voz].silencio}
-                    onClick={() => onVoz(f.voz, { silencio: !voces[f.voz].silencio })}
-                    aria-label={voces[f.voz].silencio ? `Volver a oír ${nombreVoz(f.voz)}` : `Callar ${nombreVoz(f.voz)}`}
-                    title="Callar (M)"
-                  >
-                    M
-                  </button>
-                  <button
-                    type="button"
-                    className="vp-ms r"
-                    aria-pressed={vozRec === f.voz}
-                    onClick={() => {
-                      onVozRec(f.voz);
-                      setAviso(null);
-                      setNota(`REC grabará en «${nombreVoz(f.voz)}».`);
-                    }}
-                    aria-label={vozRec === f.voz ? `REC graba en ${nombreVoz(f.voz)}` : `Grabar en ${nombreVoz(f.voz)}`}
-                    title="Grabar aquí (R)"
-                  >
-                    R
-                  </button>
-                </span>
-              </div>
-            ) : (
-              <div key={f.clave} className={`vp-nombre-hueco${f.dentro ? " en-carpeta" : ""}`} style={{ "--color": colorVoz(vozDe(f.toma)) } as CSSProperties}>
-                {f.nombre}
-              </div>
-            ),
-          )}
-          {voces.length < MAX_VOCES && (
-            <div className="vp-anadir-hueco">
-              <button
-                type="button"
-                className="vp-nombre vp-anadir-voz"
-                onClick={() => {
-                  const v = voces.length;
-                  onVozRec(v);
-                  setElegida(null);
-                  setNota(null);
-                  setVozElegida({ v, con: null });
-                }}
-              >
-                <span>＋ Otra voz</span>
-              </button>
+              )}
             </div>
-          )}
-        </div>
-
-        <div
-          className="vp-carriles"
-          ref={carriles}
-          onScroll={(e) => {
-            // (los nombres de las regiones siguen a la vista sin repintar nada: ver .vp-region-nombre)
-            e.currentTarget.style.setProperty("--vp-scroll", `${e.currentTarget.scrollLeft}px`);
-            const cuarto = Math.max(1, ancho / 4);
-            setDesplazado(Math.floor(e.currentTarget.scrollLeft / cuarto) * cuarto);
-          }}
-        >
-          <div className="vp-lienzo" style={{ width: lienzo }} onClick={irAlToque}>
-            <div className={`vp-regla${compases.length ? " en-compases" : ""}`}>
-              {compases.length
-                ? compases.map((c) => (
-                    <span key={`c${c.n}`} className="vp-compas" style={{ left: c.s * pxs }}>
-                      {c.n}
-                    </span>
-                  ))
-                : marcas.map((k) => (
-                    <span key={k} style={{ left: k * paso * pxs }}>
-                      {textoRegla(k * paso, paso)}
-                    </span>
-                  ))}
-              {compases.length > 0 &&
-                tiempos.map((t) => (
-                  <i key={`t${t.s}`} className="vp-tiempo" style={{ left: t.s * pxs }} aria-hidden="true">
-                    {t.texto}
-                  </i>
-                ))}
-              {partes.map((m) => (
-                <span key={`p${m.segundo}`} className="vp-parte" style={{ left: m.segundo * pxs }}>
-                  {m.nombre}
-                </span>
-              ))}
-            </div>
-            {pistas.map((p) => (
-              <div key={p.id} className={`vp-carril${p.apagada ? " apagada" : ""}`} style={{ "--color": COLOR_TIPO[tipoDePista(p.id, p.nombre)] } as CSSProperties}>
-                <div className="vp-region" style={{ width: lienzo }}>
-                  <span className="vp-region-nombre">{p.nombre}</span>
-                  {p.onda && <Onda ondas={p.onda} pxs={pxs} desde={0} ini={verIni} fin={verFin} />}
+            {pistas.map((p, i) => {
+              const tipo = tipoDePista(p.id, p.nombre);
+              return (
+                <div key={p.id} className={`vp-cab${p.apagada ? " apagada" : ""}${esSel({ k: "pista", id: p.id }) ? " sel" : ""}`} style={{ "--color": COLOR_TIPO[tipo] } as CSSProperties}>
+                  <span className="vp-cab-num">{i + 1}</span>
+                  <span className="vp-cab-icono">
+                    <IconoPista tipo={tipo} />
+                  </span>
+                  <button type="button" className="vp-cab-nombre vp-cab-elige" title={p.nombre} onClick={() => elegirCanal({ k: "pista", id: p.id })} aria-label={`${p.nombre}: verla en el inspector`}>
+                    {p.nombre}
+                  </button>
+                  <span className="vp-cab-botones">
+                    <button
+                      type="button"
+                      className="vp-ms m"
+                      aria-pressed={p.silencio}
+                      onClick={p.onSilencio}
+                      aria-label={p.silencio ? `Volver a oír ${p.nombre}` : `Callar ${p.nombre}`}
+                      title="Callar (M)"
+                    >
+                      M
+                    </button>
+                    <button type="button" className="vp-ms s" aria-pressed={p.solo} onClick={p.onSolo} aria-label={p.solo ? `Quitar el solo de ${p.nombre}` : `Solo ${p.nombre}`} title="Solo (S)">
+                      S
+                    </button>
+                    <input
+                      type="range"
+                      className="vp-cab-vol"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={Math.min(1, p.volumen)}
+                      onChange={(e) => p.onVolumen(Number(e.target.value))}
+                      aria-label={`Volumen de ${p.nombre}`}
+                      style={{ "--hecho": `${Math.min(1, p.volumen) * 100}%` } as CSSProperties}
+                    />
+                  </span>
                 </div>
-              </div>
-            ))}
+              );
+            })}
             {filas.map((f) =>
               "voz" in f ? (
-                <div key={f.clave} className={`vp-carril-voz${vozRec === f.voz ? " rec" : ""}`} style={{ "--color": colorVoz(f.voz) } as CSSProperties} aria-hidden="true" />
+                <div
+                  key={f.clave}
+                  className={`vp-voz-hueco vp-cab vp-cab-voz${vozSel === f.voz ? " elegida" : ""}${voces[f.voz].silencio ? " apagada" : ""}${vozRec === f.voz ? " rec" : ""}${esSel({ k: "voz", v: f.voz }) ? " sel" : ""}`}
+                  style={{ "--color": colorVoz(f.voz) } as CSSProperties}
+                >
+                  <span className="vp-cab-num">{pistas.length + f.voz + 1}</span>
+                  <span className="vp-cab-icono">
+                    <IconoPista tipo="voz" />
+                  </span>
+                  <button
+                    type="button"
+                    className="vp-cab-nombre vp-cab-boton"
+                    onClick={() => {
+                      elegirVoz(f.voz);
+                      elegirCanal({ k: "voz", v: f.voz });
+                    }}
+                    aria-label={`${nombreVoz(f.voz)}${vozRec === f.voz ? ", REC graba aquí" : ""}: toca para su nombre, su volumen y su lado`}
+                  >
+                    {nombreVoz(f.voz)}
+                    <small>{vozRec === f.voz ? "REC graba aquí" : tomasDeVoz(f.voz) === 1 ? "1 toma" : `${tomasDeVoz(f.voz)} tomas`}</small>
+                  </button>
+                  <span className="vp-cab-botones">
+                    <button
+                      type="button"
+                      className="vp-ms m"
+                      aria-pressed={voces[f.voz].silencio}
+                      onClick={() => onVoz(f.voz, { silencio: !voces[f.voz].silencio })}
+                      aria-label={voces[f.voz].silencio ? `Volver a oír ${nombreVoz(f.voz)}` : `Callar ${nombreVoz(f.voz)}`}
+                      title="Callar (M)"
+                    >
+                      M
+                    </button>
+                    <button
+                      type="button"
+                      className="vp-ms r"
+                      aria-pressed={vozRec === f.voz}
+                      onClick={() => {
+                        onVozRec(f.voz);
+                        setAviso(null);
+                        setNota(`REC grabará en «${nombreVoz(f.voz)}».`);
+                      }}
+                      aria-label={vozRec === f.voz ? `REC graba en ${nombreVoz(f.voz)}` : `Grabar en ${nombreVoz(f.voz)}`}
+                      title="Grabar aquí (R)"
+                    >
+                      R
+                    </button>
+                  </span>
+                </div>
               ) : (
-                <div key={f.clave} className={`vp-carril vp-carril-tomas${f.dentro ? " en-carpeta" : ""}${f.aparte ? " aparte" : ""}`} style={{ "--color": colorVoz(vozDe(f.toma)) } as CSSProperties}>
-                  {bloque(f.toma, f.como)}
-                  {f.cogido?.map((z) => (
-                    <div key={z.desde} className="vp-cogido" style={{ left: (z.desde / FRECUENCIA) * pxs, width: Math.max(2, ((z.hasta - z.desde) / FRECUENCIA) * pxs) }} aria-hidden="true" />
-                  ))}
-                  {barrido?.toma === f.toma.id && f.dentro && (
-                    <div
-                      className="vp-barrido"
-                      style={{ left: (Math.min(barrido.de, barrido.a) / FRECUENCIA) * pxs, width: Math.max(2, (Math.abs(barrido.a - barrido.de) / FRECUENCIA) * pxs) }}
-                      aria-hidden="true"
-                    />
-                  )}
+                <div key={f.clave} className={`vp-nombre-hueco${f.dentro ? " en-carpeta" : ""}`} style={{ "--color": colorVoz(vozDe(f.toma)) } as CSSProperties}>
+                  {f.nombre}
                 </div>
               ),
             )}
-            {voces.length < MAX_VOCES && <div className="vp-carril-anadir" aria-hidden="true" />}
-            {lineasPulso.map((l) => (
-              <div key={l.k} className={`vp-pulso ${l.como}`} style={{ left: l.s * pxs }} aria-hidden="true" />
-            ))}
-            {inicio !== null && (
-              <div className={`vp-marca${marcaVale ? "" : " apagada"}`} style={{ left: inicio * pxs }} aria-hidden="true">
-                <span>⚑ {formatoTiempo(inicio)}</span>
+            {voces.length < MAX_VOCES && (
+              <div className="vp-anadir-hueco">
+                <button
+                  type="button"
+                  className="vp-nombre vp-anadir-voz"
+                  onClick={() => {
+                    const v = voces.length;
+                    onVozRec(v);
+                    setElegida(null);
+                    setNota(null);
+                    setVozElegida({ v, con: null });
+                  }}
+                >
+                  <span>＋ Otra voz</span>
+                </button>
               </div>
             )}
-            <div className="vp-linea" ref={linea} aria-hidden="true" />
+          </div>
+
+          <div
+            className="vp-carriles"
+            ref={carriles}
+            onScroll={(e) => {
+              // (los nombres de las regiones siguen a la vista sin repintar nada: ver .vp-region-nombre)
+              e.currentTarget.style.setProperty("--vp-scroll", `${e.currentTarget.scrollLeft}px`);
+              const cuarto = Math.max(1, ancho / 4);
+              setDesplazado(Math.floor(e.currentTarget.scrollLeft / cuarto) * cuarto);
+            }}
+          >
+            <div className="vp-lienzo" style={{ width: lienzo }} onClick={irAlToque}>
+              <div className={`vp-regla${compases.length ? " en-compases" : ""}`}>
+                {compases.length
+                  ? compases.map((c) => (
+                      <span key={`c${c.n}`} className="vp-compas" style={{ left: c.s * pxs }}>
+                        {c.n}
+                      </span>
+                    ))
+                  : marcas.map((k) => (
+                      <span key={k} style={{ left: k * paso * pxs }}>
+                        {textoRegla(k * paso, paso)}
+                      </span>
+                    ))}
+                {compases.length > 0 &&
+                  tiempos.map((t) => (
+                    <i key={`t${t.s}`} className="vp-tiempo" style={{ left: t.s * pxs }} aria-hidden="true">
+                      {t.texto}
+                    </i>
+                  ))}
+                {partes.map((m) => (
+                  <span key={`p${m.segundo}`} className="vp-parte" style={{ left: m.segundo * pxs }}>
+                    {m.nombre}
+                  </span>
+                ))}
+              </div>
+              {pistas.map((p) => (
+                <div key={p.id} className={`vp-carril${p.apagada ? " apagada" : ""}`} style={{ "--color": COLOR_TIPO[tipoDePista(p.id, p.nombre)] } as CSSProperties}>
+                  <div className="vp-region" style={{ width: lienzo }}>
+                    <span className="vp-region-nombre">{p.nombre}</span>
+                    {p.onda && <Onda ondas={p.onda} pxs={pxs} desde={0} ini={verIni} fin={verFin} />}
+                  </div>
+                </div>
+              ))}
+              {filas.map((f) =>
+                "voz" in f ? (
+                  <div key={f.clave} className={`vp-carril-voz${vozRec === f.voz ? " rec" : ""}`} style={{ "--color": colorVoz(f.voz) } as CSSProperties} aria-hidden="true" />
+                ) : (
+                  <div
+                    key={f.clave}
+                    className={`vp-carril vp-carril-tomas${f.dentro ? " en-carpeta" : ""}${f.aparte ? " aparte" : ""}`}
+                    style={{ "--color": colorVoz(vozDe(f.toma)) } as CSSProperties}
+                  >
+                    {bloque(f.toma, f.como)}
+                    {f.cogido?.map((z) => (
+                      <div key={z.desde} className="vp-cogido" style={{ left: (z.desde / FRECUENCIA) * pxs, width: Math.max(2, ((z.hasta - z.desde) / FRECUENCIA) * pxs) }} aria-hidden="true" />
+                    ))}
+                    {barrido?.toma === f.toma.id && f.dentro && (
+                      <div
+                        className="vp-barrido"
+                        style={{ left: (Math.min(barrido.de, barrido.a) / FRECUENCIA) * pxs, width: Math.max(2, (Math.abs(barrido.a - barrido.de) / FRECUENCIA) * pxs) }}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </div>
+                ),
+              )}
+              {voces.length < MAX_VOCES && <div className="vp-carril-anadir" aria-hidden="true" />}
+              {lineasPulso.map((l) => (
+                <div key={l.k} className={`vp-pulso ${l.como}`} style={{ left: l.s * pxs }} aria-hidden="true" />
+              ))}
+              {inicio !== null && (
+                <div className={`vp-marca${marcaVale ? "" : " apagada"}`} style={{ left: inicio * pxs }} aria-hidden="true">
+                  <span>⚑ {formatoTiempo(inicio)}</span>
+                </div>
+              )}
+              <div className="vp-linea" ref={linea} aria-hidden="true" />
+            </div>
           </div>
         </div>
       </div>
