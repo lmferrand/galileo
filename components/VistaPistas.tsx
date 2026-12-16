@@ -34,6 +34,8 @@ import {
 import { clipRecortado, idClip, limitarBorde, tomaRecortada } from "@/lib/pistas/clips";
 import { idNuevo } from "@/lib/pistas/tomas";
 import { aislarClips, aislarTomas, copiaDeToma, cortesIguales, juntarClips, MIN_TROZO, moverRango, partesIguales, partirClipsEn, quitarRango, type Rango } from "@/lib/pistas/rango";
+import { CRUZADO_CORTO, cruzar, curva, type Curva, type Fundidos } from "@/lib/pistas/fundidos";
+import { borrarCerrando, correrDesde, MODOS_ARRASTRE, resolverSolapes, type Ambito, type ModoArrastre } from "@/lib/pistas/modos";
 import type { ClickCancion, Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
@@ -150,6 +152,15 @@ interface Props {
   /** La mezcla de cada canal de pista (orden de PISTAS), para el inspector */
   mezcla: MezclaVista;
   onCerrar: () => void;
+  /** Donde dos trozos de una fila se pisan: false, suena el de encima; true, suenan los dos */
+  juntos: boolean;
+  onJuntos: (v: boolean) => void;
+  /** El ciclo (el trozo que se repite), en segundos */
+  ciclo: { desde: number | null; hasta: number | null; activo: boolean };
+  /** Pone el ciclo y lo enciende (segundos); sin «hasta», lo apaga */
+  onCiclo: (desde: number, hasta: number | null) => void;
+  /** Toca solo ese tramo (segundos) y para al final */
+  onTocarTramo: (desde: number, hasta: number) => void;
 }
 
 /** Lo que el inspector necesita de la mezcla: volumen, M, S y efectos de cada canal de pista, niveles y salida */
@@ -541,9 +552,80 @@ interface Arrastre {
   minimo?: number;
   /** Con el asa de un clip de pista: ese clip */
   clip?: ClipPista;
+  /** El final de lo que agarras (también se pega a lo que haya cerca) y, con el imán relativo, lo que estaba fuera de la cuadrícula */
+  anclaFin?: number;
+  desfase?: number;
+  /** Un fundido: de entrada (fe), de salida (fs) o cruzado entre dos (cruce: `otra`, el de al lado; `junta`, dónde se tocan) */
+  fundido?: { lado: "fe" | "fs" | "cruce"; clave: string; otra?: string; junta?: number };
 }
 type Toque = "carpeta" | "dentro" | "suelta" | "clip";
-type Modo = "mover" | "barrer" | "fijo" | "asa" | "trozo" | "cortar" | "grupo";
+type Modo = "mover" | "barrer" | "fijo" | "asa" | "trozo" | "cortar" | "grupo" | "fundido";
+
+// ---- Lo que se guarda en el aparato del editor: cómo se suelta, el imán y las zonas del Puntero ----
+const CLAVE_PREF = "galileo:vista:editor";
+interface PrefEditor {
+  /** Qué pasa al soltar encima de otro trozo (lib/pistas/modos) */
+  modo: ModoArrastre;
+  /** El imán encendido (tecla G) y a qué se pega */
+  imanActivo: boolean;
+  division: Rejilla;
+  rejilla: boolean;
+  cabezal: boolean;
+  marcas: boolean;
+  bordes: boolean;
+  /** A la cuadrícula conservando lo que estaba fuera de ella al empezar */
+  relativo: boolean;
+  /** Con el Puntero: asas de fundido en las esquinas de arriba, y rango en la mitad de abajo */
+  zonaFundido: boolean;
+  zonaRango: boolean;
+}
+const PREF_INICIAL: PrefEditor = { modo: "solapar", imanActivo: true, division: 2, rejilla: true, cabezal: true, marcas: true, bordes: true, relativo: false, zonaFundido: true, zonaRango: false };
+function leerPrefEditor(): PrefEditor {
+  try {
+    const x = JSON.parse(localStorage.getItem(CLAVE_PREF) ?? "null") as Partial<PrefEditor> | null;
+    if (!x || typeof x !== "object") return PREF_INICIAL;
+    const r = { ...PREF_INICIAL, ...x };
+    if (!MODOS_ARRASTRE.some((m) => m.id === r.modo)) r.modo = "solapar";
+    if (![1, 2, 3, 4].includes(r.division)) r.division = 2;
+    return r;
+  } catch {
+    return PREF_INICIAL;
+  }
+}
+function guardarPrefEditor(p: PrefEditor): PrefEditor {
+  try {
+    localStorage.setItem(CLAVE_PREF, JSON.stringify(p));
+  } catch {
+    /* sin sitio: vale para esta vez */
+  }
+  return p;
+}
+/** A cuántos píxeles atrae el imán lo que haya cerca (igual con cualquier zoom) */
+const TOLERANCIA_IMAN = 8;
+/** Sin pulso, la cuadrícula es de tiempo (segundos) */
+const PASOS_TIEMPO: Record<Rejilla, number> = { 1: 1, 2: 0.5, 3: 0.25, 4: 0.1 };
+const NOMBRES_TIEMPO: Record<Rejilla, string> = { 1: "1 s", 2: "½ s", 3: "¼ s", 4: "0,1 s" };
+/** Un fundido dibujado: lo que tapa (por encima de su curva) y la curva, en un cuadro de 100 × 100 */
+function caminoFundido(c: Curva | undefined, entrada: boolean): { tapa: string; linea: string } {
+  const puntos: string[] = [];
+  for (let k = 0; k <= 16; k++) {
+    const x = k / 16;
+    const y = 100 * (1 - curva(c, entrada ? x : 1 - x));
+    puntos.push(`${(x * 100).toFixed(2)},${y.toFixed(2)}`);
+  }
+  return { tapa: `M0,0 L${puntos.join(" L")} L100,0 Z`, linea: `M${puntos.join(" L")}` };
+}
+
+/** Lo que admite fundidos: un clip de una pista o una toma suelta (sin carpeta ni «Lo mejor»), con su fila */
+interface Fundible {
+  clave: string;
+  fila: string;
+  inicio: number;
+  largo: number;
+  f: Fundidos;
+  clip: ClipPista | null;
+  toma: TomaCancion | null;
+}
 
 /** Lo que se elige y se mueve de una vez: un clip de pista, una toma suelta o una carpeta de tomas */
 interface Unidad {
@@ -568,9 +650,11 @@ interface Grupo {
   dy: number;
   copia: boolean;
   prohibido: string | null;
+  /** Empujado con las flechas: siempre se suelta tal cual (sin cerrar huecos) */
+  empuje?: boolean;
 }
 /** Las herramientas, como en un estudio: mover (la mano), cortar (la tijera) y elegir lo mejor de cada toma */
-type Herramienta = "mover" | "cortar" | "rango" | "mejor";
+type Herramienta = "mover" | "cortar" | "rango" | "fundido" | "mejor";
 /** Un bloque: `ts`, lo que se mueve con él (la carpeta entera o él solo) */
 interface ComoBloque {
   ts: TomaCancion[];
@@ -605,6 +689,11 @@ export default function VistaPistas({
   ondasFuentes,
   framesPistas,
   framesUnidas,
+  juntos,
+  onJuntos,
+  ciclo,
+  onCiclo,
+  onTocarTramo,
   onCambiar,
   posicion,
   tocando,
@@ -1059,11 +1148,17 @@ export default function VistaPistas({
   // ---- La herramienta de arriba: ✋ mover, ✂ cortar o ★ elegir lo mejor de cada toma ----
   const [herramienta, setHerramienta] = useState<Herramienta>("mover");
   // ---- La cuadrícula con imán: el trozo que arrastras se pega a sus líneas (negras, corcheas…) ----
-  const [iman, setIman] = useState<0 | Rejilla>(2);
+  const [pref, setPrefEstado] = useState<PrefEditor>(leerPrefEditor);
+  const ponerPref = (c: Partial<PrefEditor>) => setPrefEstado((p) => guardarPrefEditor({ ...p, ...c }));
+  /** La división de la cuadrícula del imán (0: sin cuadrícula) */
+  const iman: 0 | Rejilla = pref.imanActivo && pref.rejilla ? pref.division : 0;
   const rejilla = pulso && iman ? puntosRejilla(pulso.golpes, iman) : [];
+  /** Sin pulso, la cuadrícula es de tiempo: cada 1 s, ½ s, ¼ s o 0,1 s (fotogramas) */
+  const pasoTiempo = !pulso && iman ? Math.round(FRECUENCIA * PASOS_TIEMPO[iman]) : 0;
+  const hayRejilla = rejilla.length > 0 || pasoTiempo > 0;
   /** El punto de la cuadrícula más cercano a ese fotograma de la canción (sin cuadrícula, él mismo) */
   const alaRejilla = (f: number, puntos: number[] = rejilla) => {
-    if (!puntos.length) return Math.round(f);
+    if (!puntos.length) return pasoTiempo && puntos === rejilla ? Math.round(f / pasoTiempo) * pasoTiempo : Math.round(f);
     const s = f / FRECUENCIA;
     let lo = 0;
     let hi = puntos.length - 1;
@@ -1074,6 +1169,328 @@ export default function VistaPistas({
     }
     return Math.round((Math.abs(puntos[lo] - s) <= Math.abs(puntos[hi] - s) ? puntos[lo] : puntos[hi]) * FRECUENCIA);
   };
+  /** La guía del imán: la línea a la que se ha pegado lo que arrastras (fotograma de la canción) */
+  const [guia, setGuia] = useState<number | null>(null);
+  /** Lo que atrae al imán aparte de la cuadrícula: la línea, las marcas y los bordes de lo que no se mueve (`fuera`) */
+  const objetosIman = (fuera: Set<string>): number[] => {
+    const r: number[] = [];
+    if (pref.cabezal) r.push(Math.round(posicion.leer() * FRECUENCIA));
+    if (pref.marcas) {
+      for (const m of partes) r.push(Math.round(m.segundo * FRECUENCIA));
+      if (inicio !== null) r.push(Math.round(inicio * FRECUENCIA));
+    }
+    if (pref.bordes) {
+      for (const c of clips) if (!fuera.has(`p:${c.id}`)) r.push(c.inicio, c.inicio + c.largo);
+      for (const t of tomas) if (!t.aparte && !fuera.has(`t:${t.id}`) && !fuera.has(`c:${grupoDeToma(t)}`)) r.push(t.desde, t.desde + t.frames);
+    }
+    return r;
+  };
+  /**
+   * El imán, el mismo para mover, recortar, cortar, el rango y el ciclo: `anclas`, los fotogramas que se
+   * pegan (todos, a lo que haya cerca; el primero, a la cuadrícula). Devuelve cuánto hay que correrlos y la
+   * guía. `libre` (Mayús): sin imán. `desfase`: con el imán relativo, lo que estaba fuera de la cuadrícula.
+   */
+  const imantar = (anclas: number[], libre: boolean, fuera: Set<string> = new Set(), desfase = 0): { d: number; guia: number | null } => {
+    if (libre || !pref.imanActivo || !anclas.length) return { d: 0, guia: null };
+    // 1. A lo que haya cerca (a unos píxeles)
+    const tol = pxs > 0 ? (TOLERANCIA_IMAN / pxs) * FRECUENCIA : 0;
+    let mejor: { d: number; o: number } | null = null;
+    if (tol > 0)
+      for (const o of objetosIman(fuera))
+        for (const a of anclas) {
+          const d = o - a;
+          if (Math.abs(d) <= tol && (!mejor || Math.abs(d) < Math.abs(mejor.d))) mejor = { d, o };
+        }
+    if (mejor) return { d: Math.round(mejor.d), guia: mejor.o };
+    // 2. A la cuadrícula (siempre): a la línea más cercana, o conservando lo que estaba fuera de ella
+    if (!hayRejilla) return { d: 0, guia: null };
+    const a = anclas[0];
+    const destino = pref.relativo ? alaRejilla(a - desfase) + desfase : alaRejilla(a);
+    return { d: Math.round(destino - a), guia: Math.round(destino) };
+  };
+  /** Lo que estaba fuera de la cuadrícula ese fotograma (para el imán relativo) */
+  const desfaseDe = (f: number) => (pref.relativo && hayRejilla ? f - alaRejilla(f) : 0);
+
+  /** Al soltar encima de otro trozo, según el modo: «Sin solapar» recorta o parte lo de debajo; «Fundido cruzado» los cruza (los demás, nada) */
+  const conModo = (cambio: { tomas?: TomaCancion[]; clips?: ClipPista[] }, movidos: Set<string>) => {
+    if (pref.modo !== "sin" && pref.modo !== "cruzado") return cambio;
+    const r = resolverSolapes(cambio.clips ?? clips, cambio.tomas ?? tomas, movidos, pref.modo, idClip);
+    return r.cambiados ? { clips: r.clips, tomas: r.tomas } : cambio;
+  };
+  /** Las filas de unas claves de clips y tomas (o todas, si el ámbito es «todas las filas») */
+  const ambitoDe = (cs: ClipPista[], ts: TomaCancion[]): Ambito =>
+    ambito === "todo" ? { pistas: null, voces: null } : { pistas: new Set(cs.map((c) => c.pista)), voces: new Set(ts.map((t) => vozDe(t))) };
+
+  // ---- El ciclo (lo que se repite): en la franja de arriba de la regla, y la tecla C ----
+  const gestoCiclo = useRef<{ x0: number; f0: number; movido: boolean } | null>(null);
+  const [cicloVivo, setCicloVivo] = useState<{ a: number; b: number } | null>(null);
+  const [verAjustes, setVerAjustes] = useState(false);
+  const hayCiclo = ciclo.desde !== null && ciclo.hasta !== null && ciclo.hasta - ciclo.desde >= 1;
+  const cicloVista = cicloVivo ?? (hayCiclo ? { a: (ciclo.desde ?? 0) * FRECUENCIA, b: (ciclo.hasta ?? 0) * FRECUENCIA } : null);
+  /** C: enciende o apaga el ciclo (si no hay, lo pone en el rango marcado) */
+  const alternarCiclo = () => {
+    setAviso(null);
+    if (hayCiclo && ciclo.desde !== null && ciclo.hasta !== null) {
+      onCiclo(ciclo.desde, ciclo.activo ? null : ciclo.hasta);
+      setNota(ciclo.activo ? "Ciclo apagado (C)." : `Ciclo encendido (C): se repite de ${tiempoMs(ciclo.desde)} a ${tiempoMs(ciclo.hasta)}.`);
+    } else if (rango && rango.fin - rango.ini >= FRECUENCIA) {
+      onCiclo(rango.ini / FRECUENCIA, rango.fin / FRECUENCIA);
+      setNota("Ciclo encendido en el rango marcado. C lo apaga.");
+    } else setAviso("Para el ciclo, arrastra en la franja de arriba de la regla (al menos 1 segundo), o marca un rango y pulsa C.");
+  };
+  const empezarCiclo = (e: EventoPuntero<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    gestoCiclo.current = { x0: e.clientX, f0: fotogramaBajo(e.clientX, e.shiftKey), movido: false };
+  };
+  const moverCiclo = (e: EventoPuntero<HTMLDivElement>) => {
+    const g = gestoCiclo.current;
+    if (!g || (!g.movido && Math.abs(e.clientX - g.x0) < UMBRAL)) return;
+    g.movido = true;
+    const f = fotogramaBajo(e.clientX, e.shiftKey, true);
+    setCicloVivo({ a: Math.min(g.f0, f), b: Math.max(g.f0, f) });
+  };
+  const soltarCiclo = (e: EventoPuntero<HTMLDivElement>) => {
+    const g = gestoCiclo.current;
+    gestoCiclo.current = null;
+    setGuia(null);
+    setCicloVivo(null);
+    if (!g) return;
+    // (un toque: lo enciende o lo apaga)
+    if (!g.movido) return alternarCiclo();
+    const f = fotogramaBajo(e.clientX, e.shiftKey);
+    const a = Math.min(g.f0, f);
+    const b = Math.max(g.f0, f);
+    if (b - a < FRECUENCIA) return setAviso("El ciclo tiene que durar al menos 1 segundo: arrastra un poco más.");
+    setAviso(null);
+    onCiclo(a / FRECUENCIA, b / FRECUENCIA);
+    setNota(`Ciclo de ${tiempoMs(a / FRECUENCIA)} a ${tiempoMs(b / FRECUENCIA)}: se repite al tocar. C lo apaga.`);
+  };
+
+  // ---- Fundidos (como en un estudio): asas en las esquinas de arriba, la herramienta Fundido y el cruzado ----
+  /** El fundido que arrastras, como se ve mientras (fotogramas): de entrada, de salida o cruzado con `otra` */
+  const [fundidoVivo, setFundidoVivo] = useState<{ clave: string; fe?: number; fs?: number; cruce?: number; otra?: string } | null>(null);
+  /** Lo que admite fundidos (un clip de pista o una toma suelta); lo demás, null */
+  const fundible = (clave: string): Fundible | null => {
+    if (clave.startsWith("p:")) {
+      const c = clips.find((x) => `p:${x.id}` === clave);
+      return c ? { clave, fila: `p:${c.pista}`, inicio: c.inicio, largo: c.largo, f: c, clip: c, toma: null } : null;
+    }
+    if (!clave.startsWith("t:")) return null;
+    const t = tomas.find((x) => `t:${x.id}` === clave);
+    if (!t || t.trozos || t.aparte || tomas.some((o) => o.id !== t.id && grupoDeToma(o) === grupoDeToma(t))) return null;
+    return { clave, fila: `v:${vozDe(t)}`, inicio: t.desde, largo: t.frames, f: t, clip: null, toma: t };
+  };
+  /** Los que admiten fundidos en una fila ("p:3", "v:1") */
+  const fundiblesEnFila = (fila: string): Fundible[] => {
+    const n = Number(fila.slice(2));
+    const claves = fila[0] === "p" ? clips.filter((c) => c.pista === n).map((c) => `p:${c.id}`) : tomas.filter((t) => vozDe(t) === n).map((t) => `t:${t.id}`);
+    return claves.map(fundible).filter((x): x is Fundible => !!x);
+  };
+  /** Las listas con esos fundidos puestos (sin dejar ceros ni la curva lineal, que es la de siempre) */
+  const conFundidos = (clave: string, f: Fundidos, cs: ClipPista[] = clips, ts: TomaCancion[] = tomas): { clips?: ClipPista[]; tomas?: TomaCancion[] } => {
+    const poner = <T extends Fundidos>(x: T): T => {
+      const r: T = { ...x, ...f };
+      if (!r.fe) {
+        delete r.fe;
+        delete r.ce;
+      }
+      if (!r.fs) {
+        delete r.fs;
+        delete r.cs;
+      }
+      if (r.ce === "lineal") delete r.ce;
+      if (r.cs === "lineal") delete r.cs;
+      return r;
+    };
+    return clave.startsWith("p:") ? { clips: cs.map((c) => (`p:${c.id}` === clave ? poner(c) : c)) } : { tomas: ts.map((t) => (`t:${t.id}` === clave ? poner(t) : t)) };
+  };
+  const ponerFundido = (clave: string, f: Fundidos, texto: string) => {
+    setAviso(null);
+    void onCambiar(conFundidos(clave, f)).then((m) => (m ? setAviso(m) : setNota(texto)));
+  };
+  /** Quita el fundido de entrada o de salida (y, si era un fundido cruzado, también el del otro) */
+  const quitarFundido = (p: Fundible, lado: "fe" | "fs") => {
+    if (!(lado === "fe" ? p.f.fe : p.f.fs)) return setAviso(lado === "fe" ? "Ese principio no tiene fundido." : "Ese final no tiene fundido.");
+    const vecinos = fundiblesEnFila(p.fila).filter((x) => x.clave !== p.clave);
+    const fin = p.inicio + p.largo;
+    const otro = lado === "fe" ? vecinos.find((x) => x.inicio < p.inicio && x.inicio + x.largo > p.inicio && x.f.fs) : vecinos.find((x) => x.inicio > p.inicio && x.inicio < fin && x.f.fe);
+    let r = conFundidos(p.clave, lado === "fe" ? { fe: undefined } : { fs: undefined });
+    if (otro) r = { ...r, ...conFundidos(otro.clave, lado === "fe" ? { fs: undefined } : { fe: undefined }, r.clips ?? clips, r.tomas ?? tomas) };
+    setAviso(null);
+    void onCambiar(r).then((m) => (m ? setAviso(m) : setNota(otro ? "Fundido cruzado quitado. Ctrl + Z lo devuelve." : "Fundido quitado. Ctrl + Z lo devuelve.")));
+  };
+  /** Cruza dos trozos seguidos de una fila con un fundido de igual potencia (cada uno entra en el otro con lo que tenía escondido) */
+  const cruzarAqui = (k1: string, k2: string, largo: number) => {
+    const x1 = fundible(k1);
+    const x2 = fundible(k2);
+    if (!x1 || !x2) return;
+    const [a, b] = x1.inicio <= x2.inicio ? [x1, x2] : [x2, x1];
+    const pieza = (x: Fundible) =>
+      x.clip
+        ? { inicio: x.inicio, largo: x.largo, lectura: x.clip.lectura, total: totalDe(x.clip.fuente), ...x.f }
+        : { inicio: x.inicio, largo: x.largo, lectura: lecturaDeToma(x.toma!), total: totalDeToma(x.toma!), ...x.f };
+    const r = cruzar(pieza(a), pieza(b), largo);
+    if (typeof r === "string") return setAviso(r);
+    const [na, nb] = r;
+    // (a se alarga por su final y b por su principio: con lo que ya había en sus archivos)
+    const ea = na.inicio + na.largo - (a.inicio + a.largo);
+    const eb = b.inicio - nb.inicio;
+    const fa: Fundidos = { fs: na.fs, cs: na.cs };
+    const fb: Fundidos = { fe: nb.fe, ce: nb.ce };
+    let cambio: { clips?: ClipPista[]; tomas?: TomaCancion[] };
+    if (a.clip && b.clip) {
+      const ca = clipRecortado(a.clip, "der", ea, totalDe(a.clip.fuente));
+      const cb = clipRecortado(b.clip, "izq", -eb, totalDe(b.clip.fuente));
+      const cs = clips.map((c) => (c.id === ca.id ? ca : c.id === cb.id ? cb : c));
+      cambio = conFundidos(a.clave, fa, cs);
+      cambio = conFundidos(b.clave, fb, cambio.clips ?? cs);
+    } else if (a.toma && b.toma) {
+      const ta = tomaRecortada(a.toma, "der", ea);
+      const tb = tomaRecortada(b.toma, "izq", -eb);
+      const ts = tomas.map((t) => (t.id === ta.id ? ta : t.id === tb.id ? tb : t));
+      cambio = conFundidos(a.clave, fa, clips, ts);
+      cambio = conFundidos(b.clave, fb, clips, cambio.tomas ?? ts);
+    } else return;
+    setAviso(null);
+    void onCambiar(cambio).then((m) => (m ? setAviso(m) : setNota(`Fundido cruzado de ${tiempoMs((nb.fe ?? 0) / FRECUENCIA)}, de igual potencia. Ctrl + Z lo quita.`)));
+  };
+  /** Queda elegido (y, si es una toma, también abajo, para ver sus fundidos con números) */
+  const elegirParaFundido = (clave: string) => {
+    setSel([clave]);
+    if (clave.startsWith("t:")) setElegida({ id: clave.slice(2), carpeta: null });
+  };
+  /** Mientras arrastras un fundido: cómo queda con el puntero en `x` */
+  const fundidoEn = (a: Arrastre, x: number) => {
+    const fd = a.fundido;
+    const p = fd ? fundible(fd.clave) : null;
+    if (!fd || !p) return null;
+    const f = fotogramaEn(a, x);
+    if (fd.lado === "cruce") return { clave: fd.clave, otra: fd.otra, cruce: Math.max(CRUZADO_CORTO, Math.round(2 * Math.abs(f - (fd.junta ?? p.inicio)))) };
+    const otro = fd.lado === "fe" ? (p.f.fs ?? 0) : (p.f.fe ?? 0);
+    const v = Math.max(0, Math.min(p.largo - otro, Math.round(fd.lado === "fe" ? f - p.inicio : p.inicio + p.largo - f)));
+    return fd.lado === "fe" ? { clave: fd.clave, fe: v } : { clave: fd.clave, fs: v };
+  };
+  /**
+   * La herramienta Fundido en un trozo: junto al borde con el de al lado (o donde se pisan), un fundido
+   * cruzado; si no, el de entrada (mitad izquierda) o el de salida (mitad derecha). Con Alt, lo quita.
+   */
+  const empezarFundido = (e: EventoPuntero<HTMLDivElement>, clave: string, base: Omit<Arrastre, "x0" | "y0" | "movido" | "lienzoX" | "scroll0" | "modo">) => {
+    if (e.button !== 0) return;
+    const p = fundible(clave);
+    if (!p) return setAviso("Los fundidos van en un trozo de pista o en una toma suelta (no en una carpeta ni en «Lo mejor»).");
+    elegirParaFundido(clave);
+    const en = pxs > 0 ? ((e.clientX - e.currentTarget.getBoundingClientRect().left) / pxs) * FRECUENCIA : 0;
+    const tol = pxs > 0 ? (TOLERANCIA_IMAN / pxs) * FRECUENCIA : 0;
+    const junto = Math.round(FRECUENCIA * 0.05);
+    const fin = p.inicio + p.largo;
+    const vecinos = fundiblesEnFila(p.fila).filter((x) => x.clave !== clave);
+    const previo = vecinos.filter((x) => x.inicio < p.inicio && x.inicio + x.largo >= p.inicio - junto && x.inicio + x.largo < fin).sort((x, y) => y.inicio + y.largo - (x.inicio + x.largo))[0];
+    const siguiente = vecinos.filter((x) => x.inicio > p.inicio && x.inicio <= fin + junto && x.inicio + x.largo > fin).sort((x, y) => x.inicio - y.inicio)[0];
+    if (e.altKey) {
+      e.preventDefault();
+      sinClic.current = true;
+      return quitarFundido(p, en < p.largo / 2 ? "fe" : "fs");
+    }
+    if (previo && en <= Math.max(tol, previo.inicio + previo.largo - p.inicio))
+      return empezar(e, { ...base, modo: "fundido", fundido: { lado: "cruce", clave, otra: previo.clave, junta: Math.round((p.inicio + previo.inicio + previo.largo) / 2) } });
+    if (siguiente && en >= p.largo - Math.max(tol, fin - siguiente.inicio))
+      return empezar(e, { ...base, modo: "fundido", fundido: { lado: "cruce", clave: siguiente.clave, otra: clave, junta: Math.round((siguiente.inicio + fin) / 2) } });
+    empezar(e, { ...base, modo: "fundido", fundido: { lado: en < p.largo / 2 ? "fe" : "fs", clave } });
+  };
+  /** Los fundidos de un trozo dibujados (lo que tapa y su curva) y, con la mano, sus asas en las esquinas de arriba */
+  const capaFundidos = (clave: string, largo: number, f0: Fundidos) => {
+    const vivo = fundidoVivo?.clave === clave ? fundidoVivo : null;
+    const fe = Math.max(0, Math.min(vivo?.fe ?? f0.fe ?? 0, largo));
+    const fs = Math.max(0, Math.min(vivo?.fs ?? f0.fs ?? 0, largo - fe));
+    const ancho = (n: number) => (n / FRECUENCIA) * pxs;
+    const asas = herramienta === "mover" && pref.zonaFundido && !!fundible(clave);
+    const dibujo = (c: Curva | undefined, entrada: boolean) => {
+      const k = caminoFundido(c, entrada);
+      return (
+        <>
+          <path className="tapa" d={k.tapa} />
+          <path className="linea" d={k.linea} />
+        </>
+      );
+    };
+    return (
+      <>
+        {fe > 0 && (
+          <svg className="vp-fundido izq" style={{ width: ancho(fe) }} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            {dibujo(f0.ce, true)}
+          </svg>
+        )}
+        {fs > 0 && (
+          <svg className="vp-fundido der" style={{ width: ancho(fs) }} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            {dibujo(f0.cs, false)}
+          </svg>
+        )}
+        {vivo && vivo.cruce === undefined && <span className="vp-desplazado">{vivo.fe !== undefined ? `Entrada ${tiempoMs(fe / FRECUENCIA)}` : `Salida ${tiempoMs(fs / FRECUENCIA)}`}</span>}
+        {vivo?.cruce !== undefined && <span className="vp-desplazado">Fundido cruzado {tiempoMs(vivo.cruce / FRECUENCIA)}</span>}
+        {asas && (
+          <>
+            <span className="vp-asa-fundido izq" data-fundido="fe" style={{ left: `max(0px, ${ancho(fe)}px - var(--asa-f) / 2)` }} title="Arrastra para el fundido de entrada" aria-hidden="true" />
+            <span className="vp-asa-fundido der" data-fundido="fs" style={{ right: `max(0px, ${ancho(fs)}px - var(--asa-f) / 2)` }} title="Arrastra para el fundido de salida" aria-hidden="true" />
+          </>
+        )}
+      </>
+    );
+  };
+  /** Los fundidos de lo elegido, con números y su curva (como en el inspector de un estudio) */
+  const inspectorFundidos = (clave: string) => {
+    const p = fundible(clave);
+    if (!p) return null;
+    const campo = (l: "fe" | "fs") => {
+      const v = (l === "fe" ? p.f.fe : p.f.fs) ?? 0;
+      const c = l === "fe" ? p.f.ce : p.f.cs;
+      const otro = (l === "fe" ? p.f.fs : p.f.fe) ?? 0;
+      const nombre = l === "fe" ? "Fundido de entrada" : "Fundido de salida";
+      return (
+        <label className="vp-fundido-campo">
+          <span>{l === "fe" ? "Entrada" : "Salida"}</span>
+          <input
+            key={`${clave}-${l}-${v}`}
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={Math.round(((p.largo - otro) / FRECUENCIA) * 1000)}
+            step={10}
+            defaultValue={Math.round((v / FRECUENCIA) * 1000)}
+            aria-label={`${nombre}, en milisegundos`}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            onBlur={(e) => {
+              const ms = Number(e.currentTarget.value);
+              if (!Number.isFinite(ms)) return;
+              const n = Math.max(0, Math.min(p.largo - otro, Math.round((ms / 1000) * FRECUENCIA)));
+              if (n !== v) ponerFundido(clave, l === "fe" ? { fe: n } : { fs: n }, `${nombre}: ${tiempoMs(n / FRECUENCIA)}. Ctrl + Z lo deshace.`);
+            }}
+          />
+          <span>ms</span>
+          <select
+            value={c ?? "lineal"}
+            disabled={!v}
+            aria-label={`Curva del ${nombre.toLowerCase()}`}
+            onChange={(e) => {
+              const k = e.target.value as Curva;
+              ponerFundido(clave, l === "fe" ? { ce: k } : { cs: k }, `Curva ${k === "potencia" ? "de igual potencia" : "lineal"}. Ctrl + Z lo deshace.`);
+            }}
+          >
+            <option value="lineal">Lineal</option>
+            <option value="potencia">Igual potencia</option>
+          </select>
+        </label>
+      );
+    };
+    return (
+      <div className="vp-pie-botones vp-fundidos">
+        {campo("fe")}
+        {campo("fs")}
+      </div>
+    );
+  };
   /** El trozo que arrastras y cuánto lo llevas (fotogramas; ya pegado a la cuadrícula) */
   const [arrastreTrozo, setArrastreTrozo] = useState<{ id: string; ini: number; fin: number; d: number } | null>(null);
   /** Cuánto se mueve el trozo arrastrado con el dedo en `x`: su principio, a la línea más cercana (nunca antes de la canción) */
@@ -1081,8 +1498,10 @@ export default function VistaPistas({
     const t = tomas.find((y) => y.id === a.id);
     if (!t || !a.trozo || pxs <= 0) return 0;
     const ini = t.desde + a.trozo.ini;
-    const destino = alaRejilla(ini + ((x - a.x0) / pxs) * FRECUENCIA);
-    return Math.max(-ini, destino - ini);
+    const crudo = ini + ((x - a.x0) / pxs) * FRECUENCIA;
+    const im = imantar([crudo], puntero.current?.libre ?? false, new Set([`t:${t.id}`]), a.desfase ?? 0);
+    setGuia(im.guia);
+    return Math.max(-ini, Math.round(crudo + im.d - ini));
   };
   // Quitar «Al ritmo» de toda la canción (vuelven las originales)
   const copiasRitmo = tomas.filter((t) => esCopiaAlRitmo(t.nombre)).length;
@@ -1181,6 +1600,8 @@ export default function VistaPistas({
       copia: e.altKey,
       filaEl: e.currentTarget.closest<HTMLElement>("[data-fila]"),
       ancla: u.ini,
+      anclaFin: u.fin,
+      desfase: desfaseDe(u.ini),
       minimo: Number.isFinite(minimo) ? minimo : 0,
     };
     puntero.current = { x: e.clientX, y: e.clientY, libre: e.shiftKey };
@@ -1189,7 +1610,11 @@ export default function VistaPistas({
   const grupoEn = (a: Arrastre, x: number, y: number, libre: boolean): Grupo => {
     let d = pxs > 0 ? (dxDe(a, x) / pxs) * FRECUENCIA : 0;
     // (el imán: el principio de lo que agarras, a la línea más cercana; lo demás va igual de lejos)
-    if (rejilla.length && !libre && a.ancla !== undefined) d = alaRejilla(a.ancla + d) - a.ancla;
+    if (a.ancla !== undefined) {
+      const im = imantar([a.ancla + d, ...(a.anclaFin !== undefined ? [a.anclaFin + d] : [])], libre, new Set(a.claves ?? []), a.desfase ?? 0);
+      d += im.d;
+      setGuia(im.guia);
+    }
     d = Math.max(-(a.minimo ?? 0), Math.round(d));
     const us = (a.claves ?? []).map((k) => unidades.get(k)).filter((u): u is Unidad => !!u);
     const conClips = us.some((u) => u.clip);
@@ -1229,6 +1654,35 @@ export default function VistaPistas({
     const conClips = us.flatMap((u) => (u.clip ? [u.clip] : []));
     const cambio: { tomas?: TomaCancion[]; clips?: ClipPista[] } = {};
     const nuevas: string[] = [];
+    // «Cerrar hueco»: lo de detrás de donde estaba entra para tapar su hueco y, donde se suelta, lo que hay
+    // detrás se corre para hacerle sitio (en sus filas, o en todas). Las flechas lo dejan tal cual.
+    let baseT = tomas;
+    let baseC = clips;
+    let d = g.d;
+    const hueco = pref.modo === "hueco" && !g.empuje;
+    if (hueco) {
+      const a0 = Math.min(...us.map((u) => u.ini));
+      const a1 = Math.max(...us.map((u) => u.fin));
+      const largo = a1 - a0;
+      const movIds = new Set(g.copia ? [] : [...conTomas.flatMap((u) => u.ts.map((t) => t.id)), ...conClips.map((c) => c.id)]);
+      const todo = ambito === "todo";
+      const origen: Ambito = todo ? { pistas: null, voces: null } : { pistas: new Set(conClips.map((c) => c.pista)), voces: new Set(conTomas.flatMap((u) => u.ts.map((t) => vozDe(t)))) };
+      const destino: Ambito = todo ? { pistas: null, voces: null } : { pistas: new Set(conClips.map(filaNueva)), voces: new Set(conTomas.flatMap((u) => u.ts.map(vozNueva))) };
+      let P = a0 + g.d;
+      if (!g.copia) {
+        ({ clips: baseC, tomas: baseT } = correrDesde(baseC, baseT, a1, -largo, origen, movIds));
+        if (todo || !g.filas) P = P >= a1 ? P - largo : P > a0 ? a0 : P;
+      }
+      // (si cae dentro de algo, entra antes o después de ello: por la mitad que tenga más cerca)
+      const ocupado = [
+        ...baseC.filter((c) => !movIds.has(c.id) && (!destino.pistas || destino.pistas.has(c.pista))).map((c) => [c.inicio, c.inicio + c.largo]),
+        ...baseT.filter((t) => !movIds.has(t.id) && !t.aparte && (!destino.voces || destino.voces.has(vozDe(t)))).map((t) => [t.desde, t.desde + t.frames]),
+      ];
+      for (const [ini, fin] of ocupado) if (P > ini && P < fin) P = P - ini < fin - P ? ini : fin;
+      P = Math.max(0, Math.round(P));
+      ({ clips: baseC, tomas: baseT } = correrDesde(baseC, baseT, P, largo, destino, movIds));
+      d = P - a0;
+    }
     if (conTomas.length) {
       if (g.copia) {
         const ahora = horaDeAhora();
@@ -1245,24 +1699,24 @@ export default function VistaPistas({
             fuente: fuenteDeToma(t),
             lectura: lecturaDeToma(t),
             total: totalDeToma(t),
-            desde: Math.max(0, t.desde + g.d),
+            desde: Math.max(0, t.desde + d),
             voz: vozNueva(t),
             creada: ahora + k,
           };
           nuevas.push(`t:${copia.id}`);
           return [copia];
         });
-        cambio.tomas = [...tomas, ...copias];
+        cambio.tomas = [...baseT, ...copias];
       } else {
         const mueven = new Set(conTomas.flatMap((u) => u.ts.map((t) => t.id)));
-        cambio.tomas = tomas.map((t) =>
+        cambio.tomas = baseT.map((t) =>
           mueven.has(t.id)
             ? {
                 ...t,
-                desde: Math.max(0, t.desde + g.d),
-                movida: Math.round((t.movida ?? 0) + (g.d / FRECUENCIA) * 1000) || undefined,
+                desde: Math.max(0, t.desde + d),
+                movida: Math.round((t.movida ?? 0) + (d / FRECUENCIA) * 1000) || undefined,
                 voz: vozNueva(t),
-                ...(t.trozos ? { trozos: t.trozos.map((z) => ({ ...z, desde: z.desde + g.d, hasta: z.hasta + g.d })) } : {}),
+                ...(t.trozos ? { trozos: t.trozos.map((z) => ({ ...z, desde: z.desde + d, hasta: z.hasta + d })) } : {}),
               }
             : t,
         );
@@ -1270,16 +1724,22 @@ export default function VistaPistas({
     }
     if (conClips.length) {
       if (g.copia) {
-        const copias = conClips.map((c) => ({ ...c, id: idClip(), inicio: Math.max(0, c.inicio + g.d), pista: filaNueva(c) }));
+        const copias = conClips.map((c) => ({ ...c, id: idClip(), inicio: Math.max(0, c.inicio + d), pista: filaNueva(c) }));
         nuevas.push(...copias.map((c) => `p:${c.id}`));
-        cambio.clips = [...clips, ...copias];
+        cambio.clips = [...baseC, ...copias];
       } else {
         const ids = new Set(conClips.map((c) => c.id));
-        cambio.clips = clips.map((c) => (ids.has(c.id) ? { ...c, inicio: Math.max(0, c.inicio + g.d), pista: filaNueva(c) } : c));
+        cambio.clips = baseC.map((c) => (ids.has(c.id) ? { ...c, inicio: Math.max(0, c.inicio + d), pista: filaNueva(c) } : c));
       }
     }
-    void onCambiar(cambio).then((motivo) => {
+    if (hueco) {
+      cambio.tomas ??= baseT;
+      cambio.clips ??= baseC;
+    }
+    const final = hueco ? cambio : conModo(cambio, new Set(g.copia ? nuevas.map((k) => k.slice(2)) : [...conTomas.flatMap((u) => u.ts.map((t) => t.id)), ...conClips.map((c) => c.id)]));
+    void onCambiar(final).then((motivo) => {
       if (motivo) return setAviso(motivo);
+      if (hueco && !g.copia) setNota("Movido: lo de detrás de donde estaba ha entrado para no dejar hueco, y donde lo has soltado se ha hecho sitio. Ctrl + Z lo deshace.");
       if (g.copia) {
         setSel(nuevas);
         setElegida(null);
@@ -1297,10 +1757,10 @@ export default function VistaPistas({
         : null;
     if (!v || pxs <= 0 || !a.lado) return 0;
     let d = (dxDe(a, x) / pxs) * FRECUENCIA;
-    if (rejilla.length && !libre) {
-      const borde = a.lado === "izq" ? v.inicio : v.inicio + v.largo;
-      d = alaRejilla(borde + d) - borde;
-    }
+    const borde = a.lado === "izq" ? v.inicio : v.inicio + v.largo;
+    const im = imantar([borde + d], libre, new Set([a.clip ? `p:${a.clip.id}` : `t:${a.id}`]));
+    d += im.d;
+    setGuia(im.guia);
     return limitarBorde(a.lado, d, v);
   };
   /** El fotograma de la canción bajo el dedo */
@@ -1308,10 +1768,12 @@ export default function VistaPistas({
   const totalDe = (f: number) => (f < PISTAS.length ? framesPistas : (framesUnidas[f - PISTAS.length] ?? 0));
   const fotogramaEn = (a: Arrastre, x: number) => (pxs > 0 ? Math.max(0, ((x - a.lienzoX) / pxs) * FRECUENCIA) : 0);
   /** El fotograma de la canción bajo el puntero, con el imán (`libre`: sin él, como con Mayús) */
-  const fotogramaBajo = (x: number, libre: boolean) => {
+  const fotogramaBajo = (x: number, libre: boolean, conGuia = false) => {
     const izq = carriles.current?.querySelector(".vp-lienzo")?.getBoundingClientRect().left ?? 0;
     const f = pxs > 0 ? Math.max(0, ((x - izq) / pxs) * FRECUENCIA) : 0;
-    return Math.round(rejilla.length && !libre ? alaRejilla(f) : f);
+    const im = imantar([f], libre);
+    if (conGuia) setGuia(im.guia);
+    return Math.max(0, Math.round(f + im.d));
   };
   const mover = (e: EventoPuntero<HTMLDivElement>) => {
     const a = arrastre.current;
@@ -1332,9 +1794,15 @@ export default function VistaPistas({
     } else if (a.modo === "barrer") setBarrido({ toma: a.id, de: fotogramaEn(a, a.x0), a: fotogramaEn(a, e.clientX) });
     else if (a.modo === "asa" && a.lado) setRecorte({ id: a.clip?.id ?? a.id, lado: a.lado, d: bordeEn(a, e.clientX, e.shiftKey) });
     else if (a.modo === "trozo" && a.trozo) setArrastreTrozo({ id: a.id, ...a.trozo, d: pasoTrozo(a, e.clientX) });
+    else if (a.modo === "fundido") setFundidoVivo(fundidoEn(a, e.clientX));
     else setMovida({ ids: a.ids, dx, minimo: Math.min(...a.desde0) });
   };
   const soltar = (e: EventoPuntero<HTMLDivElement>) => {
+    soltarAhora(e);
+    setGuia(null);
+    setFundidoVivo(null);
+  };
+  const soltarAhora = (e: EventoPuntero<HTMLDivElement>) => {
     const a = arrastre.current;
     const g = grupoAhora.current;
     arrastre.current = null;
@@ -1352,6 +1820,25 @@ export default function VistaPistas({
     }
     // (un clic sin arrastrar: queda elegido solo eso)
     if (a.modo === "grupo" && a.clave) setSel([a.clave]);
+    // Un fundido: el de entrada o el de salida, como quedó; el cruzado, con lo arrastrado (un toque: 40 ms)
+    if (a.modo === "fundido" && a.fundido) {
+      sinClic.current = true;
+      const fd = a.fundido;
+      const v = a.movido ? fundidoEn(a, e.clientX) : null;
+      if (fd.lado === "cruce") {
+        if (fd.otra) cruzarAqui(fd.otra, fd.clave, v?.cruce ?? CRUZADO_CORTO * 2);
+        return;
+      }
+      if (!v) return;
+      elegirParaFundido(fd.clave);
+      const n = fd.lado === "fe" ? (v.fe ?? 0) : (v.fs ?? 0);
+      ponerFundido(
+        fd.clave,
+        fd.lado === "fe" ? { fe: n } : { fs: n },
+        n ? `Fundido de ${fd.lado === "fe" ? "entrada" : "salida"}: ${tiempoMs(n / FRECUENCIA)}. Ctrl + Z lo deshace.` : "Fundido quitado. Ctrl + Z lo devuelve.",
+      );
+      return;
+    }
     if (a.modo === "trozo" && a.movido) {
       const t = tomas.find((x) => x.id === a.id);
       const d = pasoTrozo(a, e.clientX);
@@ -1413,7 +1900,7 @@ export default function VistaPistas({
       // (como un clip: el sonido no se toca; sacando el borde otra vez, vuelve lo que había)
       if (a.clip) {
         const c = a.clip;
-        void onCambiar({ clips: clips.map((x) => (x.id === c.id ? clipRecortado(x, lado, d, totalDe(x.fuente)) : x)) }).then((m) => m && setAviso(m));
+        void onCambiar(conModo({ clips: clips.map((x) => (x.id === c.id ? clipRecortado(x, lado, d, totalDe(x.fuente)) : x)) }, new Set([c.id]))).then((m) => m && setAviso(m));
         return;
       }
       const t = tomas.find((x) => x.id === a.id);
@@ -1466,6 +1953,8 @@ export default function VistaPistas({
   };
   const cancelar = () => {
     arrastre.current = null;
+    setGuia(null);
+    setFundidoVivo(null);
     grupoAhora.current = null;
     puntero.current = null;
     setGrupo(null);
@@ -1632,6 +2121,12 @@ export default function VistaPistas({
             const agarrada = herramienta === "mover" && piezas.length > 1 ? piezas.find((x) => en >= x.ini && en < x.fin) : undefined;
             const trozo = agarrada ?? (!o.carpeta && piezaSel?.id === t.id && en >= piezaSel.ini && en < piezaSel.fin ? { ini: piezaSel.ini, fin: piezaSel.fin } : undefined);
             const base = { id: t.id, grupo: grupoDeToma(t), toque: o.toque };
+            const fdo = (e.target as HTMLElement).dataset.fundido;
+            if ((fdo === "fe" || fdo === "fs") && !o.carpeta) return empezar(e, { ...base, carpeta: null, modo: "fundido", ids: [t.id], desde0: [t.desde], fundido: { lado: fdo, clave } });
+            if (herramienta === "fundido") return empezarFundido(e, o.carpeta ? `c:${o.carpeta}` : clave, { ...base, carpeta: null, ids: [t.id], desde0: [t.desde] });
+            // (con la mano y la zona de rango puesta: en la mitad de abajo, lejos de las esquinas, se marca un rango)
+            if (herramienta === "mover" && pref.zonaRango && !lado && !e.shiftKey && e.clientY - e.currentTarget.getBoundingClientRect().top > e.currentTarget.getBoundingClientRect().height / 2)
+              return empezarRango(e, "nuevo");
             const enCarpeta = herramienta === "mover" && o.toque === "dentro" && !t.trozos;
             const conPuntero = lado !== "izq" && lado !== "der" && herramienta === "mover" && e.button === 0 && (o.modo === "mover" || enCarpeta);
             // (Mayús al empezar: elige o deja de elegir, también en una toma cortada)
@@ -1700,6 +2195,7 @@ export default function VistaPistas({
                 </span>
               )}
               {recorte?.id === t.id && <span className="vp-desplazado">Dura {tiempoMs(t.frames / FRECUENCIA)}</span>}
+              {capaFundidos(clave, t.frames, t)}
               {elegida?.id === t.id && !elegida.carpeta ? (
                 <>
                   <span className="vp-asa izq" data-lado="izq" aria-hidden="true" />
@@ -1742,7 +2238,12 @@ export default function VistaPistas({
             if (herramienta === "rango" || (e.ctrlKey && e.pointerType === "mouse")) return;
             const lado = (e.target as HTMLElement).dataset.lado;
             const base = { id: c0.id, carpeta: null, toque: "clip" as const, grupo: "" };
+            const fdo = (e.target as HTMLElement).dataset.fundido;
+            if (fdo === "fe" || fdo === "fs") return empezar(e, { ...base, modo: "fundido", ids: [], desde0: [], fundido: { lado: fdo, clave } });
             if (lado === "izq" || lado === "der") return empezar(e, { ...base, modo: "asa", lado, ids: [], desde0: [], clip: c0 });
+            if (herramienta === "fundido") return empezarFundido(e, clave, { ...base, ids: [], desde0: [] });
+            if (herramienta === "mover" && pref.zonaRango && !e.shiftKey && e.clientY - e.currentTarget.getBoundingClientRect().top > e.currentTarget.getBoundingClientRect().height / 2)
+              return empezarRango(e, "nuevo");
             if (herramienta === "cortar") return empezar(e, { ...base, modo: "cortar", ids: [], desde0: [], clip: c0, copia: e.altKey });
             if (e.shiftKey) {
               setSel((ya) => (ya.includes(clave) ? ya.filter((k) => k !== clave) : [...ya, clave]));
@@ -1760,6 +2261,7 @@ export default function VistaPistas({
           {o && <Onda ondas={o} pxs={pxs} desde={c.inicio / FRECUENCIA} lectura={c.lectura / FRECUENCIA} largo={c.largo / FRECUENCIA} ini={verIni} fin={verFin} />}
           {grupo?.clave === clave && <span className="vp-desplazado">{textoDesplazado(grupo)}</span>}
           {recorte?.id === c0.id && <span className="vp-desplazado">Dura {tiempoMs(c.largo / FRECUENCIA)}</span>}
+          {capaFundidos(clave, c.largo, c)}
           <span className="vp-esquina izq" data-lado="izq" title="Arrastra para recortar o recuperar el principio" aria-hidden="true" />
           <span className="vp-esquina der" data-lado="der" title="Arrastra para recortar o recuperar el final" aria-hidden="true" />
         </div>
@@ -1884,15 +2386,29 @@ export default function VistaPistas({
     if (!elegidas.length) return;
     const quitarT = new Set(elegidas.flatMap((u) => u.quita.map((t) => t.id)));
     const quitarC = new Set(elegidas.flatMap((u) => (u.clip ? [u.clip.id] : [])));
-    const cambio: { tomas?: TomaCancion[]; clips?: ClipPista[] } = {};
+    let cambio: { tomas?: TomaCancion[]; clips?: ClipPista[] } = {};
     if (quitarT.size) cambio.tomas = tomas.filter((t) => !quitarT.has(t.id));
     if (quitarC.size) cambio.clips = clips.filter((c) => !quitarC.has(c.id));
+    const cerrando = pref.modo === "hueco";
+    if (cerrando)
+      cambio = borrarCerrando(
+        clips,
+        tomas,
+        new Set([...quitarT, ...quitarC]),
+        ambitoDe(
+          clips.filter((c) => quitarC.has(c.id)),
+          tomas.filter((t) => quitarT.has(t.id)),
+        ),
+      );
     setSel([]);
     setElegida(null);
     setPieza(null);
     void onCambiar(cambio).then((motivo) => {
       if (motivo) setAviso(motivo);
-      else setNota(`${elegidas.length > 1 ? `${elegidas.length} cosas borradas` : `«${elegidas[0].nombre}» borrado`}: queda su hueco. Ctrl + Z lo devuelve.`);
+      else
+        setNota(
+          `${elegidas.length > 1 ? `${elegidas.length} cosas borradas` : `«${elegidas[0].nombre}» borrado`}: ${cerrando ? "lo de detrás ha entrado para cerrar el hueco" : "queda su hueco"}. Ctrl + Z lo devuelve.`,
+        );
     });
   };
   /** Mueve lo elegido unos milisegundos (flechas del teclado) */
@@ -1901,7 +2417,7 @@ export default function VistaPistas({
     const minimo = Math.min(...elegidas.map((u) => (u.clip ? u.clip.inicio : Math.min(...u.ts.map((t) => t.desde)))));
     const d = Math.max(-minimo, Math.round((ms / 1000) * FRECUENCIA));
     if (!d) return setAviso("Ya está al principio de la canción: no puede entrar antes.");
-    soltarGrupo({ clave: elegidas[0].clave, claves: elegidas.map((u) => u.clave), d, filas: 0, dy: 0, copia: false, prohibido: null });
+    soltarGrupo({ clave: elegidas[0].clave, claves: elegidas.map((u) => u.clave), d, filas: 0, dy: 0, copia: false, prohibido: null, empuje: true });
   };
 
   // ---- Tijeras en la línea, rango, copiar y pegar, duplicar y unir (como en un estudio) ----
@@ -1962,21 +2478,24 @@ export default function VistaPistas({
       setNota(null);
     }
     if (g.tipo === "nuevo") {
-      setRango(rangoEntre(g.fila0, filaBajo(x, y)?.dataset.fila ?? g.fila0, g.t0, fotogramaBajo(x, libre)));
+      setRango(rangoEntre(g.fila0, filaBajo(x, y)?.dataset.fila ?? g.fila0, g.t0, fotogramaBajo(x, libre, true)));
       setSel([]);
       setElegida(null);
     } else if (g.tipo === "mover" && g.antes) {
       let d = pxs > 0 ? ((x - g.x0 + ((carriles.current?.scrollLeft ?? 0) - g.scroll0)) / pxs) * FRECUENCIA : 0;
-      if (rejilla.length && !libre) d = alaRejilla(g.antes.ini + d) - g.antes.ini;
+      const im = imantar([g.antes.ini + d, g.antes.fin + d], libre);
+      d += im.d;
+      setGuia(im.guia);
       setRangoVista({ d: Math.max(-g.antes.ini, Math.round(d)), copia: g.copia });
     } else if (g.antes) {
-      const t = fotogramaBajo(x, libre);
+      const t = fotogramaBajo(x, libre, true);
       setRango(g.tipo === "izq" ? { ...g.antes, ini: Math.min(t, g.antes.fin - MIN_TROZO) } : { ...g.antes, fin: Math.max(t, g.antes.ini + MIN_TROZO) });
     }
   };
   /** Lo que cambia en la canción con un resultado de rango (solo lo de las filas que toca) */
   const cambioDe = (r: Rango, res: { clips: ClipPista[]; tomas: TomaCancion[] }) => ({ ...(r.pistas.length ? { clips: res.clips } : {}), ...(r.voces.length ? { tomas: res.tomas } : {}) });
   const soltarRango = () => {
+    setGuia(null);
     const g = gestoRango.current;
     const v = rangoVista;
     gestoRango.current = null;
@@ -2071,9 +2590,30 @@ export default function VistaPistas({
       if (pp.tomas.every((t) => vozDe(t) + o >= 0 && vozDe(t) + o < voces.length)) offV = o;
     }
     const ahora = horaDeAhora();
-    const nc = pp.clips.map((c) => ({ ...c, id: idClip(), inicio: Math.max(0, c.inicio + p), pista: filasPistas[filasPistas.indexOf(c.pista) + off] ?? c.pista }));
-    const nt = pp.tomas.map((t, k) => copiaDeToma(t, p, idNuevo(), ahora + k, vozDe(t) + offV));
-    void onCambiar({ ...(nc.length ? { clips: [...clips, ...nc] } : {}), ...(nt.length ? { tomas: [...tomas, ...nt] } : {}) }).then((m) => {
+    let nc = pp.clips.map((c) => ({ ...c, id: idClip(), inicio: Math.max(0, c.inicio + p), pista: filasPistas[filasPistas.indexOf(c.pista) + off] ?? c.pista }));
+    let nt = pp.tomas.map((t, k) => copiaDeToma(t, p, idNuevo(), ahora + k, vozDe(t) + offV));
+    let baseC = clips;
+    let baseT = tomas;
+    const cerrando = pref.modo === "hueco";
+    if (cerrando && (nc.length || nt.length)) {
+      // (se hace sitio: lo que empieza donde se pega, o después, se corre lo que dura lo pegado)
+      const ini = Math.min(...nc.map((c) => c.inicio), ...nt.map((t) => t.desde));
+      const fin = Math.max(...nc.map((c) => c.inicio + c.largo), ...nt.map((t) => t.desde + t.frames));
+      let P = ini;
+      const amb = ambitoDe(nc, nt);
+      for (const c of clips) if ((!amb.pistas || amb.pistas.has(c.pista)) && P > c.inicio && P < c.inicio + c.largo) P = P - c.inicio < c.inicio + c.largo - P ? c.inicio : c.inicio + c.largo;
+      for (const t of tomas) if (!t.aparte && (!amb.voces || amb.voces.has(vozDe(t))) && P > t.desde && P < t.desde + t.frames) P = P - t.desde < t.desde + t.frames - P ? t.desde : t.desde + t.frames;
+      const dP = P - ini;
+      if (dP) {
+        nc = nc.map((c) => ({ ...c, inicio: c.inicio + dP }));
+        nt = nt.map((t) => ({ ...t, desde: t.desde + dP }));
+      }
+      ({ clips: baseC, tomas: baseT } = correrDesde(clips, tomas, P, fin - ini, amb, new Set()));
+    }
+    const pegado = cerrando
+      ? { clips: [...baseC, ...nc], tomas: [...baseT, ...nt] }
+      : conModo({ ...(nc.length ? { clips: [...clips, ...nc] } : {}), ...(nt.length ? { tomas: [...tomas, ...nt] } : {}) }, new Set([...nc.map((c) => c.id), ...nt.map((t) => t.id)]));
+    void onCambiar(pegado).then((m) => {
       if (m) return setAviso(m);
       setRango(null);
       setElegida(null);
@@ -2305,6 +2845,15 @@ export default function VistaPistas({
       }
       if (ctrl || e.altKey || arrastre.current || gestoRango.current) return;
       if (editando && /^[sdj]$/.test(k)) return;
+      // Mayús + Espacio: toca solo lo marcado (el rango, o de principio a fin de lo elegido) y para al final
+      if ((e.code === "Space" || e.key === " ") && e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (rango) onTocarTramo(rango.ini / FRECUENCIA, rango.fin / FRECUENCIA);
+        else if (elegidas.length) onTocarTramo(selIni / FRECUENCIA, selFin / FRECUENCIA);
+        else setAviso("Mayús + Espacio toca solo lo marcado: marca un rango o elige algo antes.");
+        return;
+      }
       if ((e.key === "Delete" || e.key === "Backspace") && rango) {
         e.preventDefault();
         borrarRango(e.shiftKey);
@@ -2330,6 +2879,15 @@ export default function VistaPistas({
         empujarElegido((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 10));
       } else if (e.key === "1") setHerramienta("mover");
       else if (e.key === "2") setHerramienta("cortar");
+      else if (e.key === "4") setHerramienta("fundido");
+      else if (k === "g") {
+        e.preventDefault();
+        ponerPref({ imanActivo: !pref.imanActivo });
+        setNota(pref.imanActivo ? "Imán quitado (G): lo que arrastras va libre." : "Imán puesto (G): se pega a la cuadrícula, a la línea, a las marcas y a los bordes. Con Mayús, libre.");
+      } else if (k === "c") {
+        e.preventDefault();
+        alternarCiclo();
+      }
     };
   });
   useEffect(() => {
@@ -2504,6 +3062,7 @@ export default function VistaPistas({
               { h: "mover", icono: "✋", nombre: "Mover", ayuda: "Arrastra tomas, carpetas y trozos cortados" },
               { h: "cortar", icono: "✂", nombre: "Cortar", ayuda: "Toca donde quieras cortar (con Alt, en trozos iguales). Tecla 2" },
               { h: "rango", icono: "⇹", nombre: "Rango", ayuda: "Arrastra para marcar un trozo de tiempo en una o varias filas (o Ctrl + arrastrar con cualquier herramienta). Tecla 3" },
+              { h: "fundido", icono: "◢", nombre: "Fundido", ayuda: "Arrastra desde un borde: fundido de entrada o de salida; junto al de al lado, fundido cruzado. Alt + clic lo quita. Tecla 4" },
               { h: "mejor", icono: "★", nombre: "Lo mejor", ayuda: "En una carpeta abierta, pasa el dedo por los trozos buenos de cada toma" },
             ] as const
           ).map((x) => (
@@ -2522,25 +3081,121 @@ export default function VistaPistas({
                       ? "✂ Cortar: toca justo donde quieras cortar (si lo tocado está elegido, se cortan todos los elegidos). Con Alt, en trozos iguales."
                       : x.h === "rango"
                         ? "⇹ Rango: arrastra sobre una o varias filas para marcar un trozo de tiempo. Luego: Supr lo borra, Mayús + Supr cierra el hueco, arrastra su franja para moverlo (con Alt, copiarlo)."
-                        : "★ Lo mejor: abre una carpeta y pasa el dedo por los trozos buenos de cada toma; toca uno iluminado para quitarlo.",
+                        : x.h === "fundido"
+                          ? "◢ Fundido: en la mitad izquierda de un trozo, arrastra para el fundido de entrada; en la derecha, el de salida. Junto al trozo de al lado, un fundido cruzado. Alt + clic lo quita."
+                          : "★ Lo mejor: abre una carpeta y pasa el dedo por los trozos buenos de cada toma; toca uno iluminado para quitarlo.",
                 );
               }}
             >
-              <span aria-hidden="true">{x.icono}</span> {x.nombre}
+              <span aria-hidden="true">{x.icono}</span> <span className="vp-herr-nombre">{x.nombre}</span>
             </button>
           ))}
         </div>
-        <label className="vp-iman">
-          <span>Imán</span>
-          <select value={iman} onChange={(e) => setIman(Number(e.target.value) as 0 | Rejilla)} disabled={!pulso}>
-            <option value={0}>No</option>
+        <div className="vp-iman" role="group" aria-label="Imán">
+          <button
+            type="button"
+            className="vp-iman-boton"
+            aria-pressed={pref.imanActivo}
+            title="Imán (G): lo que arrastras se pega a la cuadrícula, a la línea, a las marcas y a los bordes. Con Mayús mientras arrastras, va libre"
+            onClick={() => ponerPref({ imanActivo: !pref.imanActivo })}
+          >
+            Imán
+          </button>
+          <select
+            value={pref.division}
+            aria-label="Cuadrícula del imán"
+            title={pulso ? "La cuadrícula, al ritmo de la canción" : "Sin ritmo sacado, la cuadrícula es de tiempo"}
+            onChange={(e) => ponerPref({ division: Number(e.target.value) as Rejilla, imanActivo: true, rejilla: true })}
+          >
             {REJILLAS.map((r) => (
               <option key={r.div} value={r.div}>
-                {r.nombre}
+                {pulso ? r.nombre : NOMBRES_TIEMPO[r.div]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <label className="vp-iman vp-soltar" title={MODOS_ARRASTRE.find((m) => m.id === pref.modo)?.ayuda}>
+          <span>Al soltar</span>
+          <select
+            value={pref.modo}
+            onChange={(e) => {
+              const m = e.target.value as ModoArrastre;
+              ponerPref({ modo: m });
+              setAviso(null);
+              setNota(MODOS_ARRASTRE.find((x) => x.id === m)?.ayuda ?? null);
+            }}
+          >
+            {MODOS_ARRASTRE.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.nombre}
               </option>
             ))}
           </select>
         </label>
+        {pref.modo === "hueco" && (
+          <label className="vp-iman" title="Dónde se corre lo de detrás">
+            <span>en</span>
+            <select value={ambito} onChange={(e) => setAmbito(e.target.value as "filas" | "todo")}>
+              <option value="filas">sus filas</option>
+              <option value="todo">todas las filas</option>
+            </select>
+          </label>
+        )}
+        <div className="vp-ajustes-editor">
+          <button
+            type="button"
+            className="vp-ajustes-boton"
+            aria-expanded={verAjustes}
+            aria-label="Ajustes del editor"
+            title="Ajustes del editor: imán, trozos que se pisan y zonas de la mano"
+            onClick={() => setVerAjustes((v) => !v)}
+          >
+            ⚙
+          </button>
+          {verAjustes && (
+            <div className="vp-ajustes-caja" role="dialog" aria-label="Ajustes del editor">
+              <fieldset>
+                <legend>El imán se pega a</legend>
+                {(
+                  [
+                    ["rejilla", "La cuadrícula"],
+                    ["cabezal", "La línea de reproducción"],
+                    ["marcas", "Las marcas"],
+                    ["bordes", "Los bordes de los trozos"],
+                  ] as const
+                ).map(([k, t]) => (
+                  <label key={k}>
+                    <input type="checkbox" checked={pref[k]} onChange={(e) => ponerPref({ [k]: e.target.checked } as Partial<PrefEditor>)} /> {t}
+                  </label>
+                ))}
+                <label>
+                  <input type="checkbox" checked={pref.relativo} onChange={(e) => ponerPref({ relativo: e.target.checked })} /> Conservar lo que estaba fuera de la cuadrícula
+                </label>
+              </fieldset>
+              <fieldset>
+                <legend>Donde dos trozos de una fila se pisan</legend>
+                <label>
+                  <input type="radio" name="vp-juntos" checked={!juntos} onChange={() => onJuntos(false)} /> Suena el de encima (el que empieza después)
+                </label>
+                <label>
+                  <input type="radio" name="vp-juntos" checked={juntos} onChange={() => onJuntos(true)} /> Suenan los dos a la vez
+                </label>
+              </fieldset>
+              <fieldset>
+                <legend>Con la mano (✋)</legend>
+                <label>
+                  <input type="checkbox" checked={pref.zonaFundido} onChange={(e) => ponerPref({ zonaFundido: e.target.checked })} /> Asas de fundido en las esquinas de arriba
+                </label>
+                <label>
+                  <input type="checkbox" checked={pref.zonaRango} onChange={(e) => ponerPref({ zonaRango: e.target.checked })} /> La mitad de abajo de un trozo marca un rango
+                </label>
+              </fieldset>
+              <button type="button" className="boton-secundario" onClick={() => setVerAjustes(false)}>
+                Listo
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className={`vp-medio${inspector ? " con-inspector" : ""}`}>
@@ -2750,7 +3405,29 @@ export default function VistaPistas({
                 elegirEnRect(r);
               }}
             >
+              {guia !== null && pxs > 0 && <span className="vp-guia-iman" style={{ left: (guia / FRECUENCIA) * pxs }} aria-hidden="true" />}
               <div className={`vp-regla${compases.length ? " en-compases" : ""}`}>
+                <div
+                  className="vp-ciclo-franja"
+                  title="Ciclo: arrastra aquí para marcar lo que se repite; un toque lo enciende o lo apaga (tecla C)"
+                  onPointerDown={empezarCiclo}
+                  onPointerMove={moverCiclo}
+                  onPointerUp={soltarCiclo}
+                  onPointerCancel={() => {
+                    gestoCiclo.current = null;
+                    setCicloVivo(null);
+                    setGuia(null);
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {cicloVista && (
+                    <span
+                      className={`vp-ciclo${ciclo.activo || cicloVivo ? " activo" : ""}`}
+                      style={{ left: (cicloVista.a / FRECUENCIA) * pxs, width: Math.max(2, ((cicloVista.b - cicloVista.a) / FRECUENCIA) * pxs) }}
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
                 {compases.length
                   ? compases.map((c) => (
                       <span key={`c${c.n}`} className="vp-compas" style={{ left: c.s * pxs }}>
@@ -2937,9 +3614,10 @@ export default function VistaPistas({
                 Dejar de elegir<span className="vp-atajo"> (Esc)</span>
               </button>
             </div>
+            {elegidas.length === 1 && inspectorFundidos(elegidas[0].clave)}
             <p className="vp-ayuda">
               {nota ??
-                "Arrastra para moverlo, también a otra fila; con Alt, sale una copia. Las esquinas de abajo recortan o recuperan. Mayús + clic elige más; las flechas lo empujan 10 ms; S corta en la línea, D duplica, J une; Ctrl + Z deshace."}
+                "Arrastra para moverlo, también a otra fila; con Alt, sale una copia. Las esquinas de abajo recortan o recuperan; las de arriba, fundidos. Mayús + clic elige más; las flechas lo empujan 10 ms; S corta en la línea, D duplica, J une; Ctrl + Z deshace."}
             </p>
             {aviso && <p className="vp-aviso">{aviso}</p>}
           </>
@@ -2989,6 +3667,7 @@ export default function VistaPistas({
               )}
             </div>
             {empujar(unidadSel, unidadSel.length > 1 ? "Mover la carpeta" : "Mover la toma")}
+            {editable && inspectorFundidos(`t:${tomaSel.id}`)}
             {editable && (
               <div className="vp-pie-botones vp-editar">
                 <button

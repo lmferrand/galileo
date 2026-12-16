@@ -10,6 +10,7 @@ import { FRECUENCIA, PISTAS } from "./tipos";
 import { Canal, medidoresPorLado, mesa, picoDe } from "../mesa/mesa";
 import type { ClickCancion } from "./ajustesCancion";
 import { conMaestros, generalCancion, leerAjustesMesa, leerAjustesPistas, paraPista, type AjustesCanal } from "../mesa/ajustes";
+import type { Fundidos } from "./fundidos";
 
 type CtxAudio = typeof AudioContext;
 
@@ -260,8 +261,18 @@ export class Reproductor {
   }
 
   /** Una toma más (se transfiere). */
-  ponerToma(t: { id: string; datos: Int16Array; desde: number; ganancia: number; voz?: number }) {
-    this.nodo?.port.postMessage({ tipo: "toma", id: t.id, datos: t.datos, desde: t.desde, g: t.ganancia, v: t.voz ?? 0 }, [t.datos.buffer]);
+  ponerToma(t: { id: string; datos: Int16Array; desde: number; ganancia: number; voz?: number; fundidos?: Fundidos }) {
+    this.nodo?.port.postMessage({ tipo: "toma", id: t.id, datos: t.datos, desde: t.desde, g: t.ganancia, v: t.voz ?? 0, f: t.fundidos ?? {} }, [t.datos.buffer]);
+  }
+
+  /** Sus fundidos de entrada y salida (lib/pistas/fundidos) */
+  fundidosToma(id: string, f: Fundidos) {
+    this.nodo?.port.postMessage({ tipo: "toma-f", id, f });
+  }
+
+  /** Donde dos trozos de una fila se pisan: suena el de encima (false) o los dos (true) */
+  solape(juntos: boolean) {
+    this.nodo?.port.postMessage({ tipo: "solape", juntos });
   }
 
   /** Cuánto suena cada voz (Voz 1 a 4) y a qué lado: sus tomas van con ella (lib/pistas/ajustesCancion, mezclaVoces) */
@@ -290,7 +301,7 @@ export class Reproductor {
 
   // ---------- Los clips de las pistas (lib/pistas/clips) ----------
   /** Lo que suena en cada fila (orden de PISTAS): sus clips; null, cada pista entera en su fila */
-  ponerClips(porFila: { inicio: number; lectura: number; largo: number; fuente: number; pi?: boolean; pd?: boolean }[][] | null) {
+  ponerClips(porFila: ({ inicio: number; lectura: number; largo: number; fuente: number; pi?: boolean; pd?: boolean } & Fundidos)[][] | null) {
     this.nodo?.port.postMessage({ tipo: "clips", lista: porFila });
   }
 

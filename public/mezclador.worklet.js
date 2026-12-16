@@ -24,6 +24,66 @@ const DELTA = 512; // margen de búsqueda del mejor encaje
 const DEC = 4; // la búsqueda gruesa se hace con 1 de cada 4 muestras
 const FIFO = 8192;
 const BORDE = 220; // el fundido de cada borde cortado de un clip (5 ms a 44,1 kHz, como lib/pistas/clips: BORDE_CLIP)
+
+// ---- Fundidos y lo que suena donde dos trozos de una fila se pisan (lo mismo que lib/pistas/fundidos) ----
+// Suena el de encima (el que empieza después; a la par, el que va detrás): mientras entra con su fundido, el
+// de debajo se va con el contrario; sin fundido, en 5 ms (BORDE). Con «juntos», se suman.
+const VACIO = [];
+function curvaF(c, x) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  return c === "potencia" ? Math.sin((x * Math.PI) / 2) : x;
+}
+/** Los fundidos de un trozo, ya limitados (lo que dura cada uno, en fotogramas, y su curva) */
+function conFundidos(c, largo) {
+  const fe = Math.max(0, Math.min(largo, Math.round(+c.fe || 0)));
+  const fs = Math.max(0, Math.min(largo - fe, Math.round(+c.fs || 0)));
+  return { fe, fs, ce: c.ce === "potencia" ? "potencia" : "lineal", cs: c.cs === "potencia" ? "potencia" : "lineal" };
+}
+function propiaF(c, p) {
+  let e = 1;
+  if (c.fe > 0) {
+    const x = (p - c.inicio) / c.fe;
+    if (x < 1) e *= curvaF(c.ce, x);
+  }
+  if (c.fs > 0) {
+    const x = (c.inicio + c.largo - p) / c.fs;
+    if (x < 1) e *= curvaF(c.cs, x);
+  }
+  return e;
+}
+/** Lo que `o` (encima) deja sonar de `c` en el fotograma p de la canción */
+function dejaF(c, o, p) {
+  const fin = o.inicio + o.largo;
+  if (p < o.inicio || p >= fin) return 1;
+  const fe = Math.max(o.fe, BORDE);
+  const fs = Math.max(o.fs, BORDE);
+  let r = 0;
+  const xe = (p - o.inicio) / fe;
+  if (xe < 1) r = c.fs > 0 && c.inicio + c.largo <= o.inicio + fe + 1 ? 1 : curvaF(o.ce, 1 - xe);
+  const xs = (fin - p) / fs;
+  if (xs < 1) r = Math.max(r, curvaF(o.cs, 1 - xs));
+  return r;
+}
+/** ¿Tapa `o` entero lo que suena entre los fotogramas a y b? */
+function tapaF(o, a, b) {
+  return a >= o.inicio + Math.max(o.fe, BORDE) && b < o.inicio + o.largo - Math.max(o.fs, BORDE);
+}
+/** A cada trozo de la lista, los que van encima de él (`encima`) */
+function ponerEncima(lista, juntos) {
+  for (let i = 0; i < lista.length; i++) {
+    const c = lista[i];
+    const e = [];
+    if (!juntos)
+      for (let j = 0; j < lista.length; j++) {
+        if (j === i) continue;
+        const o = lista[j];
+        if (!(o.inicio > c.inicio || (o.inicio === c.inicio && j > i))) continue;
+        if (o.inicio < c.inicio + c.largo && o.inicio + o.largo > c.inicio) e.push(o);
+      }
+    c.encima = e;
+  }
+}
 const MASCARA = FIFO - 1;
 
 /** La voz de una toma (0 a 3; sin dato, la 1.ª) */
@@ -43,7 +103,8 @@ class MezcladorPistas extends AudioWorkletProcessor {
     this.salidaClick = conClick ? NS : -1;
     // La salida de las tomas: la última antes del click
     this.salidaTomas = conTomas && NS > 1 ? NS - 1 : -1;
-    this.tomas = []; // { id, datos, frames, desde, g, gObjetivo, v }
+    this.tomas = []; // { id, datos, frames, desde, g, gObjetivo, v, inicio, largo, fe, fs, ce, cs, encima }
+    this.juntos = false; // donde dos trozos de una fila se pisan: false, suena el de encima; true, se suman
     // Las voces (Voz 1 a 4): cada toma suena con el volumen y el lado de la suya
     this.voces = [0, 1, 2, 3].map(() => ({ l: 1, r: 1, lObjetivo: 1, rObjetivo: 1 }));
     // El canal (la salida de una pista libre) por el que va cada voz, con sus efectos; −1: con las demás tomas
@@ -143,8 +204,10 @@ class MezcladorPistas extends AudioWorkletProcessor {
         break;
       case "toma": {
         // Una más (o la misma, cambiada)
-        const nueva = { id: m.id, datos: m.datos, frames: m.datos.length >> 1, desde: m.desde, g: m.g, gObjetivo: m.g, v: voz(m.v) };
+        const frames = m.datos.length >> 1;
+        const nueva = { id: m.id, datos: m.datos, frames, desde: m.desde, g: m.g, gObjetivo: m.g, v: voz(m.v), inicio: m.desde, largo: frames, ...conFundidos(m.f || {}, frames) };
         this.tomas = [...this.tomas.filter((t) => t.id !== m.id), nueva];
+        this.encimaTomas();
         break;
       }
       case "toma-g": {
@@ -155,26 +218,52 @@ class MezcladorPistas extends AudioWorkletProcessor {
       case "toma-desde": {
         // Moverla (suena antes o después)
         const t = this.tomas.find((x) => x.id === m.id);
-        if (t) t.desde = m.desde;
+        if (t) {
+          t.desde = m.desde;
+          t.inicio = m.desde;
+          this.encimaTomas();
+        }
         break;
       }
+      case "toma-f": {
+        // Sus fundidos (entrada y salida)
+        const t = this.tomas.find((x) => x.id === m.id);
+        if (t) {
+          Object.assign(t, conFundidos(m.f || {}, t.largo));
+          this.encimaTomas();
+        }
+        break;
+      }
+      case "solape":
+        // Donde se pisan dos trozos de una fila: suena el de encima (false) o los dos (true)
+        this.juntos = !!m.juntos;
+        if (this.clips) for (const fila of this.clips) ponerEncima(fila, this.juntos);
+        this.encimaTomas();
+        break;
       case "toma-fuera":
         this.tomas = this.tomas.filter((t) => t.id !== m.id);
+        this.encimaTomas();
         break;
       case "clips":
         // Lo que suena en cada fila: sus clips (de qué pista sale, dónde empieza, desde dónde lee y cuánto dura)
         this.clips = Array.isArray(m.lista)
-          ? m.lista.map((fila) =>
-              (fila || []).map((c) => ({
-                inicio: Math.round(c.inicio),
-                lectura: Math.max(0, Math.round(c.lectura)),
-                largo: Math.max(1, Math.round(c.largo)),
-                fuente: c.fuente | 0,
-                // (pegado a otro clip que sigue su sonido: ese borde sin fundido, suena seguido)
-                pi: !!c.pi,
-                pd: !!c.pd,
-              })),
-            )
+          ? m.lista.map((fila) => {
+              const lista = (fila || []).map((c) => {
+                const largo = Math.max(1, Math.round(c.largo));
+                return {
+                  inicio: Math.round(c.inicio),
+                  lectura: Math.max(0, Math.round(c.lectura)),
+                  largo,
+                  fuente: c.fuente | 0,
+                  // (pegado a otro clip que sigue su sonido: ese borde sin fundido, suena seguido)
+                  pi: !!c.pi,
+                  pd: !!c.pd,
+                  ...conFundidos(c, largo),
+                };
+              });
+              ponerEncima(lista, this.juntos);
+              return lista;
+            })
           : null;
         break;
       case "largo":
@@ -196,18 +285,22 @@ class MezcladorPistas extends AudioWorkletProcessor {
         const L = new Float32Array(n);
         const R = new Float32Array(n);
         const ps = this.pistas;
-        for (const c of m.clips || []) {
+        const lista = (m.clips || []).map((c) => ({ ...c, ...conFundidos(c, c.largo) }));
+        ponerEncima(lista, this.juntos);
+        for (const c of lista) {
           const d = c.fuente < this.baseUnidas || !this.baseUnidas ? ps[c.fuente] : this.unidas[c.fuente - this.baseUnidas];
           if (!d) continue;
           const total = d.length >> 1;
-          const entra = c.lectura > 0 && !c.pi;
-          const sale = c.lectura + c.largo < total && !c.pd;
+          const entra = c.lectura > 0 && !c.pi && !c.fe;
+          const sale = c.lectura + c.largo < total && !c.pd && !c.fs;
           const desde = Math.max(0, m.ini - c.inicio);
           const hasta = Math.min(c.largo, total - c.lectura, m.ini + n - c.inicio);
           for (let q = desde; q < hasta; q++) {
             let e = 1 / 32768;
             if (entra && q < BORDE) e *= (q + 1) / (BORDE + 1);
             if (sale && c.largo - q <= BORDE) e *= Math.min(1, (c.largo - q) / (BORDE + 1));
+            if (c.fe || c.fs) e *= propiaF(c, c.inicio + q);
+            for (let j = 0; j < c.encima.length; j++) e *= dejaF(c, c.encima[j], c.inicio + q);
             const a = (c.lectura + q) * 2;
             const o = c.inicio + q - m.ini;
             L[o] += d[a] * e;
@@ -370,14 +463,22 @@ class MezcladorPistas extends AudioWorkletProcessor {
     const r = this.r;
     const ps = this.pistas;
     const k = g / 32768;
+    // (el tramo de la canción que cae en este trozo)
+    const pA = n0 * paso;
+    const pB = (n0 + (cuantos - 1) * r) * paso;
     for (let j = 0; j < fila.length; j++) {
       const c = fila[j];
       const d = c.fuente < this.baseUnidas || !this.baseUnidas ? ps[c.fuente] : this.unidas[c.fuente - this.baseUnidas];
       if (!d) continue;
       const total = d.length >> 1;
       const fin = c.inicio + c.largo;
-      const entra = c.lectura > 0 && !c.pi;
-      const sale = c.lectura + c.largo < total && !c.pd;
+      if (fin <= pA || c.inicio > pB) continue;
+      const entra = c.lectura > 0 && !c.pi && !c.fe;
+      const sale = c.lectura + c.largo < total && !c.pd && !c.fs;
+      // Los que lo pisan aquí (si uno lo tapa entero, no se oye) y si cae en uno de sus fundidos
+      const sobre = this.pisan(c, pA, pB);
+      if (sobre === null) continue;
+      const conF = (c.fe > 0 && pA < c.inicio + c.fe) || (c.fs > 0 && pB >= fin - c.fs);
       // (solo las muestras que caen dentro del clip)
       const i0 = Math.max(0, Math.ceil((c.inicio / paso - n0) / r));
       const i1 = Math.min(cuantos, Math.ceil((fin / paso - n0) / r));
@@ -393,6 +494,8 @@ class MezcladorPistas extends AudioWorkletProcessor {
         let e = k;
         if (entra && dentro < BORDE) e *= (dentro + 1) / (BORDE + 1);
         if (sale && fin - p <= BORDE) e *= Math.min(1, (fin - p) / (BORDE + 1));
+        if (conF) e *= propiaF(c, p);
+        for (let o = 0; o < sobre.length; o++) e *= dejaF(c, sobre[o], p);
         TL[i] += e * (d[a] + (d[a + 2] - d[a]) * f);
         TR[i] += e * (d[a + 1] + (d[a + 3] - d[a + 1]) * f);
       }
@@ -400,6 +503,34 @@ class MezcladorPistas extends AudioWorkletProcessor {
   }
 
   /** Suma al trozo las tomas de las voces que van por `canal` (−1: las que no tienen canal), por `k`. */
+  /** Los que pisan a `c` entre los fotogramas a y b ([] si ninguno; null si uno lo tapa entero) */
+  pisan(c, a, b) {
+    const en = c.encima;
+    if (!en || !en.length) return VACIO;
+    let sobre = VACIO;
+    for (let q = 0; q < en.length; q++) {
+      const o = en[q];
+      if (o.inicio > b || o.inicio + o.largo <= a) continue;
+      if (tapaF(o, a, b)) return null;
+      if (sobre === VACIO) sobre = [];
+      sobre.push(o);
+    }
+    return sobre;
+  }
+
+  /** Lo que pisa a cada toma: las de su voz que empiezan después (a la par, por su id) */
+  encimaTomas() {
+    const porVoz = new Map();
+    for (const t of this.tomas) {
+      if (!porVoz.has(t.v)) porVoz.set(t.v, []);
+      porVoz.get(t.v).push(t);
+    }
+    for (const lista of porVoz.values()) {
+      lista.sort((a, b) => a.inicio - b.inicio || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      ponerEncima(lista, this.juntos);
+    }
+  }
+
   sumarTomas(TL, TR, n0, cuantos, canal, k) {
     const paso = this.paso;
     const r = this.r;
@@ -413,7 +544,13 @@ class MezcladorPistas extends AudioWorkletProcessor {
       const Ft = t.frames;
       const d0 = t.desde;
       // ¿Cae algo de ella en este trozo?
-      if ((n0 + (cuantos - 1) * r) * paso - d0 < 0 || n0 * paso - d0 >= Ft - 1) continue;
+      const pA = n0 * paso;
+      const pB = (n0 + (cuantos - 1) * r) * paso;
+      if (pB - d0 < 0 || pA - d0 >= Ft - 1) continue;
+      // (lo que la pisa aquí y si cae en uno de sus fundidos)
+      const sobre = this.pisan(t, pA, pB);
+      if (sobre === null) continue;
+      const conF = (t.fe > 0 && pA < d0 + t.fe) || (t.fs > 0 && pB >= d0 + Ft - t.fs);
       const kl = (k * t.g * vz.l) / 32768;
       const kr = (k * t.g * vz.r) / 32768;
       for (let i = 0; i < cuantos; i++) {
@@ -422,8 +559,11 @@ class MezcladorPistas extends AudioWorkletProcessor {
           const q = p | 0;
           const f = p - q;
           const a = q * 2;
-          TL[i] += kl * (dt[a] + (dt[a + 2] - dt[a]) * f);
-          TR[i] += kr * (dt[a + 1] + (dt[a + 3] - dt[a + 1]) * f);
+          let e = 1;
+          if (conF) e *= propiaF(t, p + d0);
+          for (let o = 0; o < sobre.length; o++) e *= dejaF(t, sobre[o], p + d0);
+          TL[i] += kl * e * (dt[a] + (dt[a + 2] - dt[a]) * f);
+          TR[i] += kr * e * (dt[a + 1] + (dt[a + 3] - dt[a + 1]) * f);
         }
       }
     }

@@ -8,6 +8,7 @@
 // sigue clavado en su sitio); por la derecha, dónde acaba. Sacar el borde otra vez recupera lo que había,
 // hasta el principio o el final de su sonido. Nada dura menos de MINIMO_CLIP.
 
+import { encimaDe, sumarPieza } from "./fundidos";
 import { FRECUENCIA, lecturaDeToma, PISTAS, pistaVacia, totalDeToma, type Cancion, type ClipPista, type TomaCancion } from "./tipos";
 
 /** Cuántos sonidos unidos puede tener una canción (Cancion.fuentesClips) */
@@ -39,7 +40,10 @@ function clipValido(x: ClipPista): boolean {
 /** ¿Siguen como al abrir la canción (cada pista entera en su fila)? Entonces no hace falta guardarlos */
 export function sonDeFabrica(clips: ClipPista[], c: Pick<Cancion, "frames" | "vacias">): boolean {
   const fabrica = clipsDeCancion({ frames: c.frames, vacias: c.vacias });
-  return clips.length === fabrica.length && fabrica.every((f) => clips.some((x) => x.pista === f.pista && x.fuente === f.fuente && x.inicio === 0 && x.lectura === 0 && x.largo === f.largo));
+  return (
+    clips.length === fabrica.length &&
+    fabrica.every((f) => clips.some((x) => x.pista === f.pista && x.fuente === f.fuente && x.inicio === 0 && x.lectura === 0 && x.largo === f.largo && !x.fe && !x.fs))
+  );
 }
 
 /** Hasta dónde llega lo que suena (fotogramas): la canción, o más si un clip o una toma acaba después */
@@ -108,7 +112,7 @@ export function clipsPorFila(clips: ClipPista[]) {
   return PISTAS.map((_, s) => {
     const fila = clips.filter((c) => c.pista === s);
     const p = pegados(fila);
-    return fila.map(({ inicio, lectura, largo, fuente }, i) => ({ inicio, lectura, largo, fuente, pi: p[i].izq, pd: p[i].der }));
+    return fila.map(({ inicio, lectura, largo, fuente, fe, fs, ce, cs }, i) => ({ inicio, lectura, largo, fuente, pi: p[i].izq, pd: p[i].der, fe, fs, ce, cs }));
   });
 }
 
@@ -118,25 +122,15 @@ export function clipsPorFila(clips: ClipPista[]) {
  * cortados llevan su fundido corto, como al escucharlos (public/mezclador.worklet.js); los pegados a otro
  * clip que sigue su sonido, no.
  */
-export function sumarClips(L: Float32Array, R: Float32Array, clips: ClipPista[], fuentes: (Int16Array | null | undefined)[], g: number) {
-  const k = g / 32768;
-  const n = L.length;
+export function sumarClips(L: Float32Array, R: Float32Array, clips: ClipPista[], fuentes: (Int16Array | null | undefined)[], g: number, juntos = false) {
   const p = pegados(clips);
-  for (let j = 0; j < clips.length; j++) {
-    const c = clips[j];
+  // (con sus fundidos; donde se pisan, suena el de encima: lib/pistas/fundidos)
+  const encima = encimaDe(clips, juntos);
+  clips.forEach((c, j) => {
     const d = fuentes[c.fuente];
-    if (!d) continue;
+    if (!d) return;
     const total = d.length >> 1;
-    const entra = c.lectura > 0 && !p[j].izq;
-    const sale = c.lectura + c.largo < total && !p[j].der;
-    const hasta = Math.min(c.largo, total - c.lectura, n - c.inicio);
-    for (let q = Math.max(0, -c.inicio); q < hasta; q++) {
-      let e = 1;
-      if (entra && q < BORDE_CLIP) e = (q + 1) / (BORDE_CLIP + 1);
-      if (sale && c.largo - q <= BORDE_CLIP) e = Math.min(e, (c.largo - q) / (BORDE_CLIP + 1));
-      const a = (c.lectura + q) * 2;
-      L[c.inicio + q] += d[a] * k * e;
-      R[c.inicio + q] += d[a + 1] * k * e;
-    }
-  }
+    const pieza = { ...c, datos: d, entra: c.lectura > 0 && !p[j].izq, sale: c.lectura + c.largo < total && !p[j].der };
+    sumarPieza(L, R, pieza, encima[j].map((k) => clips[k]), g, g, BORDE_CLIP);
+  });
 }

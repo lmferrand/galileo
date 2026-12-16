@@ -11,6 +11,7 @@ import type { PistasMesa } from "./ConsolaMesa";
 import { useHorizontal } from "@/lib/horizontal";
 import { actualizarCancion, borrarTomaCancion, guardarSonidoUnido, guardarTomaCancion, leerCancion, leerSonidoUnido, limpiarAudiosSueltos, renombrarCancion } from "@/lib/pistas/almacen";
 import { clipsDeCancion, clipsPorFila, idClip, largoConClips, sonDeFabrica, tomaRecortada } from "@/lib/pistas/clips";
+import { encimaDe, sumarPieza, type Fundidos } from "@/lib/pistas/fundidos";
 import { crearWav, leerWav } from "@/lib/pistas/wav";
 import { afinarVoz, analizarVoz, nombreAfinada, tonalidadDe, type Analisis, type Tonalidad } from "@/lib/pistas/afinarVoz";
 import { alturas, cambiarNotas, notasDeVoz, type NotaVoz } from "@/lib/pistas/notasVoz";
@@ -146,6 +147,9 @@ interface Estado {
 const porFilas = clipsPorFila;
 /** Lo que decide cómo suena una toma (si cambia, hay que volver a darle su sonido al reproductor) */
 const claveSonido = (t: TomaCancion) => `${fuenteDeToma(t)}|${lecturaDeToma(t)}|${t.frames}|${t.ver ?? ""}|${vozDe(t)}`;
+/** Sus fundidos de entrada y salida, para el reproductor (lib/pistas/fundidos) */
+const fundidosDeToma = (t: TomaCancion): Fundidos => ({ fe: t.fe, fs: t.fs, ce: t.ce, cs: t.cs });
+const claveFundidos = (t: TomaCancion) => `${t.fe ?? 0}|${t.fs ?? 0}|${t.ce ?? ""}|${t.cs ?? ""}`;
 
 interface Props {
   cancion: Cancion;
@@ -270,6 +274,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   /** Los clips de las pistas de la canción (lib/pistas/clips): qué trozo de cada pista suena y dónde */
   const clipsAhora = useRef<ClipPista[]>([]);
   const [clipsPistas, setClipsPistas] = useState<ClipPista[]>([]);
+  /** Donde dos trozos de una fila se pisan: false, suena el de encima; true, suenan los dos (Cancion.juntos) */
+  const [juntos, setJuntos] = useState(false);
   /** El historial de la vista de pistas (como en un estudio): cada gesto, un paso; deshacer y rehacer */
   const historial = useRef<{ atras: Estado[]; adelante: Estado[] }>({ atras: [], adelante: [] });
   const [pasos, setPasos] = useState({ atras: 0, adelante: 0 });
@@ -333,6 +339,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setVerFilas(false);
     setPasos({ atras: 0, adelante: 0 });
     setClipsPistas([]);
+    setJuntos(false);
   }
   const cerrarMesa = useCallback(() => {
     setVerMesa(false);
@@ -443,6 +450,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
           setFramesUnidas(framesU);
           setOndasPistas((o) => (o ? Object.assign([...o], ondasU) : o));
         }
+        // (donde se pisan dos trozos: lo que diga la canción; sin dato, suena el de encima)
+        setJuntos(!!guardada?.juntos);
+        r.solape(!!guardada?.juntos);
         if (!sonDeFabrica(clips, cancion)) r.ponerClips(porFilas(clips));
         // Tus tomas añadidas: al reproductor, después de las pistas (si alguna falla, sin ella)
         // (de las apartadas en su grupo, solo la ficha: suenan al elegirlas)
@@ -702,7 +712,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       const { ficha, datos, apartadas, enTrozo } = await guardarTomaGrabada(id, toma, tomasAhora.current, { capa, grupo, voz: vozRec, mia: (t) => !t.proyecto || t.proyecto.autor === yo });
       if (idVivo.current !== id) return { enGrupo: false, grupo: grupoDeToma(ficha), enTrozo: false, aviso: null };
       for (const a of apartadas) rep.current?.quitarToma(a);
-      if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha) });
+      if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha), fundidos: fundidosDeToma(ficha) });
       ponerTomas([...tomasAhora.current.map((t) => (apartadas.includes(t.id) ? { ...t, aparte: true } : t)), ficha]);
       // Solo un trozo: «Lo mejor» con ella en lo que grabaste (si no se puede, se queda guardada aparte en su carpeta)
       const motivo = enTrozo && ficha.grupo ? await entrarEnTrozo(ficha.grupo, ficha) : null;
@@ -739,7 +749,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     const elegida = lista.find((x) => x.id === idToma);
     if (!elegida) return null;
     for (const a of apartadas) rep.current?.quitarToma(a);
-    rep.current?.ponerToma({ id: idToma, datos, desde: elegida.desde, ganancia: gananciaDeToma(elegida), voz: vozDe(elegida) });
+    rep.current?.ponerToma({ id: idToma, datos, desde: elegida.desde, ganancia: gananciaDeToma(elegida), voz: vozDe(elegida), fundidos: fundidosDeToma(elegida) });
     soltarFichas();
     ponerTomas(lista);
     apuntarFichas(lista);
@@ -807,7 +817,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     if (antes) await borrarTomaCancion(id, antes.id).catch(() => undefined);
     if (idVivo.current !== id) return null;
     for (const t of tomasAhora.current) if (apartar(t) || t.id === antes?.id) rep.current?.quitarToma(t.id);
-    if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha) });
+    if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha), fundidos: fundidosDeToma(ficha) });
     ponerTomas([...tomasAhora.current.filter((t) => t.id !== antes?.id).map((t) => (apartar(t) ? { ...t, aparte: true } : t)), ficha]);
     return null;
   };
@@ -916,6 +926,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       if (a && claveSonido(a) === claveSonido(n)) {
         if (a.desde !== n.desde) rep.current?.moverToma(n.id, n.desde);
         if (gananciaDeToma(a) !== gananciaDeToma(n)) rep.current?.gananciaToma(n.id, gananciaDeToma(n));
+        if (claveFundidos(a) !== claveFundidos(n)) rep.current?.fundidosToma(n.id, fundidosDeToma(n));
         continue;
       }
       try {
@@ -924,7 +935,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         if (idVivo.current !== id) return;
         const ahora = tomasAhora.current.find((x) => x.id === n.id);
         if (!ahora || ahora.aparte || claveSonido(ahora) !== claveSonido(n)) continue;
-        rep.current?.ponerToma({ id: n.id, datos, desde: ahora.desde, ganancia: gananciaDeToma(ahora), voz: vozDe(ahora) });
+        rep.current?.ponerToma({ id: n.id, datos, desde: ahora.desde, ganancia: gananciaDeToma(ahora), voz: vozDe(ahora), fundidos: fundidosDeToma(ahora) });
       } catch {
         /* sin su sonido en el aparato: se ve, pero no suena */
       }
@@ -1048,24 +1059,31 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       const ini = Math.min(...ts.map((t) => t.desde));
       const n = Math.max(...ts.map((t) => t.desde + t.frames)) - ini;
       if (n > FRECUENCIA * 60 * 20) return "Es demasiado largo para unirlo de una vez: une tomas más cortas.";
-      const suma = new Float32Array(n * 2);
+      // (tal cual suenan: con sus fundidos y, donde se pisan, la de encima)
+      const L = new Float32Array(n);
+      const R = new Float32Array(n);
+      const orden = [...ts].sort((a, b) => a.desde - b.desde || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const piezas = orden.map((t) => ({ inicio: t.desde, largo: t.frames, fe: t.fe, fs: t.fs, ce: t.ce, cs: t.cs }));
+      const encima = encimaDe(piezas, juntos);
       try {
-        for (const t of ts) {
-          const g = gananciaDeToma(t);
+        for (let i = 0; i < orden.length; i++) {
+          const g = gananciaDeToma(orden[i]);
           if (!g) continue;
-          const d = await fuenteDe(t);
-          const o = (t.desde - ini) * 2;
-          for (let k = 0; k < d.length && o + k < suma.length; k++) suma[o + k] += d[k] * g;
+          const d = await fuenteDe(orden[i]);
+          sumarPieza(L, R, { ...piezas[i], datos: d, lectura: 0 }, encima[i].map((k) => piezas[k]), g, g, 0, ini);
         }
       } catch (e) {
         return motivoDe(e, "No se ha podido leer esa toma.");
       }
       if (idVivo.current !== id) return null;
-      const datos = new Int16Array(suma.length);
-      for (let k = 0; k < suma.length; k++) datos[k] = Math.max(-32768, Math.min(32767, Math.round(suma[k])));
+      const datos = new Int16Array(n * 2);
+      for (let k = 0; k < n; k++) {
+        datos[2 * k] = Math.max(-32768, Math.min(32767, Math.round(L[k] * 32768)));
+        datos[2 * k + 1] = Math.max(-32768, Math.min(32767, Math.round(R[k] * 32768)));
+      }
       const base = ts.reduce((a, b) => (b.desde < a.desde ? b : a));
-      const { proyecto: _p, grupo: _g, trozos: _z, igualado: _i, movida: _m, cortes: _c, fuente: _f, lectura: _l, total: _t, ver: _v, ...resto } = base;
-      void [_p, _g, _z, _i, _m, _c, _f, _l, _t, _v];
+      const { proyecto: _p, grupo: _g, trozos: _z, igualado: _i, movida: _m, cortes: _c, fuente: _f, lectura: _l, total: _t, ver: _v, fe: _fe, fs: _fs, ce: _ce, cs: _cs, ...resto } = base;
+      void [_p, _g, _z, _i, _m, _c, _f, _l, _t, _v, _fe, _fs, _ce, _cs];
       const ficha: TomaCancion = {
         ...resto,
         id: idNuevo(),
@@ -1621,7 +1639,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         soltarFichas();
         await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), MAX_TOMAS_CANCION);
         if (idVivo.current !== id) return;
-        rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha) });
+        rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha), fundidos: fundidosDeToma(ficha) });
         ponerTomas([...tomasAhora.current, ficha]);
       } catch {
         /* esa no ha llegado: se prueba otra vez la próxima vez que se lea el proyecto */
@@ -1694,6 +1712,50 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       enviarSala({ tipo: "tocar", segundo: segundoAhora(), hora: horaComun() });
     }
   };
+
+  /** Donde se pisan dos trozos de una fila: suena el de encima o los dos (se guarda con la canción) */
+  const ponerJuntos = (v: boolean) => {
+    setJuntos(v);
+    rep.current?.solape(v);
+    void actualizarCancion(cancion.id, { juntos: v || undefined }).catch(() => undefined);
+  };
+  /** El ciclo (lo que se repite), en segundos: se pone y se enciende; sin «hasta», se apaga */
+  const ponerCiclo = (a: number, b: number | null) => {
+    if (b === null || b - a < TROZO_MINIMO) return setRepetir(false);
+    setDesde(Math.max(0, a));
+    setHasta(Math.min(cancion.duracion, b));
+    setRepetir(true);
+  };
+  // ---- Mayús + Espacio: toca solo un tramo (el rango elegido) y para al final, volviendo a su principio ----
+  const pararEn = useRef<{ fin: number; vuelta: number } | null>(null);
+  const tocarTramo = (a: number, b: number) => {
+    const r = rep.current;
+    if (!r || cargando) return;
+    if (tocando) {
+      pararEn.current = null;
+      r.pausar();
+      irAqui(a);
+      return;
+    }
+    irAqui(a);
+    pararEn.current = { fin: b, vuelta: a };
+    void r.tocar();
+  };
+  useEffect(() => {
+    if (!tocando) {
+      pararEn.current = null;
+      return;
+    }
+    const id = setInterval(() => {
+      const p = pararEn.current;
+      if (!p || posicion.leer() < p.fin) return;
+      pararEn.current = null;
+      rep.current?.pausar();
+      irAqui(p.vuelta);
+    }, 25);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tocando]);
 
   // La barra espaciadora: tocar y parar (en la Mesa, si grabas, la usa ella antes para parar de grabar)
   const alternarAhora = useRef(alternar);
@@ -1984,6 +2046,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         ondasFuentes={ondasPistas}
         framesPistas={cancion.frames}
         framesUnidas={framesUnidas}
+        juntos={juntos}
+        onJuntos={ponerJuntos}
+        ciclo={{ desde, hasta, activo: repetir && trozoValido }}
+        onCiclo={ponerCiclo}
+        onTocarTramo={tocarTramo}
         onUnir={(c) => unirAqui(c)}
         onCambiar={cambiarEstado}
         posicion={posicion}

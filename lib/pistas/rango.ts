@@ -11,6 +11,7 @@
 // entera); una toma suelta que cruza un borde se parte en dos tomas del mismo archivo; una carpeta o
 // «Lo mejor» que cruza un borde no se puede partir (se dice por qué).
 
+import { sinFundidos } from "./fundidos";
 import { grupoDeToma, lecturaDeToma, totalDeToma, vozDe, type ClipPista, type TomaCancion } from "./tipos";
 
 /** Lo más corto que deja la tijera (≈1,5 ms): cortar justo en un borde no crea trozos vacíos */
@@ -28,9 +29,10 @@ export interface Rango {
 export function partirClip(c: ClipPista, en: number, idDerecha: string): [ClipPista, ClipPista] | null {
   const k = Math.round(en - c.inicio);
   if (k < MIN_TROZO || c.largo - k < MIN_TROZO) return null;
+  // (el fundido de entrada se queda en el de la izquierda y el de salida en el de la derecha)
   return [
-    { ...c, largo: k },
-    { ...c, id: idDerecha, inicio: c.inicio + k, lectura: c.lectura + k, largo: c.largo - k },
+    { ...sinFundidos(c, "fs"), largo: k },
+    { ...sinFundidos(c, "fe"), id: idDerecha, inicio: c.inicio + k, lectura: c.lectura + k, largo: c.largo - k },
   ];
 }
 
@@ -103,9 +105,9 @@ export function partirToma(t: TomaCancion, k: number, idDerecha: string): [TomaC
   const { proyecto: _p, grupo: _g, ...resto } = t;
   void [_p, _g];
   return [
-    { ...t, frames: q, total, lectura, cortes: cortesIzq.length ? cortesIzq : undefined },
+    { ...sinFundidos(t, "fs"), frames: q, total, lectura, cortes: cortesIzq.length ? cortesIzq : undefined },
     {
-      ...resto,
+      ...sinFundidos(resto, "fe"),
       id: idDerecha,
       nombre: `${t.nombre} · 2`.slice(0, 40),
       desde: t.desde + q,
@@ -260,5 +262,7 @@ export function juntarClips(cs: ClipPista[]): ClipPista | null {
     if (c.pista !== o[0].pista || c.fuente !== o[0].fuente || c.inicio - c.lectura !== desfase || c.inicio > fin) return null;
     fin = Math.max(fin, c.inicio + c.largo);
   }
-  return { ...o[0], largo: fin - o[0].inicio };
+  // (entra con el fundido del primero y sale con el del que acaba último)
+  const ultimo = o.reduce((a, b) => (b.inicio + b.largo >= a.inicio + a.largo ? b : a));
+  return { ...sinFundidos(o[0], "fs"), largo: fin - o[0].inicio, ...(ultimo.fs ? { fs: ultimo.fs, cs: ultimo.cs } : {}) };
 }

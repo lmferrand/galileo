@@ -7,7 +7,8 @@
 
 import { leerPistasDeCancion } from "./cargar";
 import { leerCancion, leerSonidoUnido } from "./almacen";
-import { clipsDeCancion, largoConClips, sumarClips } from "./clips";
+import { BORDE_CLIP, clipsDeCancion, largoConClips, sumarClips } from "./clips";
+import { encimaDe, sumarPieza, type Pieza } from "./fundidos";
 import { gananciaDeToma, leerTomasDeCancion } from "./tomas";
 import { FRECUENCIA, PISTAS, vozDe, type Cancion } from "./tipos";
 import { crearWav, leerWav } from "./wav";
@@ -86,17 +87,6 @@ export async function archivoDeToma(t: Toma, formato: Formato, alProgreso?: AlPr
 const conEfectos = (a: AjustesCanal) =>
   a.compresor.activo || a.distorsion.activo || a.ecualizador.activo || a.chorus.activo || a.delay.activo || a.reverb.activo || Math.abs(a.ganancia) > 0.01 || Math.abs(a.panorama) > 0.01;
 
-/** Suma `datos` (intercalado, 16 bits) a `L` y `R` desde `desde`, por `gl` y `gr`. */
-function sumar(L: Float32Array, R: Float32Array, desde: number, datos: Int16Array, gl: number, gr: number) {
-  const n = Math.min(datos.length >> 1, L.length - desde);
-  const kl = gl / 32768;
-  const kr = gr / 32768;
-  for (let i = 0; i < n; i++) {
-    L[desde + i] += datos[2 * i] * kl;
-    R[desde + i] += datos[2 * i + 1] * kr;
-  }
-}
-
 type CtxOffline = typeof OfflineAudioContext;
 
 /**
@@ -122,6 +112,8 @@ export async function mezclarCancion(
   const guardada = await leerCancion(cancion.id).catch(() => null);
   const clips = clipsDeCancion({ frames: cancion.frames, vacias: cancion.vacias, clipsPistas: guardada?.clipsPistas ?? cancion.clipsPistas });
   const clipsDe = (s: number) => clips.filter((c) => c.pista === s);
+  // (donde dos trozos de una fila se pisan: suena el de encima, o los dos si la canción lo dice)
+  const juntos = guardada ? !!guardada.juntos : !!cancion.juntos;
   // (los sonidos unidos, detrás de las pistas: el clip con fuente PISTAS.length + i lee del i-ésimo)
   const sonidos: (Int16Array | null)[] = [...pistas];
   const unidas = guardada?.fuentesClips ?? [];
@@ -144,9 +136,36 @@ export async function mezclarCancion(
       const vz = voces?.[v] ?? { g: 1, p: 0 };
       const canal = canalDe(v);
       const g = gananciaDeToma(ficha) * vz.g * (canal >= 0 ? (ganancias[canal] ?? 0) : 1);
-      return { datos, desde: Math.max(0, Math.round(ficha.desde)), canal, gl: g * (vz.p > 0 ? 1 - vz.p : 1), gr: g * (vz.p < 0 ? 1 + vz.p : 1) };
+      const desde = Math.max(0, Math.round(ficha.desde));
+      return {
+        id: ficha.id,
+        v,
+        datos,
+        desde,
+        canal,
+        gl: g * (vz.p > 0 ? 1 - vz.p : 1),
+        gr: g * (vz.p < 0 ? 1 + vz.p : 1),
+        pieza: { inicio: desde, largo: datos.length >> 1, fe: ficha.fe, fs: ficha.fs, ce: ficha.ce, cs: ficha.cs },
+      };
     })
     .filter((t) => t.gl >= 0.0001 || t.gr >= 0.0001);
+  // Lo que pisa a cada toma: las de su voz que empiezan después (a la par, por su id), como al escucharlas
+  const encimaToma = new Map<string, Pieza[]>();
+  for (const v of new Set(tomas.map((t) => t.v))) {
+    const deVoz = tomas.filter((t) => t.v === v).sort((a, b) => a.desde - b.desde || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const en = encimaDe(
+      deVoz.map((t) => t.pieza),
+      juntos,
+    );
+    deVoz.forEach((t, i) =>
+      encimaToma.set(
+        t.id,
+        en[i].map((k) => deVoz[k].pieza),
+      ),
+    );
+  }
+  const sumarToma = (L: Float32Array, R: Float32Array, t: (typeof tomas)[number], desde: number) =>
+    sumarPieza(L, R, { ...t.pieza, datos: t.datos, lectura: 0 }, encimaToma.get(t.id) ?? [], t.gl, t.gr, BORDE_CLIP, desde);
   // (hasta donde acabe lo último que suena: la canción, o más si un clip o una toma acaba después)
   const frames = Math.max(
     1,
@@ -175,9 +194,9 @@ export async function mezclarCancion(
   for (let s = 0; s < IDS.length; s++) {
     const g = ganancias[s] ?? 0;
     if (g < 0.0001 || porCanal[s] || !clipsDe(s).length) continue;
-    sumarClips(L, R, clipsDe(s), sonidos, g);
+    sumarClips(L, R, clipsDe(s), sonidos, g, juntos);
   }
-  for (const t of tomas) if (!(t.canal >= 0 && porCanal[t.canal])) sumar(L, R, t.desde, t.datos, t.gl, t.gr);
+  for (const t of tomas) if (!(t.canal >= 0 && porCanal[t.canal])) sumarToma(L, R, t, 0);
   if (encima) {
     const ini = Math.max(0, Math.round(encima.desde));
     const m = encima.muestras;
@@ -195,7 +214,7 @@ export async function mezclarCancion(
       if (!porCanal[s]) continue;
       if (clipsDe(s).length) {
         const b = ctx.createBuffer(2, frames, FRECUENCIA);
-        sumarClips(b.getChannelData(0), b.getChannelData(1), clipsDe(s), sonidos, ganancias[s]);
+        sumarClips(b.getChannelData(0), b.getChannelData(1), clipsDe(s), sonidos, ganancias[s], juntos);
         fuentes.push({ canal: s, buffer: b, desde: 0 });
       }
       for (const t of tomas) {
@@ -203,7 +222,7 @@ export async function mezclarCancion(
         const largo = Math.min(t.datos.length >> 1, frames - t.desde);
         if (largo <= 0) continue;
         const b = ctx.createBuffer(2, largo, FRECUENCIA);
-        sumar(b.getChannelData(0), b.getChannelData(1), 0, t.datos, t.gl, t.gr);
+        sumarToma(b.getChannelData(0), b.getChannelData(1), t, t.desde);
         fuentes.push({ canal: s, buffer: b, desde: t.desde });
       }
     }

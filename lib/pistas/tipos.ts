@@ -1,5 +1,7 @@
 // Las 6 pistas que saca el separador, en el orden en que se muestran.
 
+import type { Fundidos } from "./fundidos";
+
 export type Pista = "voz" | "guitarra" | "bajo" | "bateria" | "piano" | "resto";
 
 export const PISTAS: { id: Pista; nombre: string; /** «la voz», «el bajo»… */ conArticulo: string }[] = [
@@ -22,7 +24,7 @@ export const FRECUENCIA = 44100;
 export const MOTOR_PROPIAS = "propias";
 
 /** Una toma tuya añadida a la canción: suena con ella desde su sitio (lib/pistas/tomas) */
-export interface TomaCancion {
+export interface TomaCancion extends Fundidos {
   id: string;
   nombre: string;
   /** Fotograma de la canción (a FRECUENCIA) en que empieza */
@@ -72,7 +74,7 @@ export const totalDeToma = (t: Pick<TomaCancion, "lectura" | "frames" | "total">
  * Un clip de una pista de la canción (la base o una de las separadas), como en un estudio: un trozo de su
  * sonido puesto en una fila. El sonido de la pista no se toca: el clip dice qué parte suena y dónde.
  */
-export interface ClipPista {
+export interface ClipPista extends Fundidos {
   id: string;
   /** La fila en que está (índice de PISTAS): suena por el canal de esa fila */
   pista: number;
@@ -135,6 +137,8 @@ export interface Cancion {
    * suena del i-ésimo (su clave en el aparato: lib/pistas/almacen, «<id>:clip:<clave>»); null, ya no lo usa nadie
    */
   fuentesClips?: (string | null)[];
+  /** Donde dos trozos de una fila se pisan: sin el dato, suena el de encima (lib/pistas/fundidos); true, suenan los dos */
+  juntos?: boolean;
 }
 
 const PISTA = Object.fromEntries(PISTAS.map((p) => [p.id, p])) as Record<Pista, (typeof PISTAS)[number]>;
