@@ -6,7 +6,8 @@
 // carga el codificador de internet: sin conexión no se puede y el archivo sale en WAV.
 
 import { leerPistasDeCancion } from "./cargar";
-import { leerCancion, leerSonidoUnido } from "./almacen";
+import { leerCancion, leerFotoCaratula, leerSonidoUnido } from "./almacen";
+import { abrirImagen, AJUSTE_INICIAL, aBlob, bytesDeDataUrl, etiquetaId3, LADO_MP3, pintarCaratula } from "./caratula";
 import { BORDE_CLIP, clipsDeCancion, largoConClips, sumarClips } from "./clips";
 import { encimaDe, sumarPieza, type Pieza } from "./fundidos";
 import { lectorDe, limpiarAutomatizacion } from "./automatizacion";
@@ -357,8 +358,31 @@ export async function mezclarCancion(
     }
   }
   alProgreso?.(parte);
-  const archivo = await empaquetar(salida, formato, alProgreso && ((p) => alProgreso(parte + p * (1 - parte))));
+  const empaquetado = await empaquetar(salida, formato, alProgreso && ((p) => alProgreso(parte + p * (1 - parte))));
+  const archivo = empaquetado.formato === "mp3" ? await conEtiqueta(empaquetado, guardada ?? cancion) : empaquetado;
   return aviso && !archivo.aviso ? { ...archivo, aviso } : archivo;
+}
+
+/** La carátula grande para el MP3: de su foto si está en el aparato; si no, la guardada */
+async function caratulaMp3(c: Cancion): Promise<Uint8Array | undefined> {
+  if (!c.caratula) return undefined;
+  try {
+    const foto = c.ajusteCaratula ? await leerFotoCaratula(c.id) : null;
+    if (foto) return new Uint8Array(await (await aBlob(await pintarCaratula(await abrirImagen(foto), c.ajusteCaratula ?? AJUSTE_INICIAL, c.nombre, LADO_MP3))).arrayBuffer());
+  } catch {
+    /* con la pequeña */
+  }
+  return bytesDeDataUrl(c.caratula);
+}
+
+/** El MP3 con su título y su carátula dentro (el móvil o el ordenador los enseñan al escucharlo) */
+async function conEtiqueta(a: Archivo, c: Cancion): Promise<Archivo> {
+  try {
+    const etiqueta = etiquetaId3(c.nombre, await caratulaMp3(c));
+    return { ...a, blob: new Blob([etiqueta as BlobPart, a.blob], { type: "audio/mpeg" }) };
+  } catch {
+    return a;
+  }
 }
 
 /** «sin guitarra», «sin guitarra ni voz», «solo bajo»… para el nombre del archivo. */

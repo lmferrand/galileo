@@ -2,10 +2,10 @@
 // comprime a MP3 (en un worker) y se sube directa a Supabase con un permiso
 // de un solo uso que da el servidor. Al final va el info.json.
 
-import { actualizarCancion, leerAudios } from "@/lib/pistas/almacen";
+import { actualizarCancion, leerAudios, leerCancion } from "@/lib/pistas/almacen";
 import { leerWav } from "@/lib/pistas/wav";
 import { PISTAS, type Cancion } from "@/lib/pistas/tipos";
-import { nube, permisosSubida, type InfoNube } from "./cliente";
+import { listarNube, nube, permisosSubida, type InfoNube } from "./cliente";
 
 export const KBPS = 112;
 
@@ -30,6 +30,8 @@ export async function subirCancion(cancion: Cancion, alProgreso: (fraccion: numb
   const ids = PISTAS.map((p) => p.id);
   const { bucket, permisos } = await permisosSubida(cancion.id);
   const audios = await leerAudios(cancion.id, ids);
+  // (la ficha al día: la carátula puede haber cambiado desde que se puso en la cola)
+  const guardada = await leerCancion(cancion.id).catch(() => null);
   const almacen = nube().storage.from(bucket);
   let bytesMp3 = 0;
   const pasos = ids.length * 2 + 1;
@@ -59,6 +61,8 @@ export async function subirCancion(cancion: Cancion, alProgreso: (fraccion: numb
     ...(cancion.motor ? { motor: cancion.motor } : {}),
     ...(cancion.nombres ? { nombres: cancion.nombres } : {}),
     ...(cancion.vacias?.length ? { vacias: cancion.vacias } : {}),
+    // (su carátula, la pequeña: viaja con ella a los otros aparatos y a los proyectos)
+    ...(guardada?.caratula ? { caratula: guardada.caratula } : {}),
   };
   const pi = permisos["info.json"];
   const { error } = await almacen.uploadToSignedUrl(pi.path, pi.token, new Blob([JSON.stringify(info)], { type: "application/json" }), {
@@ -68,4 +72,22 @@ export async function subirCancion(cancion: Cancion, alProgreso: (fraccion: numb
   if (error) throw new Error("No se ha podido subir a la nube. Comprueba la conexión.");
   alProgreso(1);
   await actualizarCancion(cancion.id, { nube: true });
+}
+
+/**
+ * La canción ya está en tu nube y le has cambiado la carátula: se cambia también allí (solo su info.json).
+ * Si no hay sesión o no está, no hace nada.
+ */
+export async function caratulaEnNube(id: string, caratula: string | undefined) {
+  const actual = (await listarNube()).find((i) => i.id === id);
+  if (!actual) return;
+  const { caratula: _antes, ...resto } = actual;
+  void _antes;
+  const info: InfoNube = { ...resto, ...(caratula ? { caratula } : {}) };
+  const { bucket, permisos } = await permisosSubida(id);
+  const pi = permisos["info.json"];
+  const { error } = await nube()
+    .storage.from(bucket)
+    .uploadToSignedUrl(pi.path, pi.token, new Blob([JSON.stringify(info)], { type: "application/json" }), { contentType: "application/json", upsert: true });
+  if (error) throw new Error("No se ha podido cambiar la carátula en la nube.");
 }

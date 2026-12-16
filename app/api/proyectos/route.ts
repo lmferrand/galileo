@@ -98,7 +98,7 @@ async function lista(uid: string) {
 }
 
 /** Lo que viaja con la canción base si son las pistas del dueño: con qué se hizo, sus nombres y los canales vacíos */
-function deLaCancion(info: { motor?: unknown; nombres?: unknown; vacias?: unknown }): Partial<CancionBase> {
+function deLaCancion(info: { motor?: unknown; nombres?: unknown; vacias?: unknown; caratula?: unknown }): Partial<CancionBase> {
   const esPista = (k: unknown): k is string => typeof k === "string" && (PISTAS_NUBE as readonly string[]).includes(k);
   const fuera: Partial<CancionBase> = {};
   if (typeof info.motor === "string" && /^[a-z]{1,20}$/.test(info.motor)) fuera.motor = info.motor;
@@ -110,6 +110,8 @@ function deLaCancion(info: { motor?: unknown; nombres?: unknown; vacias?: unknow
     const v = info.vacias.filter(esPista);
     if (v.length) fuera.vacias = v;
   }
+  // (su carátula: un JPEG pequeño, como los que hace la app)
+  if (typeof info.caratula === "string" && info.caratula.startsWith("data:image/jpeg;base64,") && info.caratula.length < 120_000) fuera.caratula = info.caratula;
   return fuera;
 }
 
@@ -119,7 +121,9 @@ async function crear(uid: string, nombreCuenta: string, c: Cuerpo) {
   const cancionId = c.cancionId;
   if (!nombre) return respuesta({ error: "Ponle un nombre al proyecto." }, 400);
   if (!idValido(cancionId)) return respuesta({ error: "Elige la canción base." }, 400);
-  const info = await leerJson<{ nombre: string; duracion: number; frames: number; creada: number; motor?: unknown; nombres?: unknown; vacias?: unknown }>(`${uid}/${cancionId}/info.json`);
+  const info = await leerJson<{ nombre: string; duracion: number; frames: number; creada: number; motor?: unknown; nombres?: unknown; vacias?: unknown; caratula?: unknown }>(
+    `${uid}/${cancionId}/info.json`,
+  );
   if (!info) return respuesta({ error: "Esa canción no está en tu nube: súbela primero." }, 404);
   const pid = nuevoPid();
   for (const p of PISTAS_NUBE) await copiar(`${uid}/${cancionId}/${p}.mp3`, ruta.base(pid, p));

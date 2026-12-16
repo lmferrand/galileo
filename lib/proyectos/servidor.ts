@@ -26,6 +26,8 @@ export interface CancionBase {
   /** Si son sus pistas: el nombre de cada una y los canales sin nada */
   nombres?: Record<string, string>;
   vacias?: string[];
+  /** Su carátula (JPEG pequeño en un data URL) */
+  caratula?: string;
 }
 export interface Proyecto {
   id: string;

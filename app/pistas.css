@@ -6945,3 +6945,222 @@ button.vp-cab-elige:focus-visible {
     justify-content: flex-end;
   }
 }
+
+/* ---- La carátula de la canción (components/Caratula): una funda con el disco asomando ---- */
+.funda {
+  --t: 74px;
+  position: relative;
+  flex: none;
+  width: calc(var(--t) * 1.42);
+  height: var(--t);
+  margin: 0 10px 0 0;
+  padding: 0;
+  border-radius: 3px;
+  -webkit-tap-highlight-color: transparent;
+}
+.funda-sobre {
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto 0 0;
+  width: var(--t);
+  border-radius: 3px;
+  background: #2b1d12 center / cover no-repeat;
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, 0.5),
+    inset 0 0 0 1px rgba(255, 236, 200, 0.12);
+  transition: transform 220ms var(--curva, ease);
+}
+/* Sin carátula: una funda de papel de las de antes, con el agujero del centro */
+.funda.vacia .funda-sobre {
+  background: radial-gradient(circle at 50% 50%, #120b06 0 13%, rgba(255, 230, 190, 0.22) 13.5% 15%, transparent 15.5%), linear-gradient(150deg, #6b4b2c, #4a3119 60%, #3a2613);
+}
+.funda-vacia {
+  position: absolute;
+  inset: auto 0 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-family: var(--f-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: rgba(255, 238, 210, 0.86);
+}
+.funda-mas {
+  font-size: 15px;
+  line-height: 1;
+}
+/* El disco: surcos, la etiqueta (la carátula en pequeño) y un brillo que no gira */
+.funda-disco {
+  position: absolute;
+  top: 4%;
+  left: 30%;
+  width: calc(var(--t) * 0.92);
+  height: calc(var(--t) * 0.92);
+  border-radius: 50%;
+  background: #0d0b0a;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+  transition: left 520ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.funda-surcos,
+.funda-etiqueta,
+.funda-brillo {
+  position: absolute;
+  border-radius: 50%;
+}
+.funda-surcos {
+  inset: 0;
+  background: repeating-radial-gradient(circle at 50% 50%, #151210 0 1px, #0a0807 1px 2.2px);
+}
+.funda-etiqueta {
+  inset: 32%;
+  background:
+    radial-gradient(circle at 50% 50%, #0d0b0a 0 9%, transparent 10%),
+    linear-gradient(140deg, #c9a46a, #8d6a3c) center / cover no-repeat;
+}
+.funda-etiqueta[style] {
+  background-color: #8d6a3c;
+}
+.funda-etiqueta::after {
+  content: "";
+  position: absolute;
+  inset: 44%;
+  border-radius: 50%;
+  background: #0d0b0a;
+}
+.funda-brillo {
+  inset: 0;
+  background: conic-gradient(from 20deg, transparent 0 8%, rgba(255, 255, 255, 0.13) 12%, transparent 18% 50%, rgba(255, 255, 255, 0.1) 62%, transparent 68%);
+}
+/* Mientras suena: el disco sale un poco más y gira a 33⅓ vueltas por minuto */
+.funda.gira .funda-disco {
+  left: 44%;
+}
+.funda.gira .funda-surcos,
+.funda.gira .funda-etiqueta {
+  animation: funda-gira 1.8s linear infinite;
+}
+@keyframes funda-gira {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .funda:hover .funda-sobre {
+    transform: translateY(-2px);
+  }
+}
+.funda:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .funda.gira .funda-surcos,
+  .funda.gira .funda-etiqueta {
+    animation: none;
+  }
+  .funda-disco,
+  .funda-sobre {
+    transition: none;
+  }
+}
+@media (max-width: 560px) {
+  .funda {
+    --t: 58px;
+    margin-right: 6px;
+  }
+}
+
+/* En la lista de canciones: la carátula en pequeño, con el ▶ encima */
+.biblioteca-play.con-caratula {
+  border-radius: 4px;
+  background: #2b1d12 center / cover no-repeat;
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.4),
+    inset 0 0 0 1px rgba(255, 236, 200, 0.14);
+}
+.biblioteca-play.con-caratula svg {
+  width: 22px;
+  height: 22px;
+  fill: #fbf3e2;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.75));
+}
+
+/* El editor de la carátula */
+.caratula-editor {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.caratula-marco {
+  align-self: center;
+  width: min(320px, 78vw, 40svh);
+  aspect-ratio: 1;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #1a120b;
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.45),
+    inset 0 0 0 1px rgba(255, 236, 200, 0.12);
+}
+.caratula-marco.vacio {
+  background: radial-gradient(circle at 50% 50%, #120b06 0 9%, rgba(255, 230, 190, 0.18) 9.5% 10.5%, transparent 11%), linear-gradient(150deg, #6b4b2c, #4a3119 60%, #3a2613);
+}
+.caratula-vista {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.caratula-vista:active {
+  cursor: grabbing;
+}
+.caratula-elegir-grande {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-bottom: 18%;
+  font-weight: 700;
+  font-size: 16px;
+  color: #fbf3e2;
+}
+.caratula-elegir-grande .funda-mas {
+  font-size: 30px;
+}
+.caratula-ayuda {
+  margin: 8px 0 4px;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--texto-2);
+}
+.caratula-otra {
+  align-self: center;
+  margin: 4px 0 6px;
+}
+.caratula-mando {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+  font-weight: 700;
+  font-size: 14.5px;
+}
+.caratula-error {
+  margin: 10px 0 0;
+  color: var(--peligro, #e0735a);
+  font-size: 14px;
+}
+.caratula-pie {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}

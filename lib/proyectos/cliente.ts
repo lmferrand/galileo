@@ -1,6 +1,7 @@
 // Los proyectos compartidos desde el aparato: llamadas a /api/proyectos y /api/invitacion, y la
 // canción base de cada proyecto bajada como una canción más (id «p-<proyecto>», en su grupo).
 
+import { esCaratula } from "@/lib/pistas/caratula";
 import { llamar, nube, sesionActual } from "@/lib/nube/cliente";
 import { importarPistas } from "@/lib/pistas/importar";
 import { listarCanciones } from "@/lib/pistas/almacen";
@@ -16,6 +17,8 @@ export interface CancionBase {
   /** Si son sus pistas: el nombre de cada una y los canales sin nada */
   nombres?: Partial<Record<Pista, string>>;
   vacias?: Pista[];
+  /** Su carátula (JPEG pequeño en un data URL) */
+  caratula?: string;
 }
 export interface Proyecto {
   id: string;
@@ -56,8 +59,7 @@ export interface InfoInvitacion {
 const proyectos = <T>(accion: string, datos: Record<string, unknown> = {}) => llamar<T>("/api/proyectos", { accion, ...datos });
 
 export const listarProyectos = async () => (await proyectos<{ proyectos: ProyectoEnLista[] }>("lista")).proyectos;
-export const crearProyecto = async (nombre: string, cancionId: string, miNombre: string) =>
-  (await proyectos<{ proyecto: Proyecto }>("crear", { nombre, cancionId, miNombre })).proyecto;
+export const crearProyecto = async (nombre: string, cancionId: string, miNombre: string) => (await proyectos<{ proyecto: Proyecto }>("crear", { nombre, cancionId, miNombre })).proyecto;
 export const verProyecto = (pid: string) => proyectos<{ proyecto: Proyecto; miembros: Miembro[]; invitaciones: Invitacion[] }>("ver", { pid });
 export const invitar = async (pid: string, para: string) => (await proyectos<{ invitacion: Invitacion }>("invitar", { pid, para })).invitacion;
 export const anularInvitacion = (pid: string, token: string) => proyectos("anular", { pid, token });
@@ -141,7 +143,12 @@ export async function subirPartitura(pid: string, archivo: File): Promise<Partit
   if (!esPdf && !esFoto) throw new Error("Sube un PDF o una foto de la partitura.");
   const { blob, ext, mime } = esPdf ? { blob: archivo as Blob, ext: "pdf", mime: "application/pdf" } : await prepararFoto(archivo);
   const id = await subirArchivo(pid, "partitura", ext, blob, mime);
-  const nombre = archivo.name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim().slice(0, 80) || "Partitura";
+  const nombre =
+    archivo.name
+      .replace(/\.[^.]+$/, "")
+      .replace(/[_]+/g, " ")
+      .trim()
+      .slice(0, 80) || "Partitura";
   return (await proyectos<{ partitura: Partitura }>("guardarPartitura", { pid, id, nombre, ext })).partitura;
 }
 
@@ -198,6 +205,7 @@ export async function bajarBase(p: Proyecto, alProgreso: (f: number) => void): P
       ...(p.cancion.motor ? { motor: p.cancion.motor } : {}),
       ...(p.cancion.nombres ? { nombres: p.cancion.nombres } : {}),
       ...(p.cancion.vacias?.length ? { vacias: p.cancion.vacias } : {}),
+      ...(esCaratula(p.cancion.caratula) ? { caratula: p.cancion.caratula } : {}),
       grupo: `Proyecto · ${p.nombre}`,
       proyecto: p.id,
       // Ya está en la nube (es la del proyecto): que la Nube no proponga subirla

@@ -102,6 +102,39 @@ export async function leerCancion(id: string): Promise<Cancion | null> {
 
 const claveToma = (id: string, toma: string) => `${id}:toma:${toma}`;
 const claveClip = (id: string, clave: string) => `${id}:clip:${clave}`;
+const claveCaratula = (id: string) => `${id}:caratula`;
+
+/**
+ * La carátula de la canción (lib/pistas/caratula): la hecha y su ajuste en la ficha, la foto de la que sale
+ * en «audios». Con `null`, se quita todo.
+ */
+export async function guardarCaratula(id: string, c: { caratula: string; ajuste: Cancion["ajusteCaratula"]; foto?: Blob } | null) {
+  const db = await abrir();
+  const tx = db.transaction(["canciones", "audios"], "readwrite");
+  const store = tx.objectStore("canciones");
+  const pet = store.get(id);
+  pet.onsuccess = () => {
+    const cancion = pet.result as Cancion | undefined;
+    if (!cancion) return tx.abort();
+    const { caratula: _c, ajusteCaratula: _a, ...resto } = cancion;
+    void _c;
+    void _a;
+    store.put(c ? { ...resto, caratula: c.caratula, ajusteCaratula: c.ajuste, id } : { ...resto, id });
+    if (!c) tx.objectStore("audios").delete(claveCaratula(id));
+    else if (c.foto) tx.objectStore("audios").put(c.foto, claveCaratula(id));
+  };
+  await hecho(tx);
+}
+
+/** La foto de la que sale la carátula (null: no está en este aparato) */
+export async function leerFotoCaratula(id: string): Promise<Blob | null> {
+  const db = await abrir();
+  return new Promise((ok, mal) => {
+    const pet = db.transaction("audios").objectStore("audios").get(claveCaratula(id));
+    pet.onsuccess = () => ok((pet.result as Blob | undefined) ?? null);
+    pet.onerror = () => mal(pet.error);
+  });
+}
 
 /**
  * Un sonido unido de las pistas (al unir clips de pistas distintas): su audio y su sitio en la lista de la
@@ -269,8 +302,9 @@ export async function borrarCancion(id: string, pistas: Pista[]) {
   const tx = db.transaction(["canciones", "audios"], "readwrite");
   tx.objectStore("canciones").delete(id);
   for (const p of pistas) tx.objectStore("audios").delete(`${id}:${p}`);
-  // Y sus tomas añadidas
+  // Y sus tomas añadidas y la foto de su carátula
   tx.objectStore("audios").delete(IDBKeyRange.bound(`${id}:toma:`, `${id}:toma:\uffff`));
+  tx.objectStore("audios").delete(claveCaratula(id));
   await hecho(tx);
 }
 

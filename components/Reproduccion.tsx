@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import Navegacion from "./Navegacion";
+import { EditorCaratula, FundaCaratula, rehacerConNombre } from "./Caratula";
 import Escenario from "./Escenario";
 import EstudioMesa from "./EstudioMesa";
 import type { PistasMesa } from "./ConsolaMesa";
@@ -227,6 +228,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const sinLimpiar = sinLimpiarBajo(cancion);
   const [error, setError] = useState<string | null>(null);
   const [tocando, setTocando] = useState(false);
+  // Su carátula (components/Caratula): la funda junto al nombre
+  const [caratula, setCaratula] = useState(cancion.caratula);
+  const [verCaratula, setVerCaratula] = useState(false);
   // Por dónde va la canción: no es estado de esta pantalla (se repintaría entera 10 veces por
   // segundo, con la Mesa dentro); la leen de aquí las piezas que la enseñan (lib/pistas/posicion)
   const [posicion] = useState(() => new Posicion());
@@ -2127,6 +2131,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     }
     setNombre(limpio);
     await renombrarCancion(cancion.id, limpio);
+    // (con el nombre impreso en la carátula: se vuelve a hacer con el nuevo)
+    setCaratula(await rehacerConNombre(cancion.id, limpio).catch(() => caratula));
     onRenombrada();
   };
 
@@ -2446,6 +2452,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
           </form>
         ) : (
           <div className="titulo-fila">
+            <FundaCaratula caratula={caratula} tocando={tocando} onAbrir={() => setVerCaratula(true)} />
             <h1 className="reproductor-titulo">{nombre}</h1>
             <button type="button" className="boton-lapiz" onClick={() => setEditando(true)} aria-label="Cambiar el nombre">
               <svg viewBox="0 0 24 24" className="icono" aria-hidden="true">
@@ -2464,6 +2471,17 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
             )}
           </div>
         )}
+
+        <EditorCaratula
+          cancion={cancion}
+          nombre={nombre}
+          abierta={verCaratula}
+          onCerrar={() => setVerCaratula(false)}
+          onGuardada={(c) => {
+            setCaratula(c);
+            onRenombrada();
+          }}
+        />
 
         {conSala && <SalaProyecto sala={vistaSala} />}
 

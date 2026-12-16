@@ -182,6 +182,10 @@ export interface Cancion {
   proyecto?: string;
   /** Tus tomas añadidas a la canción (su audio va aparte, en el almacén del aparato) */
   tomas?: TomaCancion[];
+  /** Su carátula, como la funda de un disco (lib/pistas/caratula): JPEG pequeño en un data URL */
+  caratula?: string;
+  /** Cómo se sacó de la foto (solo en este aparato, para volver a encuadrarla) */
+  ajusteCaratula?: import("./caratula").AjusteCaratula;
   /** Hecha con tus propias pistas (sin separar): el nombre de cada una, el de su archivo */
   nombres?: Partial<Record<Pista, string>>;
   /** Hecha con tus propias pistas: los canales que se quedaron sin nada (menos de 6 archivos) */

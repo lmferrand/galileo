@@ -9,6 +9,7 @@ import { encolarSubida, suscribirSubidas, type EstadoSubida } from "@/lib/nube/c
 import { importarPistas } from "@/lib/pistas/importar";
 import { formatoMB, formatoTiempo, type Cancion } from "@/lib/pistas/tipos";
 import { ID_EJEMPLO } from "@/lib/pistas/ejemplo";
+import { esCaratula } from "@/lib/pistas/caratula";
 
 interface Props {
   canciones: Cancion[];
@@ -64,10 +65,13 @@ export default function Nube({ canciones, esMovil, onCambio, onAbrir }: Props) {
     setProgreso((p) => ({ ...p, [info.id]: { tipo: "bajar", f: 0 } }));
     try {
       const urls = await enlacesBajada(info.id);
-      const extra = { ...(info.motor ? { motor: info.motor } : {}), ...(info.nombres ? { nombres: info.nombres } : {}), ...(info.vacias?.length ? { vacias: info.vacias } : {}) };
-      const c = await importarPistas(urls, { id: info.id, nombre: info.nombre, creada: info.creada, nube: true, ...extra }, (f) =>
-        setProgreso((p) => ({ ...p, [info.id]: { tipo: "bajar", f } })),
-      );
+      const extra = {
+        ...(info.motor ? { motor: info.motor } : {}),
+        ...(info.nombres ? { nombres: info.nombres } : {}),
+        ...(info.vacias?.length ? { vacias: info.vacias } : {}),
+        ...(esCaratula(info.caratula) ? { caratula: info.caratula } : {}),
+      };
+      const c = await importarPistas(urls, { id: info.id, nombre: info.nombre, creada: info.creada, nube: true, ...extra }, (f) => setProgreso((p) => ({ ...p, [info.id]: { tipo: "bajar", f } })));
       await onCambio();
       onAbrir(c);
     } catch (e) {
@@ -148,8 +152,7 @@ export default function Nube({ canciones, esMovil, onCambio, onAbrir }: Props) {
         </button>
       </div>
       <p className="nube-texto">
-        Has entrado como {sesion.correo}.{" "}
-        {esMovil ? "Lo que separes aquí se sube solo, y lo del ordenador lo bajas desde esta lista." : "Lo que separes aquí se sube solo para tenerlo en el móvil."}
+        Has entrado como {sesion.correo}. {esMovil ? "Lo que separes aquí se sube solo, y lo del ordenador lo bajas desde esta lista." : "Lo que separes aquí se sube solo para tenerlo en el móvil."}
       </p>
 
       {error && <p className="nube-error">{error}</p>}
@@ -222,9 +225,7 @@ export default function Nube({ canciones, esMovil, onCambio, onAbrir }: Props) {
 
       {remotas !== null && paraBajar.length === 0 && paraSubir.length === 0 && (
         <p className="nube-texto suave">
-          {remotas.length === 0
-            ? "Todavía no hay nada en la nube. Separa una canción y se subirá sola."
-            : "Todo al día: lo que hay en la nube ya está en este aparato."}
+          {remotas.length === 0 ? "Todavía no hay nada en la nube. Separa una canción y se subirá sola." : "Todo al día: lo que hay en la nube ya está en este aparato."}
         </p>
       )}
     </section>

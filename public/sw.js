@@ -15,7 +15,7 @@
 // copia y siguen probando la red por detrás) hasta que vuelva a contestar: si no, cada pestaña
 // sumaba sus segundos de espera.
 
-const CACHE = "clavija-app-v175";
+const CACHE = "clavija-app-v176";
 
 const AUDIO = [
   "/mezclador.worklet.js",

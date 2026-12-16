@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import Navegacion from "./Navegacion";
 import Reproduccion from "./Reproduccion";
 import FondoEstudio from "./FondoEstudio";
@@ -686,7 +686,11 @@ export default function Pistas() {
             {canciones.map((c) => (
               <li key={c.id}>
                 <button type="button" className="biblioteca-fila" onClick={() => setAbierta(c)}>
-                  <span className="biblioteca-play" aria-hidden="true">
+                  <span
+                    className={`biblioteca-play ${c.caratula ? "con-caratula" : ""}`}
+                    aria-hidden="true"
+                    style={c.caratula ? ({ backgroundImage: `url(${c.caratula})` } as CSSProperties) : undefined}
+                  >
                     <svg viewBox="0 0 24 24">
                       <path d="M9.5 7.2v9.6l7.6-4.8z" />
                     </svg>
