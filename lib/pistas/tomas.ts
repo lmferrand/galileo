@@ -10,7 +10,8 @@
 
 import { tomaInt16, type Toma } from "../mesa/toma";
 import { guardarTomaCancion, leerAudioToma, leerCancion } from "./almacen";
-import { FRECUENCIA, grupoDeToma, vozDe, type TomaCancion } from "./tipos";
+import { BORDE_CLIP } from "./clips";
+import { fuenteDeToma, FRECUENCIA, grupoDeToma, lecturaDeToma, vozDe, type TomaCancion } from "./tipos";
 import { crearWav, leerWav } from "./wav";
 
 /** Cuántas suenan a la vez (las apartadas de cada grupo no cuentan) */
@@ -38,10 +39,11 @@ export async function leerTomasDeCancion(id: string): Promise<{ fichas: TomaCanc
       continue;
     }
     try {
-      const audio = await leerAudioToma(id, ficha.id);
+      const audio = await leerAudioToma(id, fuenteDeToma(ficha));
       if (!audio) continue;
-      const datos = await leerWav(audio);
-      const lista = { ficha: { ...ficha, frames: datos.length >> 1 }, datos };
+      const entera = await leerWav(audio);
+      const { datos, ficha: puesta } = ventanaDe(entera, ficha);
+      const lista = { ficha: puesta, datos };
       fichas.push(lista.ficha);
       suenan.push(lista);
     } catch {
@@ -51,9 +53,44 @@ export async function leerTomasDeCancion(id: string): Promise<{ fichas: TomaCanc
   return { fichas, suenan };
 }
 
-/** El sonido de una toma guardada (para ponerla a sonar al elegirla) */
+/**
+ * Lo que suena de una toma en su archivo entero: de `lectura` a `lectura + frames` (una copia, con un
+ * fundido corto en cada borde cortado para que no chasquee) y la ficha con lo que de verdad cabe. Sin
+ * recortar, el archivo tal cual (como siempre: así las de antes suenan igual).
+ */
+export function ventanaDe(entera: Int16Array, ficha: TomaCancion): { datos: Int16Array; ficha: TomaCancion } {
+  const total = entera.length >> 1;
+  const a = Math.min(lecturaDeToma(ficha), total);
+  const pide = ficha.lectura === undefined && ficha.total === undefined ? total - a : ficha.frames;
+  const b = Math.max(a, Math.min(total, a + Math.max(0, Math.round(pide))));
+  const puesta: TomaCancion = { ...ficha, frames: b - a, ...(ficha.lectura !== undefined || ficha.total !== undefined ? { total } : {}) };
+  if (a === 0 && b === total) return { datos: entera, ficha: puesta };
+  const datos = entera.slice(a * 2, b * 2);
+  const n = b - a;
+  const borde = Math.min(BORDE_CLIP, n >> 1);
+  for (let i = 0; i < borde; i++) {
+    const g = (i + 1) / (borde + 1);
+    if (a > 0) {
+      datos[i * 2] = Math.round(datos[i * 2] * g);
+      datos[i * 2 + 1] = Math.round(datos[i * 2 + 1] * g);
+    }
+    if (b < total) {
+      const j = n - 1 - i;
+      datos[j * 2] = Math.round(datos[j * 2] * g);
+      datos[j * 2 + 1] = Math.round(datos[j * 2 + 1] * g);
+    }
+  }
+  return { datos, ficha: puesta };
+}
+
+/** El sonido de una toma guardada: lo que suena de ella (su ventana en su archivo) */
 export async function sonidoDeToma(id: string, ficha: TomaCancion): Promise<Int16Array> {
-  const audio = await leerAudioToma(id, ficha.id);
+  return ventanaDe(await sonidoEntero(id, ficha), ficha).datos;
+}
+
+/** El archivo entero de una toma (lo que se puede recuperar al sacar sus bordes) */
+export async function sonidoEntero(id: string, ficha: TomaCancion): Promise<Int16Array> {
+  const audio = await leerAudioToma(id, fuenteDeToma(ficha));
   if (!audio) throw new Error("Esa toma ya no está en el aparato.");
   return leerWav(audio);
 }

@@ -9,8 +9,8 @@
 // que la recibe. El retraso de cada aparato se mide una vez: se codifica un trozo de ruido conocido,
 // se descodifica y se busca dónde ha caído.
 
-import { leerAudios, leerAudioToma } from "@/lib/pistas/almacen";
-import type { TomaLista } from "@/lib/pistas/tomas";
+import { leerAudios } from "@/lib/pistas/almacen";
+import { sonidoDeToma, type TomaLista } from "@/lib/pistas/tomas";
 import { FRECUENCIA, PISTAS, type TomaCancion } from "@/lib/pistas/tipos";
 import { leerWav } from "@/lib/pistas/wav";
 import { codificar } from "@/lib/nube/subir";
@@ -89,9 +89,10 @@ async function retrasoDeLaBase(cancionId: string): Promise<number> {
 
 /** Sube al proyecto una toma tuya añadida a la canción */
 export async function compartirToma(pid: string, cancionId: string, ficha: TomaCancion): Promise<TomaProyecto> {
-  const audio = await leerAudioToma(cancionId, ficha.id);
-  if (!audio) throw new Error("Esta toma ya no está en el aparato.");
-  const datos = await leerWav(audio);
+  // (lo que suena de ella: su ventana en su archivo, como un clip)
+  const datos = await sonidoDeToma(cancionId, ficha).catch(() => {
+    throw new Error("Esta toma ya no está en el aparato.");
+  });
   let desde = ficha.desde - (await retrasoDeLaBase(cancionId));
   // Grabada desde el principio: lo de antes del principio de la base se queda fuera
   const recorte = desde < 0 ? -desde : 0;

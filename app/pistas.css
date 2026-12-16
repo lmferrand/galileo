@@ -5666,3 +5666,138 @@ button.vp-cab-elige:focus-visible {
     font-size: 11.5px;
   }
 }
+
+/* ---- El Puntero (como en un estudio): clips de las pistas que se eligen, se mueven, se copian y se recortan ---- */
+.vp-region.vp-clip {
+  pointer-events: auto;
+  overflow: hidden;
+  cursor: grab;
+  /* (con el dedo, deslizar sobre las pistas sigue desplazando la vista; elegido, se arrastra) */
+  touch-action: pan-x pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.vp-region.vp-clip.sel {
+  touch-action: none;
+}
+.vp-clip .vp-region-nombre {
+  left: max(6px, min(calc(var(--vp-scroll, 0px) - var(--izq, 0px) + 6px), calc(100% - 64px)));
+}
+.vp-cuerpo.con-cortar .vp-clip {
+  cursor: crosshair;
+}
+.vp-clip.sel,
+.vp-bloque.sel {
+  outline: 2px solid #f3d68a;
+  outline-offset: -1px;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.55),
+    0 0 14px rgba(243, 214, 138, 0.45);
+  z-index: 2;
+}
+.vp-clip.arrastrado,
+.vp-bloque.arrastrado {
+  z-index: 6;
+  opacity: 0.93;
+  cursor: grabbing;
+  transition: none;
+}
+.vp-clip.arrastrado.copiando,
+.vp-bloque.arrastrado.copiando {
+  cursor: copy;
+}
+.vp-clip.arrastrado.prohibido,
+.vp-bloque.arrastrado.prohibido {
+  outline: 2px solid #d9534f;
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+.vp.arrastrando,
+.vp.arrastrando * {
+  cursor: grabbing;
+}
+.vp.con-alt .vp-bloque,
+.vp.con-alt .vp-clip {
+  cursor: copy;
+}
+/* Donde estaba lo que se copia: se queda */
+.vp-sombra {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border: 1px dashed color-mix(in oklab, #f3d68a 75%, transparent);
+  border-radius: 5px;
+  background: color-mix(in oklab, #f3d68a 8%, transparent);
+  pointer-events: none;
+}
+/* Cuánto se mueve (o cuánto dura, al recortar) */
+.vp-desplazado {
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  z-index: 3;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(15, 9, 5, 0.85);
+  color: #f3d68a;
+  font-size: 10.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* Las esquinas de abajo: recortar (o recuperar) el principio y el final */
+.vp-esquina {
+  position: absolute;
+  bottom: 0;
+  z-index: 3;
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.vp-esquina.izq {
+  left: 0;
+  border-left: 3px solid #f3d68a;
+  border-bottom: 3px solid #f3d68a;
+  border-radius: 0 0 0 4px;
+}
+.vp-esquina.der {
+  right: 0;
+  border-right: 3px solid #f3d68a;
+  border-bottom: 3px solid #f3d68a;
+  border-radius: 0 0 4px 0;
+}
+@media (hover: hover) {
+  .vp-bloque:hover .vp-esquina,
+  .vp-clip:hover .vp-esquina {
+    opacity: 0.9;
+  }
+}
+.vp-bloque.sel .vp-esquina,
+.vp-clip.sel .vp-esquina {
+  opacity: 0.9;
+}
+@media (pointer: coarse) {
+  .vp-esquina {
+    width: 24px;
+    height: 24px;
+  }
+}
+.vp-cuerpo.con-cortar .vp-esquina {
+  display: none;
+}
+/* El rectángulo para elegir varias cosas con el ratón */
+.vp-rect {
+  position: fixed;
+  z-index: 60;
+  border: 1px solid #f3d68a;
+  background: rgba(243, 214, 138, 0.12);
+  pointer-events: none;
+}
+/* (arrastrando por las pistas no se elige texto: se mueven clips o se dibuja el rectángulo) */
+.vp-lienzo {
+  user-select: none;
+  -webkit-user-select: none;
+}

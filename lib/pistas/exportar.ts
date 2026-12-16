@@ -6,8 +6,10 @@
 // carga el codificador de internet: sin conexión no se puede y el archivo sale en WAV.
 
 import { leerPistasDeCancion } from "./cargar";
+import { leerCancion } from "./almacen";
+import { clipsDeCancion, largoConClips, sumarClips } from "./clips";
 import { gananciaDeToma, leerTomasDeCancion } from "./tomas";
-import { FRECUENCIA, PISTAS, pistaVacia, vozDe, type Cancion } from "./tipos";
+import { FRECUENCIA, PISTAS, vozDe, type Cancion } from "./tipos";
 import { crearWav } from "./wav";
 import { tomaInt16, wavDeToma, type Toma } from "../mesa/toma";
 import type { Formato } from "./formato";
@@ -116,7 +118,10 @@ export async function mezclarCancion(
 ): Promise<Archivo> {
   const pistas = await leerPistasDeCancion(cancion);
   if (!pistas) throw new Error("No se han podido leer las pistas de la canción.");
-  const frames = Math.max(1, cancion.frames);
+  // Los clips de las pistas como estén guardados ahora (movidos, recortados, copiados…): suena lo mismo que se ve
+  const guardada = await leerCancion(cancion.id).catch(() => null);
+  const clips = clipsDeCancion({ frames: cancion.frames, vacias: cancion.vacias, clipsPistas: guardada?.clipsPistas ?? cancion.clipsPistas });
+  const clipsDe = (s: number) => clips.filter((c) => c.pista === s);
   const mesaGuardada = leerAjustesMesa();
   const ajustes = leerAjustesPistas(PISTAS.length).map((a) => paraPista(conMaestros(a, mesaGuardada.maestros)));
   const canalDe = (v: number) => {
@@ -133,6 +138,15 @@ export async function mezclarCancion(
       return { datos, desde: Math.max(0, Math.round(ficha.desde)), canal, gl: g * (vz.p > 0 ? 1 - vz.p : 1), gr: g * (vz.p < 0 ? 1 + vz.p : 1) };
     })
     .filter((t) => t.gl >= 0.0001 || t.gr >= 0.0001);
+  // (hasta donde acabe lo último que suena: la canción, o más si un clip o una toma acaba después)
+  const frames = Math.max(
+    1,
+    largoConClips(
+      cancion.frames,
+      clips,
+      tomas.map((t) => ({ desde: t.desde, frames: t.datos.length >> 1 })),
+    ),
+  );
 
   // Sin altavoces: la mezcla pasa por los mismos efectos que se oyen, más rápido que tocándola
   const Ctor: CtxOffline | undefined = window.OfflineAudioContext ?? (window as unknown as { webkitOfflineAudioContext?: CtxOffline }).webkitOfflineAudioContext;
@@ -143,7 +157,7 @@ export async function mezclarCancion(
     ctx = null;
   }
   // Por su canal solo va lo que tiene efectos; lo demás se suma tal cual
-  const porCanal = PISTAS.map((p, s) => !!ctx && (ganancias[s] ?? 0) >= 0.0001 && conEfectos(ajustes[s]) && (!pistaVacia(cancion, p.id) || tomas.some((t) => t.canal === s)));
+  const porCanal = PISTAS.map((_, s) => !!ctx && (ganancias[s] ?? 0) >= 0.0001 && conEfectos(ajustes[s]) && (clipsDe(s).length > 0 || tomas.some((t) => t.canal === s)));
 
   // Lo que va derecho al general (separado por oídos: L y R)
   const directo = ctx ? ctx.createBuffer(2, frames, FRECUENCIA) : null;
@@ -151,8 +165,8 @@ export async function mezclarCancion(
   const R = directo ? directo.getChannelData(1) : new Float32Array(frames);
   for (let s = 0; s < IDS.length; s++) {
     const g = ganancias[s] ?? 0;
-    if (g < 0.0001 || porCanal[s] || pistaVacia(cancion, IDS[s])) continue;
-    sumar(L, R, 0, pistas[s], g, g);
+    if (g < 0.0001 || porCanal[s] || !clipsDe(s).length) continue;
+    sumarClips(L, R, clipsDe(s), pistas, g);
   }
   for (const t of tomas) if (!(t.canal >= 0 && porCanal[t.canal])) sumar(L, R, t.desde, t.datos, t.gl, t.gr);
   if (encima) {
@@ -170,9 +184,9 @@ export async function mezclarCancion(
   if (ctx) {
     for (let s = 0; s < PISTAS.length; s++) {
       if (!porCanal[s]) continue;
-      if (!pistaVacia(cancion, IDS[s])) {
+      if (clipsDe(s).length) {
         const b = ctx.createBuffer(2, frames, FRECUENCIA);
-        sumar(b.getChannelData(0), b.getChannelData(1), 0, pistas[s], ganancias[s], ganancias[s]);
+        sumarClips(b.getChannelData(0), b.getChannelData(1), clipsDe(s), pistas, ganancias[s]);
         fuentes.push({ canal: s, buffer: b, desde: 0 });
       }
       for (const t of tomas) {

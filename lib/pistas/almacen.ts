@@ -1,9 +1,12 @@
 // Biblioteca de canciones en el propio aparato (IndexedDB). Nada sale a internet.
 // Dos almacenes: «canciones» (datos ligeros para la lista) y «audios» (un WAV
 // por pista, con clave "<id>:<pista>"). Tus tomas añadidas a una canción (lib/pistas/tomas) van
-// igual: su audio en «audios» con clave "<id>:toma:<toma>" y su ficha en la de la canción.
+// igual: su audio en «audios» con clave "<id>:toma:<fuente>" y su ficha en la de la canción. El audio de
+// una toma no se reescribe nunca (lib/pistas/clips): un cambio de sonido se guarda con una fuente nueva, y
+// lo que ya no usa ninguna toma se borra al volver a abrir la canción (limpiarAudiosSueltos), así deshacer
+// siempre encuentra lo de antes.
 
-import { MAX_TOMAS_GUARDADAS, type Cancion, type Pista, type TomaCancion } from "./tipos";
+import { fuenteDeToma, MAX_TOMAS_GUARDADAS, type Cancion, type Pista, type TomaCancion } from "./tipos";
 
 const BD = "clavija-pistas";
 const VERSION = 1;
@@ -119,7 +122,7 @@ export async function guardarTomaCancion(id: string, toma: TomaCancion, audio: B
     else if (suenan > tope) fallo = new Error(`Ya suenan ${tope} tomas en esta canción: borra o aparta alguna para añadir otra.`);
     else if (antes.length >= MAX_TOMAS_GUARDADAS) fallo = new Error(`Ya hay ${MAX_TOMAS_GUARDADAS} tomas guardadas en esta canción: borra alguna para grabar otra.`);
     if (fallo) return tx.abort();
-    tx.objectStore("audios").put(audio, claveToma(id, toma.id));
+    tx.objectStore("audios").put(audio, claveToma(id, fuenteDeToma(toma)));
     store.put({ ...cancion, tomas: [...antes, toma], id });
   };
   try {
@@ -129,27 +132,54 @@ export async function guardarTomaCancion(id: string, toma: TomaCancion, audio: B
   }
 }
 
-export async function leerAudioToma(id: string, toma: string): Promise<Blob | null> {
+/** El audio de una toma: el de su fuente (`fuenteDeToma`) */
+export async function leerAudioToma(id: string, fuente: string): Promise<Blob | null> {
   const db = await abrir();
   return new Promise((ok, mal) => {
-    const pet = db.transaction("audios").objectStore("audios").get(claveToma(id, toma));
+    const pet = db.transaction("audios").objectStore("audios").get(claveToma(id, fuente));
     pet.onsuccess = () => ok((pet.result as Blob | undefined) ?? null);
     pet.onerror = () => mal(pet.error);
   });
 }
 
-/** Quita una toma de la canción (su audio y su ficha). */
+/**
+ * Quita la ficha de una toma de la canción. Su audio se queda (puede usarlo una copia, o hacer falta para
+ * deshacer) hasta que, al volver a abrir la canción, ninguna toma lo use (limpiarAudiosSueltos).
+ */
 export async function borrarTomaCancion(id: string, toma: string) {
   const db = await abrir();
-  const tx = db.transaction(["canciones", "audios"], "readwrite");
+  const tx = db.transaction("canciones", "readwrite");
   const store = tx.objectStore("canciones");
-  tx.objectStore("audios").delete(claveToma(id, toma));
   const pet = store.get(id);
   pet.onsuccess = () => {
     const cancion = pet.result as Cancion | undefined;
     if (cancion?.tomas) store.put({ ...cancion, tomas: cancion.tomas.filter((t) => t.id !== toma), id });
   };
   await hecho(tx);
+}
+
+/** Al abrir una canción: borra el audio de tomas que ya no usa ninguna ficha (borradas, o versiones de antes de un cambio) */
+export async function limpiarAudiosSueltos(id: string): Promise<number> {
+  const db = await abrir();
+  const tx = db.transaction(["canciones", "audios"], "readwrite");
+  let borrados = 0;
+  const pet = tx.objectStore("canciones").get(id);
+  pet.onsuccess = () => {
+    const cancion = pet.result as Cancion | undefined;
+    if (!cancion) return;
+    const usados = new Set((cancion.tomas ?? []).map((t) => claveToma(id, fuenteDeToma(t))));
+    const claves = tx.objectStore("audios").getAllKeys(IDBKeyRange.bound(`${id}:toma:`, `${id}:toma:\uffff`));
+    claves.onsuccess = () => {
+      for (const k of claves.result) {
+        if (typeof k === "string" && !usados.has(k)) {
+          tx.objectStore("audios").delete(k);
+          borrados++;
+        }
+      }
+    };
+  };
+  await hecho(tx);
+  return borrados;
 }
 
 export async function actualizarCancion(id: string, cambios: Partial<Cancion>) {

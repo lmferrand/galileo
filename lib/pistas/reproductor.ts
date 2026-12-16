@@ -282,6 +282,18 @@ export class Reproductor {
     this.nodo?.port.postMessage({ tipo: "toma-fuera", id });
   }
 
+  // ---------- Los clips de las pistas (lib/pistas/clips) ----------
+  /** Lo que suena en cada fila (orden de PISTAS): sus clips; null, cada pista entera en su fila */
+  ponerClips(porFila: { inicio: number; lectura: number; largo: number; fuente: number }[][] | null) {
+    this.nodo?.port.postMessage({ tipo: "clips", lista: porFila });
+  }
+
+  /** Hasta dónde llega lo que suena (fotogramas): más que la canción si un clip o una toma acaba después */
+  ponerLargo(frames: number) {
+    this.frames = Math.max(1, Math.round(frames));
+    this.nodo?.port.postMessage({ tipo: "largo", frames: this.frames });
+  }
+
   // ---------- Escuchar una toma de la Mesa con la canción ----------
   private toma: AudioBufferSourceNode | null = null;
 

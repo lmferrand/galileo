@@ -15,13 +15,29 @@
 // detalle) y las tomas se empujan de milisegundo en milisegundo con ◀ ▶ para que caigan a tiempo.
 // «Afinar la voz» (lib/pistas/afinarVoz) hace una toma nueva afinada en la tonalidad, en su carpeta.
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
-import { canalDePista, formatoTiempo, FRECUENCIA, grupoDeToma, MAX_VOCES, PISTAS, vozDe, type TomaCancion, type Trozo } from "@/lib/pistas/tipos";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
+import {
+  canalDePista,
+  formatoTiempo,
+  FRECUENCIA,
+  fuenteDeToma,
+  grupoDeToma,
+  lecturaDeToma,
+  MAX_VOCES,
+  PISTAS,
+  totalDeToma,
+  vozDe,
+  type ClipPista,
+  type TomaCancion,
+  type Trozo,
+} from "@/lib/pistas/tipos";
+import { clipRecortado, idClip, limitarBorde, MINIMO_CLIP, tomaRecortada } from "@/lib/pistas/clips";
+import { idNuevo } from "@/lib/pistas/tomas";
 import type { ClickCancion, Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { usePasoAtras } from "@/lib/atras";
-import { MINIMO, piezasDe, trozoMovido, type Edicion } from "@/lib/pistas/editar";
-import { ONDA_DETALLE_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
+import { piezasDe, trozoMovido, type Edicion } from "@/lib/pistas/editar";
+import { ONDA_DETALLE_POR_SEGUNDO, ONDA_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
 import { nombreAfinada, nombreTonalidad, type Modo as ModoEscala, type Tonalidad } from "@/lib/pistas/afinarVoz";
 import { esCopiaAlRitmo, puntosRejilla, REJILLAS, type Rejilla } from "@/lib/pistas/alRitmo";
 import { leerPreferencias } from "@/lib/preferencias";
@@ -51,7 +67,16 @@ export interface FilaPista {
 
 interface Props {
   nombre: string;
+  /** Segundos: hasta donde llega lo que suena (la canción, o más si un clip o una toma acaba después) */
   duracion: number;
+  /** Los clips de las pistas (lib/pistas/clips): qué trozo de cada pista suena, en qué fila y dónde */
+  clips: ClipPista[];
+  /** La onda del sonido entero de cada pista (orden de PISTAS): cada clip enseña su trozo */
+  ondasFuentes: (Ondas | null)[];
+  /** Lo que dura el sonido de las pistas (fotogramas): hasta dónde se puede sacar el borde de un clip */
+  framesPistas: number;
+  /** Un cambio de clips o tomas (mover, copiar, recortar, borrar…), de una vez y en un solo paso que se puede deshacer; el motivo si no se puede */
+  onCambiar: (c: { tomas?: TomaCancion[]; clips?: ClipPista[] }) => Promise<string | null>;
   posicion: Posicion;
   tocando: boolean;
   onAlternar: () => void;
@@ -95,9 +120,11 @@ interface Props {
   onQuitarAlRitmo: () => Promise<string | null>;
   /** Borrar una toma entera (se puede deshacer); el motivo si no se puede */
   onBorrar: (id: string) => Promise<string | null>;
-  /** Cuántos cambios se pueden deshacer */
+  /** Cuántos cambios se pueden deshacer y rehacer (Ctrl + Z; Ctrl + Mayús + Z o Ctrl + Y) */
   deshacer: number;
+  rehacer: number;
   onDeshacer: () => Promise<string | null>;
+  onRehacer: () => Promise<string | null>;
   /** La marca de inicio (⚑, en segundos): el espacio toca desde ella y, al parar, vuelve; null = sin marca */
   inicio: number | null;
   /** Si manda (repitiendo un trozo, manda el trozo) */
@@ -339,7 +366,8 @@ function Pantalla({
 const ladoDe = (p: number) => (Math.abs(p) < 0.03 ? "Centro" : `${p < 0 ? "Izquierda" : "Derecha"} ${Math.round(Math.abs(p) * 100)} %`);
 
 /** Para guardar la onda de cada versión de una toma (al editarla cambia) */
-const claveOnda = (t: TomaCancion) => `${t.id}:${t.ver ?? ""}`;
+/** La onda de una toma es la de su archivo entero (varias tomas pueden salir del mismo): enseña su ventana */
+const claveOnda = (t: TomaCancion) => `${fuenteDeToma(t)}:${t.ver ?? ""}`;
 
 /** Lo más cerca que se puede ver: píxeles por segundo (1 píxel, 1 milisegundo) */
 const PX_MAX = 1000;
@@ -382,21 +410,30 @@ function caminoGuardado(onda: Float32Array, k: number): string {
 
 /**
  * La onda de una pista o toma: de lejos, entera; de cerca, al detalle y solo los trozos que se ven.
- * `desde`: dónde empieza en la canción; `ini`–`fin`: lo que se ve (segundos de la canción).
+ * `desde`: dónde empieza en la canción; `ini`–`fin`: lo que se ve (segundos de la canción). Un clip
+ * enseña solo su ventana del sonido: desde `lectura` (segundos del sonido) y `largo` segundos.
  */
-function Onda({ ondas, pxs, desde, ini, fin }: { ondas: Ondas; pxs: number; desde: number; ini: number; fin: number }) {
+function Onda({ ondas, pxs, desde, ini, fin, lectura = 0, largo }: { ondas: Ondas; pxs: number; desde: number; ini: number; fin: number; lectura?: number; largo?: number }) {
   if (pxs < PX_DETALLE) {
     const o = ondas.gruesa;
+    const dura = o.length / ONDA_POR_SEGUNDO;
+    const entera = lectura <= 0.001 && (largo === undefined || Math.abs(largo - dura) < 0.06);
     return (
-      <svg className="vp-onda" viewBox={`0 0 ${Math.max(1, o.length)} 2`} preserveAspectRatio="none" aria-hidden="true">
+      <svg
+        className="vp-onda"
+        style={entera ? undefined : { left: -lectura * pxs, right: "auto", width: dura * pxs }}
+        viewBox={`0 0 ${Math.max(1, o.length)} 2`}
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
         <path d={caminoGuardado(o, -1)} />
       </svg>
     );
   }
   const o = ondas.fina;
   const seg = TROZO / ONDA_DETALLE_POR_SEGUNDO;
-  const k0 = Math.max(0, Math.floor((ini - desde) / seg));
-  const k1 = Math.min(Math.ceil(o.length / TROZO) - 1, Math.floor((fin - desde) / seg));
+  const k0 = Math.max(0, Math.floor((Math.max(0, ini - desde) + lectura) / seg));
+  const k1 = Math.min(Math.ceil(o.length / TROZO) - 1, Math.floor((Math.min(fin - desde, largo ?? Infinity) + lectura) / seg));
   const trozos: number[] = [];
   for (let k = k0; k <= k1; k++) trozos.push(k);
   return (
@@ -404,7 +441,14 @@ function Onda({ ondas, pxs, desde, ini, fin }: { ondas: Ondas; pxs: number; desd
       {trozos.map((k) => {
         const puntos = Math.min(TROZO, o.length - k * TROZO);
         return (
-          <svg key={k} className="vp-onda" style={{ left: k * seg * pxs, width: (puntos / ONDA_DETALLE_POR_SEGUNDO) * pxs }} viewBox={`0 0 ${puntos} 2`} preserveAspectRatio="none" aria-hidden="true">
+          <svg
+            key={k}
+            className="vp-onda"
+            style={{ left: (k * seg - lectura) * pxs, width: (puntos / ONDA_DETALLE_POR_SEGUNDO) * pxs }}
+            viewBox={`0 0 ${puntos} 2`}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
             <path d={caminoGuardado(o, k)} />
           </svg>
         );
@@ -434,6 +478,13 @@ function textoRegla(s: number, paso: number) {
 function tiempoFino(s: number) {
   const d = Math.floor(Math.max(0, s) * 10) / 10;
   return `${Math.floor(d / 60)}:${String(Math.floor(d % 60)).padStart(2, "0")},${Math.round((d % 1) * 10) % 10}`;
+}
+/** La hora de ahora (para las copias que se hacen al soltar: nunca al pintar) */
+const horaDeAhora = () => Date.now();
+/** Al milisegundo: «1:05,250» */
+function tiempoMs(s: number) {
+  const ms = Math.round(Math.max(0, s) * 1000);
+  return `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")},${String(ms % 1000).padStart(3, "0")}`;
 }
 
 /** Lo fuerte que afina: de «Natural» a «Robot» */
@@ -468,14 +519,51 @@ interface Arrastre {
   lado?: "izq" | "der";
   frames?: number;
   x0: number;
-  /** Dónde estaba el principio de la canción en la pantalla al empezar */
+  y0: number;
+  /** Dónde estaba el principio de la canción en la pantalla al empezar, y lo desplazada que estaba la vista */
   lienzoX: number;
+  scroll0: number;
   movido: boolean;
-  /** Qué hace si no se arrastra: abrir la carpeta, que suene esa toma o ver sus mandos */
+  /** Qué hace si no se arrastra: abrir la carpeta, que suene esa toma, ver sus mandos o elegir el clip */
   toque: Toque;
+  /** grupo: lo elegido se mueve junto (o, con Alt al empezar, se copia); `clave`, lo que agarras */
+  clave?: string;
+  claves?: string[];
+  copia?: boolean;
+  /** La fila en que empezó (para llevarlo a otra) y el principio de lo que agarras (para el imán) */
+  filaEl?: HTMLElement | null;
+  ancla?: number;
+  minimo?: number;
+  /** Con el asa de un clip de pista: ese clip */
+  clip?: ClipPista;
 }
-type Toque = "carpeta" | "dentro" | "suelta";
-type Modo = "mover" | "barrer" | "fijo" | "asa" | "trozo" | "cortar";
+type Toque = "carpeta" | "dentro" | "suelta" | "clip";
+type Modo = "mover" | "barrer" | "fijo" | "asa" | "trozo" | "cortar" | "grupo";
+
+/** Lo que se elige y se mueve de una vez: un clip de pista, una toma suelta o una carpeta de tomas */
+interface Unidad {
+  clave: string;
+  /** Las tomas que se mueven con ella (una toma de una carpeta abierta mueve la carpeta entera) */
+  ts: TomaCancion[];
+  /** Las que se quitan al borrarla, y la que se copia con Alt */
+  quita: TomaCancion[];
+  copia: TomaCancion | null;
+  clip: ClipPista | null;
+  nombre: string;
+  ini: number;
+  fin: number;
+}
+/** El arrastre en grupo que se ve: cuánto se mueve (fotogramas, ya con el imán) y a qué fila */
+interface Grupo {
+  clave: string;
+  claves: string[];
+  d: number;
+  /** Filas (o voces) que baja; y cuántos píxeles */
+  filas: number;
+  dy: number;
+  copia: boolean;
+  prohibido: string | null;
+}
 /** Las herramientas, como en un estudio: mover (la mano), cortar (la tijera) y elegir lo mejor de cada toma */
 type Herramienta = "mover" | "cortar" | "mejor";
 /** Un bloque: `ts`, lo que se mueve con él (la carpeta entera o él solo) */
@@ -508,6 +596,10 @@ interface FilaTomas {
 export default function VistaPistas({
   nombre,
   duracion,
+  clips,
+  ondasFuentes,
+  framesPistas,
+  onCambiar,
   posicion,
   tocando,
   onAlternar,
@@ -538,7 +630,9 @@ export default function VistaPistas({
   onQuitarAlRitmo,
   onBorrar,
   deshacer,
+  rehacer,
   onDeshacer,
+  onRehacer,
   voces,
   vozRec,
   onVozRec,
@@ -677,9 +771,23 @@ export default function VistaPistas({
   const [componiendo, setComponiendo] = useState(false);
   /** El trozo elegido de una toma (entre sus cortes) y el recorte que vas haciendo con un asa */
   const [pieza, setPieza] = useState<{ id: string; ini: number; fin: number } | null>(null);
-  const [recorte, setRecorte] = useState<{ id: string; ini: number; fin: number } | null>(null);
+  /** El borde que vas sacando o metiendo con un asa (fotogramas; de una toma o de un clip de pista) */
+  const [recorte, setRecorte] = useState<{ id: string; lado: "izq" | "der"; d: number } | null>(null);
   const [editando, setEditando] = useState(false);
   const [nota, setNota] = useState<string | null>(null);
+  /** Lo elegido con el Puntero (clips de pistas, tomas sueltas, carpetas): se mueve, se copia y se borra junto */
+  const [sel, setSel] = useState<string[]>([]);
+  /** Lo que se está arrastrando en grupo (también en una ref: el rAF que desplaza la vista la lee) */
+  const [grupo, setGrupo] = useState<Grupo | null>(null);
+  const grupoAhora = useRef<Grupo | null>(null);
+  /** Tras arrastrar o tras el rectángulo, el clic que llega después no mueve la línea */
+  const sinClic = useRef(false);
+  /** El rectángulo para elegir varias cosas (con el ratón, desde un sitio vacío), en la pantalla */
+  const [rect, setRect] = useState<{ x0: number; y0: number; x1: number; y1: number; sumar: boolean } | null>(null);
+  /** Alt pulsada: los bloques enseñan que se copian */
+  const [conAlt, setConAlt] = useState(false);
+  /** Dónde está el puntero mientras arrastras (para desplazar la vista sola cerca de los bordes) */
+  const puntero = useRef<{ x: number; y: number; libre: boolean } | null>(null);
   // Con dos dedos, con Ctrl (o ⌘) + rueda y con el pellizco del trackpad: fuera de React (el navegador
   // no debe acercar la página entera)
   const vivo = useRef({ pxs, escala: ahora, maxEscala });
@@ -997,51 +1105,229 @@ export default function VistaPistas({
   );
 
   // ---- Arrastrar: a la izquierda entra antes; a la derecha, después. Sin mover el dedo, es tocar ----
-  const empezar = (e: EventoPuntero<HTMLDivElement>, a: Omit<Arrastre, "x0" | "movido" | "lienzoX">) => {
+  const empezar = (e: EventoPuntero<HTMLDivElement>, a: Omit<Arrastre, "x0" | "y0" | "movido" | "lienzoX" | "scroll0">) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const lienzoX = (e.currentTarget.closest(".vp-carril") as HTMLElement | null)?.getBoundingClientRect().left ?? 0;
-    arrastre.current = { ...a, x0: e.clientX, lienzoX, movido: false };
+    arrastre.current = { ...a, x0: e.clientX, y0: e.clientY, lienzoX, scroll0: carriles.current?.scrollLeft ?? 0, movido: false };
+    puntero.current = { x: e.clientX, y: e.clientY, libre: e.shiftKey };
+  };
+  /** Lo que se ha movido el puntero desde que empezó (contando lo que se ha desplazado la vista sola) */
+  const dxDe = (a: Arrastre, x: number) => x - a.x0 + ((carriles.current?.scrollLeft ?? 0) - a.scroll0);
+  /** Las filas de pistas que se ven (su número en PISTAS), de arriba abajo */
+  const filasPistas = pistas.map((p) => PISTAS.findIndex((x) => x.id === p.id));
+  /** La fila bajo el puntero: data-fila "p:3" (la pista 3) o "v:1" (la Voz 2) */
+  const filaBajo = (x: number, y: number) => {
+    for (const el of document.elementsFromPoint(x, y)) if (el instanceof HTMLElement && el.dataset.fila) return el;
+    return null;
+  };
+  /** Empieza a mover (o, con Alt, a copiar) lo elegido; si lo que agarras no estaba elegido, solo eso */
+  const empezarGrupo = (e: EventoPuntero<HTMLDivElement>, clave: string, base: { id: string; carpeta: string | null; toque: Toque; grupo: string }) => {
+    if (e.button !== 0) return;
+    const u = unidades.get(clave);
+    if (!u) return;
+    const claves = sel.includes(clave) ? sel : [clave];
+    if (!sel.includes(clave)) setSel([clave]);
+    const us = claves.map((k) => unidades.get(k)).filter((x): x is Unidad => !!x);
+    const minimo = Math.min(...us.map((x) => Math.min(x.clip ? x.clip.inicio : Infinity, ...x.ts.map((t) => t.desde))));
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const lienzoX = (e.currentTarget.closest(".vp-carril") as HTMLElement | null)?.getBoundingClientRect().left ?? 0;
+    arrastre.current = {
+      ...base,
+      ids: [],
+      desde0: [],
+      modo: "grupo",
+      x0: e.clientX,
+      y0: e.clientY,
+      lienzoX,
+      scroll0: carriles.current?.scrollLeft ?? 0,
+      movido: false,
+      clave,
+      claves,
+      copia: e.altKey,
+      filaEl: e.currentTarget.closest<HTMLElement>("[data-fila]"),
+      ancla: u.ini,
+      minimo: Number.isFinite(minimo) ? minimo : 0,
+    };
+    puntero.current = { x: e.clientX, y: e.clientY, libre: e.shiftKey };
+  };
+  /** A dónde va lo arrastrado con el puntero en (x, y): en el tiempo (con el imán; `libre`, sin él) y de fila */
+  const grupoEn = (a: Arrastre, x: number, y: number, libre: boolean): Grupo => {
+    let d = pxs > 0 ? (dxDe(a, x) / pxs) * FRECUENCIA : 0;
+    // (el imán: el principio de lo que agarras, a la línea más cercana; lo demás va igual de lejos)
+    if (rejilla.length && !libre && a.ancla !== undefined) d = alaRejilla(a.ancla + d) - a.ancla;
+    d = Math.max(-(a.minimo ?? 0), Math.round(d));
+    const us = (a.claves ?? []).map((k) => unidades.get(k)).filter((u): u is Unidad => !!u);
+    const conClips = us.some((u) => u.clip);
+    const conTomas = us.some((u) => !u.clip);
+    let filas = 0;
+    let dy = 0;
+    let prohibido: string | null = null;
+    const destino = filaBajo(x, y);
+    const origen = a.filaEl;
+    const fd = destino?.dataset.fila ?? "";
+    const fo = origen?.dataset.fila ?? "";
+    if (destino && origen && fd && fo && fd !== fo && !(conClips && conTomas)) {
+      const nd = Number(fd.slice(2));
+      const no = Number(fo.slice(2));
+      if (fd[0] !== fo[0]) prohibido = conClips ? "Una pista no puede ir a una fila de voces." : "Una toma va en una voz, no en una fila de pistas.";
+      else if (fd[0] === "p") {
+        filas = filasPistas.indexOf(nd) - filasPistas.indexOf(no);
+        if (us.some((u) => !u.clip || filasPistas.indexOf(u.clip.pista) + filas < 0 || filasPistas.indexOf(u.clip.pista) + filas >= filasPistas.length))
+          prohibido = "Ahí no cabe: no hay tantas filas de pistas.";
+      } else {
+        filas = nd - no;
+        if (us.some((u) => u.ts.some((t) => vozDe(t) + filas < 0 || vozDe(t) + filas >= voces.length))) prohibido = "Ahí no cabe: no hay tantas voces.";
+      }
+      if (filas && !prohibido) dy = destino.getBoundingClientRect().top - origen.getBoundingClientRect().top;
+    }
+    return { clave: a.clave ?? "", claves: a.claves ?? [], d, filas, dy, copia: !!a.copia, prohibido };
+  };
+  /** Suelta lo arrastrado: se mueve (o se copia) de una vez, en un solo paso que se puede deshacer */
+  const soltarGrupo = (g: Grupo) => {
+    sinClic.current = true;
+    if (g.prohibido) return setAviso(`${g.prohibido} No se ha movido nada.`);
+    if (!g.d && !g.filas && !g.copia) return;
+    const us = g.claves.map((k) => unidades.get(k)).filter((u): u is Unidad => !!u);
+    const vozNueva = (t: TomaCancion) => Math.max(0, Math.min(voces.length - 1, vozDe(t) + g.filas));
+    const filaNueva = (c: ClipPista) => filasPistas[filasPistas.indexOf(c.pista) + g.filas] ?? c.pista;
+    const conTomas = us.filter((u) => !u.clip);
+    const conClips = us.flatMap((u) => (u.clip ? [u.clip] : []));
+    const cambio: { tomas?: TomaCancion[]; clips?: ClipPista[] } = {};
+    const nuevas: string[] = [];
+    if (conTomas.length) {
+      if (g.copia) {
+        const ahora = horaDeAhora();
+        const copias = conTomas.flatMap((u, k) => {
+          const t = u.copia;
+          if (!t) return [];
+          // (una toma suelta, de su mismo archivo: sin carpeta, sin «Lo mejor» y sin compartir)
+          const { proyecto: _p, trozos: _z, grupo: _g, igualado: _i, movida: _m, aparte: _a, ...resto } = t;
+          void [_p, _z, _g, _i, _m, _a];
+          const copia: TomaCancion = {
+            ...resto,
+            id: idNuevo(),
+            nombre: `${t.nombre} copia`.slice(0, 40),
+            fuente: fuenteDeToma(t),
+            lectura: lecturaDeToma(t),
+            total: totalDeToma(t),
+            desde: Math.max(0, t.desde + g.d),
+            voz: vozNueva(t),
+            creada: ahora + k,
+          };
+          nuevas.push(`t:${copia.id}`);
+          return [copia];
+        });
+        cambio.tomas = [...tomas, ...copias];
+      } else {
+        const mueven = new Set(conTomas.flatMap((u) => u.ts.map((t) => t.id)));
+        cambio.tomas = tomas.map((t) =>
+          mueven.has(t.id)
+            ? {
+                ...t,
+                desde: Math.max(0, t.desde + g.d),
+                movida: Math.round((t.movida ?? 0) + (g.d / FRECUENCIA) * 1000) || undefined,
+                voz: vozNueva(t),
+                ...(t.trozos ? { trozos: t.trozos.map((z) => ({ ...z, desde: z.desde + g.d, hasta: z.hasta + g.d })) } : {}),
+              }
+            : t,
+        );
+      }
+    }
+    if (conClips.length) {
+      if (g.copia) {
+        const copias = conClips.map((c) => ({ ...c, id: idClip(), inicio: Math.max(0, c.inicio + g.d), pista: filaNueva(c) }));
+        nuevas.push(...copias.map((c) => `p:${c.id}`));
+        cambio.clips = [...clips, ...copias];
+      } else {
+        const ids = new Set(conClips.map((c) => c.id));
+        cambio.clips = clips.map((c) => (ids.has(c.id) ? { ...c, inicio: Math.max(0, c.inicio + g.d), pista: filaNueva(c) } : c));
+      }
+    }
+    void onCambiar(cambio).then((motivo) => {
+      if (motivo) return setAviso(motivo);
+      if (g.copia) {
+        setSel(nuevas);
+        setElegida(null);
+        setNota(nuevas.length > 1 ? `${nuevas.length} copias hechas. Ctrl + Z las quita.` : "Copia hecha (suena con lo demás). Ctrl + Z la quita.");
+      }
+    });
+  };
+  /** Cuánto se mueve el borde de un asa con el puntero en `x` (con el imán; `libre`, sin él), sin pasarse */
+  const bordeEn = (a: Arrastre, x: number, libre: boolean) => {
+    const t = a.clip ? null : tomas.find((y) => y.id === a.id);
+    const v = a.clip
+      ? { inicio: a.clip.inicio, lectura: a.clip.lectura, largo: a.clip.largo, total: framesPistas }
+      : t
+        ? { inicio: t.desde, lectura: lecturaDeToma(t), largo: t.frames, total: totalDeToma(t) }
+        : null;
+    if (!v || pxs <= 0 || !a.lado) return 0;
+    let d = (dxDe(a, x) / pxs) * FRECUENCIA;
+    if (rejilla.length && !libre) {
+      const borde = a.lado === "izq" ? v.inicio : v.inicio + v.largo;
+      d = alaRejilla(borde + d) - borde;
+    }
+    return limitarBorde(a.lado, d, v);
   };
   /** El fotograma de la canción bajo el dedo */
   const fotogramaEn = (a: Arrastre, x: number) => (pxs > 0 ? Math.max(0, ((x - a.lienzoX) / pxs) * FRECUENCIA) : 0);
-  /** Lo que queda de la toma moviendo un asa hasta `x` (fotogramas desde su principio) */
-  const recorteEn = (a: Arrastre, x: number) => {
-    // (lo que mueves el dedo, no dónde lo pusiste en el asa)
-    const total = a.frames ?? 0;
-    const d = pxs > 0 ? Math.round(((x - a.x0) / pxs) * FRECUENCIA) : 0;
-    return a.lado === "izq" ? { id: a.id, ini: Math.max(0, Math.min(d, total - MINIMO)), fin: total } : { id: a.id, ini: 0, fin: Math.min(total, Math.max(total + d, MINIMO)) };
-  };
   const mover = (e: EventoPuntero<HTMLDivElement>) => {
     const a = arrastre.current;
     if (!a) return;
     const dx = e.clientX - a.x0;
-    if (a.modo === "fijo" || a.modo === "cortar" || (!a.movido && Math.abs(dx) < UMBRAL)) return;
+    puntero.current = { x: e.clientX, y: e.clientY, libre: e.shiftKey };
+    if (a.modo === "fijo" || a.modo === "cortar" || (!a.movido && Math.hypot(dx, e.clientY - a.y0) < UMBRAL)) return;
     if (!a.movido) {
       a.movido = true;
       setAviso(null);
       setNota(null);
       if (a.modo === "mover") setElegida({ id: a.id, carpeta: a.carpeta });
     }
-    if (a.modo === "barrer") setBarrido({ toma: a.id, de: fotogramaEn(a, a.x0), a: fotogramaEn(a, e.clientX) });
-    else if (a.modo === "asa") setRecorte(recorteEn(a, e.clientX));
+    if (a.modo === "grupo") {
+      const g = grupoEn(a, e.clientX, e.clientY, e.shiftKey);
+      grupoAhora.current = g;
+      setGrupo(g);
+    } else if (a.modo === "barrer") setBarrido({ toma: a.id, de: fotogramaEn(a, a.x0), a: fotogramaEn(a, e.clientX) });
+    else if (a.modo === "asa" && a.lado) setRecorte({ id: a.clip?.id ?? a.id, lado: a.lado, d: bordeEn(a, e.clientX, e.shiftKey) });
     else if (a.modo === "trozo" && a.trozo) setArrastreTrozo({ id: a.id, ...a.trozo, d: pasoTrozo(a, e.clientX) });
     else setMovida({ ids: a.ids, dx, minimo: Math.min(...a.desde0) });
   };
   const soltar = (e: EventoPuntero<HTMLDivElement>) => {
     const a = arrastre.current;
+    const g = grupoAhora.current;
     arrastre.current = null;
+    grupoAhora.current = null;
+    puntero.current = null;
+    setGrupo(null);
     setMovida(null);
     setBarrido(null);
     setRecorte(null);
     setArrastreTrozo(null);
     if (!a) return;
+    if (a.modo === "grupo" && a.movido) {
+      if (g) soltarGrupo(g);
+      return;
+    }
+    // (un clic sin arrastrar: queda elegido solo eso)
+    if (a.modo === "grupo" && a.clave) setSel([a.clave]);
     if (a.modo === "trozo" && a.movido) {
       const t = tomas.find((x) => x.id === a.id);
       const d = pasoTrozo(a, e.clientX);
       setElegida({ id: a.id, carpeta: null });
       if (t && a.trozo && d) moverPieza(t, a.trozo, d);
       else if (t && a.trozo) setPieza({ id: t.id, ...a.trozo });
+      return;
+    }
+    // La tijera en un clip de pista: queda partido en dos justo ahí (el de la derecha sigue leyendo donde tocaba)
+    if (a.modo === "cortar" && a.clip) {
+      const c = a.clip;
+      const en = Math.round(fotogramaEn(a, e.clientX));
+      onIr(en / FRECUENCIA);
+      sinClic.current = true;
+      const k = en - c.inicio;
+      if (k < MINIMO_CLIP || c.largo - k < MINIMO_CLIP) return setAviso("Ahí no se puede cortar: está muy cerca del borde.");
+      const derecha: ClipPista = { ...c, id: idClip(), inicio: en, lectura: c.lectura + k, largo: c.largo - k };
+      void onCambiar({ clips: clips.flatMap((x) => (x.id === c.id ? [{ ...x, largo: k }, derecha] : [x])) }).then((m) => m && setAviso(m));
       return;
     }
     // La tijera: corta la toma justo donde tocas (y la línea va ahí)
@@ -1060,9 +1346,19 @@ export default function VistaPistas({
       return;
     }
     if (a.modo === "asa") {
-      if (!a.movido) return;
-      const r = recorteEn(a, e.clientX);
-      if (r.ini > 0 || r.fin < (a.frames ?? 0)) void editar(a.id, { tipo: "recortar", ini: r.ini, fin: r.fin });
+      if (!a.movido || !a.lado) return;
+      sinClic.current = true;
+      const d = bordeEn(a, e.clientX, e.shiftKey);
+      if (!d) return;
+      const lado = a.lado;
+      // (como un clip: el sonido no se toca; sacando el borde otra vez, vuelve lo que había)
+      if (a.clip) {
+        const c = a.clip;
+        void onCambiar({ clips: clips.map((x) => (x.id === c.id ? clipRecortado(x, lado, d, framesPistas) : x)) }).then((m) => m && setAviso(m));
+        return;
+      }
+      const t = tomas.find((x) => x.id === a.id);
+      if (t) void editar(t.id, lado === "izq" ? { tipo: "recortar", ini: d, fin: t.frames } : { tipo: "recortar", ini: 0, fin: t.frames + d });
       return;
     }
     // Tocar dentro de la toma elegida: la línea va ahí y, si está cortada, se elige ese trozo
@@ -1111,10 +1407,14 @@ export default function VistaPistas({
   };
   const cancelar = () => {
     arrastre.current = null;
+    grupoAhora.current = null;
+    puntero.current = null;
+    setGrupo(null);
     setArrastreTrozo(null);
     setMovida(null);
     setBarrido(null);
     setRecorte(null);
+    setRect(null);
   };
   /** Un cambio en una toma (recortar, cortar, borrar un trozo) o deshacer el último */
   /** `luego`: el trozo que queda elegido si sale bien (al mover uno, sigue elegido en su sitio nuevo) */
@@ -1160,7 +1460,13 @@ export default function VistaPistas({
 
   // Tocar la regla o una pista (no una toma): la canción va ahí
   const irAlToque = (e: EventoRaton<HTMLDivElement>) => {
+    if (sinClic.current) {
+      sinClic.current = false;
+      return;
+    }
     if ((e.target as HTMLElement).closest(".vp-bloque") || pxs <= 0) return;
+    // (un clic en un sitio vacío deja de elegir lo elegido)
+    if (!(e.target as HTMLElement).closest(".vp-clip, .vp-regla")) setSel([]);
     const caja = e.currentTarget.getBoundingClientRect();
     onIr(Math.max(0, Math.min(duracion, (e.clientX - caja.left) / pxs)));
   };
@@ -1188,7 +1494,8 @@ export default function VistaPistas({
     } else if (toque === "dentro") {
       const t = tomas.find((x) => x.id === id);
       if (t) void elegirToma(t);
-    } else setElegida({ id, carpeta: null });
+    } else if (toque === "clip") setElegida(null);
+    else setElegida({ id, carpeta: null });
   };
 
   // La regla: solo las marcas de lo que se ve (de cerca, en toda la canción serían miles)
@@ -1219,99 +1526,177 @@ export default function VistaPistas({
       }
   }
 
+  /** Lo que se elige con el Puntero al tocar un bloque: la carpeta cerrada entera, o esa toma */
+  const claveDe = (t: TomaCancion, o: Pick<ComoBloque, "carpeta">) => (o.carpeta ? `c:${o.carpeta}` : `t:${t.id}`);
+  /** El desplazamiento de lo arrastrado, para enseñarlo encima («+0,250 s», «−12 ms») */
+  const textoDesplazado = (g: Grupo) => {
+    const ms = Math.round((g.d / FRECUENCIA) * 1000);
+    const t = Math.abs(ms) < 1000 ? `${Math.abs(ms)} ms` : `${(Math.abs(ms) / 1000).toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 3 })} s`;
+    return `${g.copia ? "Copia " : ""}${ms < 0 ? "−" : "+"}${t}${g.filas ? ` · ${g.filas > 0 ? "↓" : "↑"} ${Math.abs(g.filas)}` : ""}`;
+  };
+  /** Cómo se ve algo que se arrastra: movido (o su copia) y, si no puede ir ahí, en rojo */
+  const estiloArrastre = (clave: string): CSSProperties | undefined =>
+    grupo?.claves.includes(clave) && pxs > 0 ? { transform: `translate(${(grupo.d / FRECUENCIA) * pxs}px, ${grupo.dy}px)` } : undefined;
+  const claseArrastre = (clave: string) =>
+    `${sel.includes(clave) ? " sel" : ""}${grupo?.claves.includes(clave) ? ` arrastrado${grupo.prohibido ? " prohibido" : ""}${grupo.copia ? " copiando" : ""}` : ""}`;
+
   /** Un bloque en su sitio: `ts`, lo que se mueve con él (la carpeta entera o él solo) */
-  const bloque = (t: TomaCancion, o: ComoBloque) => (
-    <div
-      key={t.id}
-      className={`vp-bloque${o.clase ?? ""}${t.aparte ? " aparte" : ""}${t.silencio ? " callada" : ""}${elegida?.id === t.id && elegida.carpeta === o.carpeta ? " elegida" : ""}${movida?.ids.includes(t.id) ? " moviendo" : ""}`}
-      style={{ left: (desdeDe(t) / FRECUENCIA) * pxs, width: Math.max(4, (t.frames / FRECUENCIA) * pxs), "--izq": `${(desdeDe(t) / FRECUENCIA) * pxs}px` } as CSSProperties}
-      onPointerDown={(e) => {
-        // En un asa de la elegida, se recorta ese borde. Con la tijera, se corta donde tocas. Con la mano:
-        // en una toma cortada, se mueve el trozo que agarras; en una toma de una carpeta abierta, la carpeta
-        // entera (para no descolocar «Lo mejor»); en el resto, lo de siempre. Con ★, se elige lo mejor
-        const lado = (e.target as HTMLElement).dataset.lado;
-        const en = pxs > 0 ? ((e.clientX - e.currentTarget.getBoundingClientRect().left) / pxs) * FRECUENCIA : -1;
-        const piezas = !o.carpeta && !t.trozos ? piezasDe(t) : [];
-        const agarrada = herramienta === "mover" && piezas.length > 1 ? piezas.find((x) => en >= x.ini && en < x.fin) : undefined;
-        const trozo = agarrada ?? (!o.carpeta && piezaSel?.id === t.id && en >= piezaSel.ini && en < piezaSel.fin ? { ini: piezaSel.ini, fin: piezaSel.fin } : undefined);
-        const base = { id: t.id, grupo: grupoDeToma(t), toque: o.toque };
-        const carpeta = herramienta === "mover" && o.toque === "dentro" && !t.trozos ? tomas.filter((x) => grupoDeToma(x) === grupoDeToma(t)) : null;
-        empezar(
-          e,
-          lado === "izq" || lado === "der"
-            ? { ...base, carpeta: null, modo: "asa", lado, frames: t.frames, ids: [t.id], desde0: [t.desde] }
-            : herramienta === "cortar"
-              ? { ...base, carpeta: o.carpeta, modo: "cortar", ids: [t.id], desde0: [t.desde] }
-              : trozo
-                ? { ...base, carpeta: null, modo: "trozo", trozo, ids: [t.id], desde0: [t.desde] }
-                : carpeta
-                  ? { ...base, carpeta: null, modo: "mover", ids: carpeta.map((x) => x.id), desde0: carpeta.map((x) => x.desde) }
-                  : { ...base, carpeta: o.carpeta, modo: o.modo, ids: o.ts.map((x) => x.id), desde0: o.ts.map((x) => x.desde) },
-        );
-      }}
-      onPointerMove={mover}
-      onPointerUp={soltar}
-      onPointerCancel={cancelar}
-      onDoubleClick={() => herramienta === "mover" && abrirNotas(t)}
-      role="button"
-      tabIndex={0}
-      aria-label={o.etiqueta}
-      aria-expanded={o.abierta}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          tocar(o.toque, t.id, o.carpeta);
-        } else if (o.modo === "mover" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
-          // (de 10 en 10 ms; con Mayúsculas, de 1 en 1)
-          const d = (e.key === "ArrowLeft" ? -1 : 1) * Math.round((FRECUENCIA * (e.shiftKey ? 1 : 10)) / 1000);
-          const p = Math.max(-Math.min(...o.ts.map((x) => x.desde)), d);
-          if (p) onSitio(o.ts.map((x) => ({ id: x.id, desde: x.desde + p })));
-        }
-      }}
-    >
-      {ondas[claveOnda(t)] && <Onda ondas={ondas[claveOnda(t)]} pxs={pxs} desde={desdeDe(t) / FRECUENCIA} ini={verIni} fin={verFin} />}
-      <span className="vp-bloque-nombre">{o.rotulo}</span>
-      {o.cuenta && <span className="vp-cuenta">{o.cuenta}</span>}
-      {!o.carpeta && !t.trozos && (
-        <>
-          {(t.cortes ?? []).map((c) => (
-            <span key={c} className="vp-corte" style={{ left: (c / FRECUENCIA) * pxs }} aria-hidden="true" />
-          ))}
-          {piezaSel?.id === t.id && (
-            <span
-              className={`vp-pieza${arrastreTrozo?.id === t.id ? " dejada" : ""}`}
-              style={{ left: (piezaSel.ini / FRECUENCIA) * pxs, width: ((piezaSel.fin - piezaSel.ini) / FRECUENCIA) * pxs }}
-              aria-hidden="true"
-            />
+  const bloque = (t0: TomaCancion, o: ComoBloque) => {
+    // (mientras sacas o metes un borde, se ve ya como quedará: con lo que vuelve de su archivo)
+    const t = recorte?.id === t0.id && !o.carpeta ? tomaRecortada(t0, recorte.lado, recorte.d) : t0;
+    const clave = claveDe(t0, o);
+    const izq = (desdeDe(t) / FRECUENCIA) * pxs;
+    const copiando = grupo?.copia && grupo.claves.includes(clave);
+    return (
+      <Fragment key={t0.id}>
+        {copiando && <div className="vp-sombra" style={{ left: izq, width: Math.max(4, (t.frames / FRECUENCIA) * pxs) }} aria-hidden="true" />}
+        <div
+          className={`vp-bloque${o.clase ?? ""}${t.aparte ? " aparte" : ""}${t.silencio ? " callada" : ""}${elegida?.id === t.id && elegida.carpeta === o.carpeta ? " elegida" : ""}${movida?.ids.includes(t.id) ? " moviendo" : ""}${claseArrastre(clave)}`}
+          style={{ left: izq, width: Math.max(4, (t.frames / FRECUENCIA) * pxs), "--izq": `${izq}px`, ...estiloArrastre(clave) } as CSSProperties}
+          data-unidad={clave}
+          onPointerDown={(e) => {
+            // En un asa (o una esquina de abajo), se recorta ese borde. Con la tijera, se corta donde tocas.
+            // Con el Puntero: Mayús + clic elige o deja de elegir; en una toma cortada, se mueve el trozo que
+            // agarras; si no, se mueve lo elegido (con Alt al empezar, se copia). Con ★, se elige lo mejor
+            const lado = (e.target as HTMLElement).dataset.lado;
+            const en = pxs > 0 ? ((e.clientX - e.currentTarget.getBoundingClientRect().left) / pxs) * FRECUENCIA : -1;
+            const piezas = !o.carpeta && !t.trozos ? piezasDe(t) : [];
+            const agarrada = herramienta === "mover" && piezas.length > 1 ? piezas.find((x) => en >= x.ini && en < x.fin) : undefined;
+            const trozo = agarrada ?? (!o.carpeta && piezaSel?.id === t.id && en >= piezaSel.ini && en < piezaSel.fin ? { ini: piezaSel.ini, fin: piezaSel.fin } : undefined);
+            const base = { id: t.id, grupo: grupoDeToma(t), toque: o.toque };
+            const enCarpeta = herramienta === "mover" && o.toque === "dentro" && !t.trozos;
+            if (lado !== "izq" && lado !== "der" && herramienta === "mover" && !trozo && e.button === 0 && (o.modo === "mover" || enCarpeta)) {
+              if (e.shiftKey) {
+                setSel((ya) => (ya.includes(clave) ? ya.filter((k) => k !== clave) : [...ya, clave]));
+                return;
+              }
+              return empezarGrupo(e, clave, { ...base, carpeta: o.carpeta });
+            }
+            empezar(
+              e,
+              lado === "izq" || lado === "der"
+                ? { ...base, carpeta: null, modo: "asa", lado, frames: t.frames, ids: [t.id], desde0: [t.desde] }
+                : herramienta === "cortar"
+                  ? { ...base, carpeta: o.carpeta, modo: "cortar", ids: [t.id], desde0: [t.desde] }
+                  : trozo
+                    ? { ...base, carpeta: null, modo: "trozo", trozo, ids: [t.id], desde0: [t.desde] }
+                    : { ...base, carpeta: o.carpeta, modo: o.modo, ids: o.ts.map((x) => x.id), desde0: o.ts.map((x) => x.desde) },
+            );
+          }}
+          onPointerMove={mover}
+          onPointerUp={soltar}
+          onPointerCancel={cancelar}
+          onLostPointerCapture={() => arrastre.current && cancelar()}
+          onDoubleClick={() => herramienta === "mover" && abrirNotas(t)}
+          role="button"
+          tabIndex={0}
+          aria-label={o.etiqueta}
+          aria-expanded={o.abierta}
+          aria-pressed={sel.includes(clave)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setSel([clave]);
+              tocar(o.toque, t.id, o.carpeta);
+            }
+          }}
+        >
+          {ondas[claveOnda(t)] && (
+            <Onda ondas={ondas[claveOnda(t)]} pxs={pxs} desde={desdeDe(t) / FRECUENCIA} lectura={lecturaDeToma(t) / FRECUENCIA} largo={t.frames / FRECUENCIA} ini={verIni} fin={verFin} />
           )}
-          {arrastreTrozo?.id === t.id && (
-            <span
-              className="vp-pieza vp-fantasma"
-              style={{ left: ((arrastreTrozo.ini + arrastreTrozo.d) / FRECUENCIA) * pxs, width: ((arrastreTrozo.fin - arrastreTrozo.ini) / FRECUENCIA) * pxs }}
-              aria-hidden="true"
-            >
-              <span>
-                {arrastreTrozo.d > 0 ? "+" : ""}
-                {Math.round((arrastreTrozo.d / FRECUENCIA) * 1000)} ms
-              </span>
-            </span>
-          )}
-          {recorte?.id === t.id && (
+          <span className="vp-bloque-nombre">{o.rotulo}</span>
+          {o.cuenta && <span className="vp-cuenta">{o.cuenta}</span>}
+          {grupo?.clave === clave && <span className="vp-desplazado">{textoDesplazado(grupo)}</span>}
+          {!o.carpeta && !t.trozos && (
             <>
-              <span className="vp-quita" style={{ left: 0, width: (recorte.ini / FRECUENCIA) * pxs }} aria-hidden="true" />
-              <span className="vp-quita" style={{ left: (recorte.fin / FRECUENCIA) * pxs, right: 0 }} aria-hidden="true" />
+              {(t.cortes ?? []).map((c) => (
+                <span key={c} className="vp-corte" style={{ left: (c / FRECUENCIA) * pxs }} aria-hidden="true" />
+              ))}
+              {piezaSel?.id === t.id && (
+                <span
+                  className={`vp-pieza${arrastreTrozo?.id === t.id ? " dejada" : ""}`}
+                  style={{ left: (piezaSel.ini / FRECUENCIA) * pxs, width: ((piezaSel.fin - piezaSel.ini) / FRECUENCIA) * pxs }}
+                  aria-hidden="true"
+                />
+              )}
+              {arrastreTrozo?.id === t.id && (
+                <span
+                  className="vp-pieza vp-fantasma"
+                  style={{ left: ((arrastreTrozo.ini + arrastreTrozo.d) / FRECUENCIA) * pxs, width: ((arrastreTrozo.fin - arrastreTrozo.ini) / FRECUENCIA) * pxs }}
+                  aria-hidden="true"
+                >
+                  <span>
+                    {arrastreTrozo.d > 0 ? "+" : ""}
+                    {Math.round((arrastreTrozo.d / FRECUENCIA) * 1000)} ms
+                  </span>
+                </span>
+              )}
+              {recorte?.id === t.id && <span className="vp-desplazado">Dura {tiempoMs(t.frames / FRECUENCIA)}</span>}
+              {elegida?.id === t.id && !elegida.carpeta ? (
+                <>
+                  <span className="vp-asa izq" data-lado="izq" aria-hidden="true" />
+                  <span className="vp-asa der" data-lado="der" aria-hidden="true" />
+                </>
+              ) : (
+                <>
+                  <span className="vp-esquina izq" data-lado="izq" title="Arrastra para recortar o recuperar el principio" aria-hidden="true" />
+                  <span className="vp-esquina der" data-lado="der" title="Arrastra para recortar o recuperar el final" aria-hidden="true" />
+                </>
+              )}
             </>
           )}
-          {elegida?.id === t.id && !elegida.carpeta && (
-            <>
-              <span className="vp-asa izq" data-lado="izq" aria-hidden="true" />
-              <span className="vp-asa der" data-lado="der" aria-hidden="true" />
-            </>
-          )}
-        </>
-      )}
-    </div>
-  );
+        </div>
+      </Fragment>
+    );
+  };
+
+  /** El nombre de una pista (de la que sale el sonido de un clip) */
+  const nombreFuente = (f: number) => pistas.find((p) => p.id === PISTAS[f]?.id)?.nombre ?? PISTAS[f]?.nombre ?? "Pista";
+  /** Un clip de una pista en su fila: se elige, se mueve (con Alt, se copia), se recorta por sus esquinas y se corta con la tijera */
+  const clipVista = (c0: ClipPista) => {
+    const c = recorte?.id === c0.id ? clipRecortado(c0, recorte.lado, recorte.d, framesPistas) : c0;
+    const clave = `p:${c0.id}`;
+    const izq = (c.inicio / FRECUENCIA) * pxs;
+    const ancho = Math.max(3, (c.largo / FRECUENCIA) * pxs);
+    const o = ondasFuentes[c.fuente];
+    const nombreC = nombreFuente(c.fuente);
+    return (
+      <Fragment key={c0.id}>
+        {grupo?.copia && grupo.claves.includes(clave) && <div className="vp-sombra" style={{ left: izq, width: ancho }} aria-hidden="true" />}
+        <div
+          className={`vp-region vp-clip${claseArrastre(clave)}`}
+          style={{ left: izq, width: ancho, "--izq": `${izq}px`, ...estiloArrastre(clave) } as CSSProperties}
+          data-unidad={clave}
+          role="button"
+          aria-label={`${nombreC}, de ${tiempoFino(c.inicio / FRECUENCIA)} a ${tiempoFino((c.inicio + c.largo) / FRECUENCIA)} s: arrástralo para moverlo; con Alt, para copiarlo`}
+          aria-pressed={sel.includes(clave)}
+          onPointerDown={(e) => {
+            const lado = (e.target as HTMLElement).dataset.lado;
+            const base = { id: c0.id, carpeta: null, toque: "clip" as const, grupo: "" };
+            if (lado === "izq" || lado === "der") return empezar(e, { ...base, modo: "asa", lado, ids: [], desde0: [], clip: c0 });
+            if (herramienta === "cortar") return empezar(e, { ...base, modo: "cortar", ids: [], desde0: [], clip: c0 });
+            if (e.shiftKey) {
+              setSel((ya) => (ya.includes(clave) ? ya.filter((k) => k !== clave) : [...ya, clave]));
+              sinClic.current = true;
+              return;
+            }
+            empezarGrupo(e, clave, base);
+          }}
+          onPointerMove={mover}
+          onPointerUp={soltar}
+          onPointerCancel={cancelar}
+          onLostPointerCapture={() => arrastre.current && cancelar()}
+        >
+          <span className="vp-region-nombre">{nombreC}</span>
+          {o && <Onda ondas={o} pxs={pxs} desde={c.inicio / FRECUENCIA} lectura={c.lectura / FRECUENCIA} largo={c.largo / FRECUENCIA} ini={verIni} fin={verFin} />}
+          {grupo?.clave === clave && <span className="vp-desplazado">{textoDesplazado(grupo)}</span>}
+          {recorte?.id === c0.id && <span className="vp-desplazado">Dura {tiempoMs(c.largo / FRECUENCIA)}</span>}
+          <span className="vp-esquina izq" data-lado="izq" title="Arrastra para recortar o recuperar el principio" aria-hidden="true" />
+          <span className="vp-esquina der" data-lado="der" title="Arrastra para recortar o recuperar el final" aria-hidden="true" />
+        </div>
+      </Fragment>
+    );
+  };
 
   // Las filas de tomas: cada carpeta (cerrada, la que suena; abierta, además cada toma en su fila) y
   // las tomas sueltas
@@ -1409,6 +1794,44 @@ export default function VistaPistas({
     }
   }
 
+  // Lo que se elige y se mueve de una vez (ver Unidad): cada clip de pista, cada toma suelta, cada carpeta
+  // cerrada y cada toma de una carpeta abierta (que, al moverla, lleva su carpeta entera)
+  const unidades = new Map<string, Unidad>();
+  {
+    const extremos = (ts: TomaCancion[]) => ({ ini: Math.min(...ts.map((t) => t.desde)), fin: Math.max(...ts.map((t) => t.desde + t.frames)) });
+    for (const f of filasTomas) {
+      const clave = claveDe(f.toma, f.como);
+      const ts = f.como.carpeta ? f.como.ts : f.dentro ? tomas.filter((x) => grupoDeToma(x) === grupoDeToma(f.toma)) : [f.toma];
+      unidades.set(clave, { clave, ts, quita: f.como.carpeta ? f.como.ts : [f.toma], copia: f.toma, clip: null, nombre: f.toma.nombre, ...extremos(f.dentro ? [f.toma] : ts) });
+    }
+    for (const c of clips) unidades.set(`p:${c.id}`, { clave: `p:${c.id}`, ts: [], quita: [], copia: null, clip: c, nombre: nombreFuente(c.fuente), ini: c.inicio, fin: c.inicio + c.largo });
+  }
+  const elegidas = sel.map((k) => unidades.get(k)).filter((u): u is Unidad => !!u);
+  /** Borra lo elegido de una vez (deja su hueco); Ctrl + Z lo devuelve */
+  const borrarElegido = () => {
+    if (!elegidas.length) return;
+    const quitarT = new Set(elegidas.flatMap((u) => u.quita.map((t) => t.id)));
+    const quitarC = new Set(elegidas.flatMap((u) => (u.clip ? [u.clip.id] : [])));
+    const cambio: { tomas?: TomaCancion[]; clips?: ClipPista[] } = {};
+    if (quitarT.size) cambio.tomas = tomas.filter((t) => !quitarT.has(t.id));
+    if (quitarC.size) cambio.clips = clips.filter((c) => !quitarC.has(c.id));
+    setSel([]);
+    setElegida(null);
+    setPieza(null);
+    void onCambiar(cambio).then((motivo) => {
+      if (motivo) setAviso(motivo);
+      else setNota(`${elegidas.length > 1 ? `${elegidas.length} cosas borradas` : `«${elegidas[0].nombre}» borrado`}: queda su hueco. Ctrl + Z lo devuelve.`);
+    });
+  };
+  /** Mueve lo elegido unos milisegundos (flechas del teclado) */
+  const empujarElegido = (ms: number) => {
+    if (!elegidas.length) return;
+    const minimo = Math.min(...elegidas.map((u) => (u.clip ? u.clip.inicio : Math.min(...u.ts.map((t) => t.desde)))));
+    const d = Math.max(-minimo, Math.round((ms / 1000) * FRECUENCIA));
+    if (!d) return setAviso("Ya está al principio de la canción: no puede entrar antes.");
+    soltarGrupo({ clave: elegidas[0].clave, claves: elegidas.map((u) => u.clave), d, filas: 0, dy: 0, copia: false, prohibido: null });
+  };
+
   // Cada voz con su cabecera (aunque no tenga tomas: para grabar en ella) y, debajo, sus carpetas
   const filas: (FilaTomas | { clave: string; voz: number })[] = [];
   for (let v = 0; v < voces.length; v++) {
@@ -1435,8 +1858,137 @@ export default function VistaPistas({
     });
   };
 
+  /** Rehacer lo último deshecho */
+  const rehacerAhora = async () => {
+    setAviso(null);
+    setNota(null);
+    setEditando(true);
+    const motivo = await onRehacer();
+    setEditando(false);
+    setPieza(null);
+    if (motivo) setAviso(motivo);
+  };
+  /** Elige lo que toca el rectángulo (con Mayús, además de lo que ya estaba elegido) */
+  const elegirEnRect = (r: NonNullable<typeof rect>) => {
+    const caja = { l: Math.min(r.x0, r.x1), r: Math.max(r.x0, r.x1), t: Math.min(r.y0, r.y1), b: Math.max(r.y0, r.y1) };
+    const claves = new Set(r.sumar ? sel : []);
+    carriles.current?.querySelectorAll<HTMLElement>("[data-unidad]").forEach((el) => {
+      const b = el.getBoundingClientRect();
+      if (b.right > caja.l && b.left < caja.r && b.bottom > caja.t && b.top < caja.b && el.dataset.unidad) claves.add(el.dataset.unidad);
+    });
+    setSel([...claves]);
+    setElegida(null);
+    setPieza(null);
+  };
+
+  // Las teclas (como en un estudio): Ctrl + Z deshace; Ctrl + Mayús + Z o Ctrl + Y rehacen; Supr borra lo
+  // elegido; las flechas lo empujan 10 ms (con Mayús, 1 ms); Ctrl + A lo elige todo; Esc cancela lo que
+  // arrastras o deja de elegir; 1 y 2, las herramientas. En un campo de texto (o con AltGr), nada.
+  const teclas = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  useEffect(() => {
+    teclas.current = (e: KeyboardEvent) => {
+      if (e.key === "Alt") setConAlt(e.type === "keydown");
+      if (e.type !== "keydown" || e.isComposing) return;
+      const objetivo = e.target;
+      if (objetivo instanceof HTMLElement && (objetivo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(objetivo.tagName))) return;
+      if (tomaNotas) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (e.key === "Escape") {
+        if (arrastre.current || rect) {
+          e.preventDefault();
+          e.stopPropagation();
+          // (al soltar el botón llega un clic: no mueve la línea)
+          sinClic.current = true;
+          cancelar();
+          setNota("Cancelado: todo sigue como estaba.");
+        } else if (sel.length) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSel([]);
+        }
+        return;
+      }
+      if (ctrl && (k === "z" || k === "y")) {
+        e.preventDefault();
+        if (editando) return;
+        if (k === "y" || e.shiftKey) {
+          if (rehacer > 0) void rehacerAhora();
+        } else if (deshacer > 0) void editar(null, null);
+        return;
+      }
+      if (ctrl && k === "a") {
+        e.preventDefault();
+        setSel([...clips.map((c) => `p:${c.id}`), ...filasTomas.filter((f) => !f.dentro).map((f) => claveDe(f.toma, f.como))]);
+        setElegida(null);
+        return;
+      }
+      if (ctrl || e.altKey || arrastre.current) return;
+      if ((e.key === "Delete" || e.key === "Backspace") && sel.length) {
+        e.preventDefault();
+        borrarElegido();
+      } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && sel.length) {
+        e.preventDefault();
+        empujarElegido((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 10));
+      } else if (e.key === "1") setHerramienta("mover");
+      else if (e.key === "2") setHerramienta("cortar");
+    };
+  });
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => teclas.current(e);
+    window.addEventListener("keydown", h, true);
+    window.addEventListener("keyup", h, true);
+    const fuera = () => setConAlt(false);
+    window.addEventListener("blur", fuera);
+    return () => {
+      window.removeEventListener("keydown", h, true);
+      window.removeEventListener("keyup", h, true);
+      window.removeEventListener("blur", fuera);
+    };
+  }, []);
+
+  // Arrastrando cerca de un borde de la vista, la vista se desplaza sola (y lo arrastrado sigue al puntero)
+  const arrastrando = !!grupo || !!recorte;
+  const alDesplazar = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    alDesplazar.current = () => {
+      const p = puntero.current;
+      const a = arrastre.current;
+      if (!p || !a) return;
+      if (a.modo === "grupo") {
+        const g = grupoEn(a, p.x, p.y, p.libre);
+        grupoAhora.current = g;
+        setGrupo(g);
+      } else if (a.modo === "asa" && a.lado) setRecorte({ id: a.clip?.id ?? a.id, lado: a.lado, d: bordeEn(a, p.x, p.libre) });
+    };
+  });
+  useEffect(() => {
+    if (!arrastrando) return;
+    let id = 0;
+    const paso = () => {
+      const el = carriles.current;
+      const p = puntero.current;
+      if (el && p) {
+        const r = el.getBoundingClientRect();
+        const v = p.x < r.left + 36 ? -1 : p.x > r.right - 36 ? 1 : 0;
+        const antes = el.scrollLeft;
+        if (v) el.scrollLeft = Math.max(0, antes + v * 14);
+        if (el.scrollLeft !== antes) alDesplazar.current();
+      }
+      id = requestAnimationFrame(paso);
+    };
+    id = requestAnimationFrame(paso);
+    return () => cancelAnimationFrame(id);
+  }, [arrastrando]);
+
+  /** Lo que dice el pie de lo elegido con el Puntero: de dónde a dónde va */
+  const selIni = elegidas.length ? Math.min(...elegidas.map((u) => u.ini)) : 0;
+  const selFin = elegidas.length ? Math.max(...elegidas.map((u) => u.fin)) : 0;
+  const verSeleccion = elegidas.length > 1 || (elegidas.length === 1 && !!elegidas[0].clip);
+
   return (
-    <div className={`vp${tomaNotas ? " con-notas" : ""}`} role="dialog" aria-modal="true" aria-label={`Vista de pistas de ${nombre}`}>
+    <div className={`vp${tomaNotas ? " con-notas" : ""}${conAlt ? " con-alt" : ""}${grupo ? " arrastrando" : ""}`} role="dialog" aria-modal="true" aria-label={`Vista de pistas de ${nombre}`}>
       <header className="vp-cabecera vp-control">
         <button type="button" className="boton-texto vp-listo" onClick={onCerrar}>
           Listo
@@ -1485,10 +2037,25 @@ export default function VistaPistas({
         <Pantalla posicion={posicion} pulso={pulso} buscandoPulso={buscandoPulso} onBuscarPulso={onBuscarPulso} tono={tono} leyendoTono={leyendoTono} onTono={leerTono} notacion={notacion} />
         <div className="vp-mandos">
           {deshacer > 0 && (
-            <button type="button" className="boton-redondo vp-deshacer" onClick={() => void editar(null, null)} disabled={editando} aria-label="Deshacer el último cambio de una toma">
+            <button type="button" className="boton-redondo vp-deshacer" onClick={() => void editar(null, null)} disabled={editando} aria-label="Deshacer (Ctrl + Z)" title="Deshacer (Ctrl + Z)">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M9 14 4 9l5-5" />
                 <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+              </svg>
+            </button>
+          )}
+          {rehacer > 0 && (
+            <button
+              type="button"
+              className="boton-redondo vp-deshacer"
+              onClick={() => void rehacerAhora()}
+              disabled={editando}
+              aria-label="Rehacer (Ctrl + Y)"
+              title="Rehacer (Ctrl + Y o Ctrl + Mayús + Z)"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m15 14 5-5-5-5" />
+                <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
               </svg>
             </button>
           )}
@@ -1729,7 +2296,36 @@ export default function VistaPistas({
               setDesplazado(Math.floor(e.currentTarget.scrollLeft / cuarto) * cuarto);
             }}
           >
-            <div className="vp-lienzo" style={{ width: lienzo }} onClick={irAlToque}>
+            <div
+              className="vp-lienzo"
+              style={{ width: lienzo }}
+              onClick={irAlToque}
+              onPointerDownCapture={() => {
+                // (cada gesto empieza de cero: si el anterior se canceló con Esc, su clic ya no cuenta)
+                sinClic.current = false;
+              }}
+              onPointerDown={(e) => {
+                // Con el ratón, desde un sitio vacío: un rectángulo para elegir varias cosas (con Mayús, además)
+                if (e.pointerType !== "mouse" || e.button !== 0 || (e.target as HTMLElement).closest(".vp-bloque, .vp-clip, .vp-regla")) return;
+                // (sin esto, el navegador puede ponerse a arrastrar texto elegido y cancelar el rectángulo)
+                e.preventDefault();
+                window.getSelection()?.removeAllRanges();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setRect({ x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY, sumar: e.shiftKey });
+              }}
+              onPointerMove={(e) => {
+                if (rect) setRect({ ...rect, x1: e.clientX, y1: e.clientY });
+              }}
+              onPointerCancel={() => setRect(null)}
+              onPointerUp={(e) => {
+                if (!rect) return;
+                const r = { ...rect, x1: e.clientX, y1: e.clientY };
+                setRect(null);
+                if (Math.hypot(r.x1 - r.x0, r.y1 - r.y0) < UMBRAL) return;
+                sinClic.current = true;
+                elegirEnRect(r);
+              }}
+            >
               <div className={`vp-regla${compases.length ? " en-compases" : ""}`}>
                 {compases.length
                   ? compases.map((c) => (
@@ -1754,21 +2350,22 @@ export default function VistaPistas({
                   </span>
                 ))}
               </div>
-              {pistas.map((p) => (
-                <div key={p.id} className={`vp-carril${p.apagada ? " apagada" : ""}`} style={{ "--color": COLOR_TIPO[tipoDePista(p.id, p.nombre)] } as CSSProperties}>
-                  <div className="vp-region" style={{ width: lienzo }}>
-                    <span className="vp-region-nombre">{p.nombre}</span>
-                    {p.onda && <Onda ondas={p.onda} pxs={pxs} desde={0} ini={verIni} fin={verFin} />}
+              {pistas.map((p) => {
+                const i = PISTAS.findIndex((x) => x.id === p.id);
+                return (
+                  <div key={p.id} className={`vp-carril${p.apagada ? " apagada" : ""}`} data-fila={`p:${i}`} style={{ "--color": COLOR_TIPO[tipoDePista(p.id, p.nombre)] } as CSSProperties}>
+                    {clips.filter((c) => c.pista === i).map((c) => clipVista(c))}
                   </div>
-                </div>
-              ))}
+                );
+              })}
               {filas.map((f) =>
                 "voz" in f ? (
-                  <div key={f.clave} className={`vp-carril-voz${vozRec === f.voz ? " rec" : ""}`} style={{ "--color": colorVoz(f.voz) } as CSSProperties} aria-hidden="true" />
+                  <div key={f.clave} className={`vp-carril-voz${vozRec === f.voz ? " rec" : ""}`} data-fila={`v:${f.voz}`} style={{ "--color": colorVoz(f.voz) } as CSSProperties} aria-hidden="true" />
                 ) : (
                   <div
                     key={f.clave}
                     className={`vp-carril vp-carril-tomas${f.dentro ? " en-carpeta" : ""}${f.aparte ? " aparte" : ""}`}
+                    data-fila={`v:${vozDe(f.toma)}`}
                     style={{ "--color": colorVoz(vozDe(f.toma)) } as CSSProperties}
                   >
                     {bloque(f.toma, f.como)}
@@ -1826,8 +2423,36 @@ export default function VistaPistas({
         />
       )}
 
+      {rect && Math.hypot(rect.x1 - rect.x0, rect.y1 - rect.y0) >= UMBRAL && (
+        <div
+          className="vp-rect"
+          style={{ left: Math.min(rect.x0, rect.x1), top: Math.min(rect.y0, rect.y1), width: Math.abs(rect.x1 - rect.x0), height: Math.abs(rect.y1 - rect.y0) }}
+          aria-hidden="true"
+        />
+      )}
+
       <footer className="vp-pie" aria-live="polite">
-        {tomaSel ? (
+        {verSeleccion ? (
+          <>
+            <p>
+              <b>{elegidas.length > 1 ? `${elegidas.length} elegidos` : elegidas[0].nombre}</b> · inicio {tiempoMs(selIni / FRECUENCIA)} · final {tiempoMs(selFin / FRECUENCIA)} · dura{" "}
+              {tiempoMs((selFin - selIni) / FRECUENCIA)}
+            </p>
+            <div className="vp-pie-botones">
+              <button type="button" className="boton-secundario" onClick={borrarElegido}>
+                Borrar (Supr)
+              </button>
+              <button type="button" className="boton-secundario" onClick={() => setSel([])}>
+                Dejar de elegir (Esc)
+              </button>
+            </div>
+            <p className="vp-ayuda">
+              {nota ??
+                "Arrastra para moverlo, también a otra fila; con Alt, sale una copia. Las esquinas de abajo recortan o recuperan. Mayús + clic elige más; las flechas del teclado lo empujan 10 ms; Ctrl + Z deshace."}
+            </p>
+            {aviso && <p className="vp-aviso">{aviso}</p>}
+          </>
+        ) : tomaSel ? (
           <>
             <p>
               <b>{tomaSel.nombre}</b>
@@ -2115,8 +2740,8 @@ export default function VistaPistas({
                     : grupos.some((g) => g.length > 1)
                       ? "Toca una carpeta de tomas para abrirla y toca la toma que quieras que suene. Arrastra para que entre antes o después."
                       : tomas.length
-                        ? "Arrastra una toma para que entre antes o después. Toca una para verla; toca la regla o una pista para ir ahí. Acerca con dos dedos (o Ctrl + rueda) para encajarla al milisegundo."
-                        : "Graba en la Mesa con REC: tus tomas salen aquí, cada una en su sitio. Toca la regla o una pista para ir ahí."}
+                        ? "Arrastra una toma o un trozo de pista para que entre antes o después (con Alt, una copia); sus esquinas de abajo lo recortan. Con el ratón, arrastra desde un sitio vacío para elegir varios. Ctrl + Z deshace."
+                        : "Graba en la Mesa con REC: tus tomas salen aquí, cada una en su sitio. Las pistas también se mueven, se copian (Alt) y se recortan por sus esquinas; Ctrl + Z deshace."}
             </p>
             {copiasRitmo > 0 && !componiendo && (
               <div className="vp-pie-botones">

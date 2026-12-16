@@ -50,6 +50,40 @@ export interface TomaCancion {
   cortes?: number[];
   /** Cambia cada vez que se edita su sonido (para no enseñar la onda de antes) */
   ver?: string;
+  /**
+   * Como un clip de un estudio: la toma es una ventana sobre su archivo, que no se toca nunca. `fuente`: la
+   * clave de su audio en el aparato (sin el dato, la de su id); `lectura`: el fotograma de ese archivo en que
+   * empieza a sonar (sin el dato, 0); `total`: lo que dura el archivo (sin el dato, lectura + frames). Así,
+   * recortar un borde y volver a sacarlo recupera lo que había, y una copia usa el mismo archivo.
+   */
+  fuente?: string;
+  lectura?: number;
+  total?: number;
+}
+
+/** La clave del audio de una toma en el aparato (lib/pistas/almacen) */
+export const fuenteDeToma = (t: Pick<TomaCancion, "id" | "fuente">) => t.fuente ?? t.id;
+/** Dónde empieza a sonar en su archivo (fotogramas) */
+export const lecturaDeToma = (t: Pick<TomaCancion, "lectura">) => Math.max(0, Math.round(t.lectura ?? 0));
+/** Lo que dura su archivo entero (fotogramas): hasta dónde se puede sacar el borde */
+export const totalDeToma = (t: Pick<TomaCancion, "lectura" | "frames" | "total">) => Math.max(lecturaDeToma(t) + t.frames, Math.round(t.total ?? 0));
+
+/**
+ * Un clip de una pista de la canción (la base o una de las separadas), como en un estudio: un trozo de su
+ * sonido puesto en una fila. El sonido de la pista no se toca: el clip dice qué parte suena y dónde.
+ */
+export interface ClipPista {
+  id: string;
+  /** La fila en que está (índice de PISTAS): suena por el canal de esa fila */
+  pista: number;
+  /** De qué pista sale su sonido (índice de PISTAS) */
+  fuente: number;
+  /** Fotograma de la canción en que empieza */
+  inicio: number;
+  /** Fotograma de su pista en que empieza a sonar */
+  lectura: number;
+  /** Lo que dura (fotogramas) */
+  largo: number;
 }
 
 /** Un trozo de una toma (fotogramas de la canción, donde está esa toma): de `desde` a `hasta` */
@@ -94,6 +128,8 @@ export interface Cancion {
   nombres?: Partial<Record<Pista, string>>;
   /** Hecha con tus propias pistas: los canales que se quedaron sin nada (menos de 6 archivos) */
   vacias?: Pista[];
+  /** Los clips de sus pistas (movidos, recortados, copiados…); sin el dato, cada pista entera en su fila (lib/pistas/clips) */
+  clipsPistas?: ClipPista[];
 }
 
 const PISTA = Object.fromEntries(PISTAS.map((p) => [p.id, p])) as Record<Pista, (typeof PISTAS)[number]>;

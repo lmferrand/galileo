@@ -23,6 +23,7 @@ const HS = N / 2; // salto de salida (solape del 50 %)
 const DELTA = 512; // margen de búsqueda del mejor encaje
 const DEC = 4; // la búsqueda gruesa se hace con 1 de cada 4 muestras
 const FIFO = 8192;
+const BORDE = 220; // el fundido de cada borde cortado de un clip (5 ms a 44,1 kHz, como lib/pistas/clips: BORDE_CLIP)
 const MASCARA = FIFO - 1;
 
 /** La voz de una toma (0 a 3; sin dato, la 1.ª) */
@@ -57,6 +58,11 @@ class MezcladorPistas extends AudioWorkletProcessor {
     const varias = (largo) => Array.from({ length: NS }, () => new Float32Array(largo));
     this.pistas = [];
     this.frames = 0;
+    // Los clips de cada fila (como en un estudio: un trozo de una pista puesto en una fila); null: cada
+    // pista entera en su fila, como siempre. `largo`: hasta dónde llega lo que suena (si un clip o una
+    // toma acaba después de la canción)
+    this.clips = null;
+    this.largo = 0;
     this.paso = 1; // frames de la fuente por muestra de salida
     this.tocando = false;
     this.g = new Float32Array(8);
@@ -81,7 +87,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
   }
 
   total() {
-    return Math.max(0, Math.floor((this.frames - 2) / this.paso));
+    return Math.max(0, Math.floor((Math.max(this.frames, this.largo) - 2) / this.paso));
   }
 
   reiniciar(pos) {
@@ -104,6 +110,8 @@ class MezcladorPistas extends AudioWorkletProcessor {
         this.tomas = [];
         this.pistas = m.pistas;
         this.frames = m.frames;
+        this.clips = null;
+        this.largo = 0;
         this.paso = m.frecuencia / sampleRate;
         this.tocando = false;
         this.bucle = null;
@@ -150,10 +158,23 @@ class MezcladorPistas extends AudioWorkletProcessor {
       case "toma-fuera":
         this.tomas = this.tomas.filter((t) => t.id !== m.id);
         break;
+      case "clips":
+        // Lo que suena en cada fila: sus clips (de qué pista sale, dónde empieza, desde dónde lee y cuánto dura)
+        this.clips = Array.isArray(m.lista)
+          ? m.lista.map((fila) =>
+              (fila || []).map((c) => ({ inicio: Math.round(c.inicio), lectura: Math.max(0, Math.round(c.lectura)), largo: Math.max(1, Math.round(c.largo)), fuente: c.fuente | 0 })),
+            )
+          : null;
+        break;
+      case "largo":
+        this.largo = Math.max(0, Math.round(m.frames) || 0);
+        break;
       case "vaciar":
         this.tomas = [];
         this.pistas = [];
         this.frames = 0;
+        this.clips = null;
+        this.largo = 0;
         this.tocando = false;
         break;
       case "tocar":
@@ -249,9 +270,18 @@ class MezcladorPistas extends AudioWorkletProcessor {
       const g = this.g[s];
       // Las voces que van por este canal: con su fader (y su silencio y su «Solo»)
       const conVoces = g >= 0.0001 && this.canalVoz.indexOf(s) >= 0;
-      if (!d || g < 0.0001) {
+      const fila = this.clips ? this.clips[s] || [] : null;
+      if ((fila ? !fila.length : !d) || g < 0.0001) {
         TL.fill(0, 0, cuantos);
         TR.fill(0, 0, cuantos);
+        if (conVoces) this.sumarTomas(TL, TR, n0, cuantos, s, g);
+        continue;
+      }
+      if (fila) {
+        // Con clips: cada uno desde su sitio, leyendo su trozo de su pista
+        TL.fill(0, 0, cuantos);
+        TR.fill(0, 0, cuantos);
+        this.sumarClips(TL, TR, n0, cuantos, fila, g);
         if (conVoces) this.sumarTomas(TL, TR, n0, cuantos, s, g);
         continue;
       }
@@ -275,6 +305,44 @@ class MezcladorPistas extends AudioWorkletProcessor {
         }
       }
       if (conVoces) this.sumarTomas(TL, TR, n0, cuantos, s, g);
+    }
+  }
+
+  /**
+   * Suma al trozo los clips de una fila, por `g`. Cada borde cortado (que no es el principio o el final
+   * de su pista) entra y sale con un fundido de 5 ms, para que no chasquee (el mismo al exportar: lib/pistas/clips).
+   */
+  sumarClips(TL, TR, n0, cuantos, fila, g) {
+    const paso = this.paso;
+    const r = this.r;
+    const ps = this.pistas;
+    const k = g / 32768;
+    for (let j = 0; j < fila.length; j++) {
+      const c = fila[j];
+      const d = ps[c.fuente];
+      if (!d) continue;
+      const total = d.length >> 1;
+      const fin = c.inicio + c.largo;
+      const entra = c.lectura > 0;
+      const sale = c.lectura + c.largo < total;
+      // (solo las muestras que caen dentro del clip)
+      const i0 = Math.max(0, Math.ceil((c.inicio / paso - n0) / r));
+      const i1 = Math.min(cuantos, Math.ceil((fin / paso - n0) / r));
+      for (let i = i0; i < i1; i++) {
+        const p = (n0 + i * r) * paso;
+        const dentro = p - c.inicio;
+        if (dentro < 0 || p >= fin) continue;
+        const pf = c.lectura + dentro;
+        if (pf >= total - 1) continue;
+        const q = pf | 0;
+        const f = pf - q;
+        const a = q * 2;
+        let e = k;
+        if (entra && dentro < BORDE) e *= (dentro + 1) / (BORDE + 1);
+        if (sale && fin - p <= BORDE) e *= Math.min(1, (fin - p) / (BORDE + 1));
+        TL[i] += e * (d[a] + (d[a + 2] - d[a]) * f);
+        TR[i] += e * (d[a + 1] + (d[a + 3] - d[a + 1]) * f);
+      }
     }
   }
 
@@ -313,9 +381,27 @@ class MezcladorPistas extends AudioWorkletProcessor {
     const ps = this.pistas;
     const np = ps.length;
     const F = this.frames;
+    const clips = this.clips;
     for (let j = 0; j < cuantos; j++) {
       const p = Math.round((n0 + j * salto) * this.paso);
       let v = 0;
+      if (clips) {
+        // (con clips: lo que suena en cada fila en ese fotograma)
+        for (let s = 0; s < clips.length; s++) {
+          const g = this.g[s];
+          if (g < 0.0001) continue;
+          const fila = clips[s];
+          for (let c = 0; c < fila.length; c++) {
+            const x = fila[c];
+            if (p < x.inicio || p >= x.inicio + x.largo) continue;
+            const d = ps[x.fuente];
+            const q = x.lectura + p - x.inicio;
+            if (d && q < (d.length >> 1) - 1) v += g * (d[q * 2] + d[q * 2 + 1]);
+          }
+        }
+        salida[j] = v;
+        continue;
+      }
       if (p >= 0 && p < F - 1) {
         const a = p * 2;
         for (let s = 0; s < np; s++) {
