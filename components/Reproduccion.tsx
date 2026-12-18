@@ -40,6 +40,8 @@ import { Reproductor } from "@/lib/pistas/reproductor";
 import { limpiarAutomatizacion, type Automatizacion } from "@/lib/pistas/automatizacion";
 import { sinLimpiarBajo } from "@/lib/pistas/importar";
 import { describirMezcla, guardarArchivo, mezclarCancion, nombreArchivo } from "@/lib/pistas/exportar";
+import { textoMedida, useVolumenFinal, type VolumenFinal } from "@/lib/pistas/volumenFinal";
+import SelectorVolumen from "./SelectorVolumen";
 import {
   conArticuloDePista,
   formatoTiempo,
@@ -2662,11 +2664,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const prepararMezcla = async () => {
     setGuardado({ estado: "preparando" });
     try {
-      const {
-        blob,
-        formato: salio,
-        aviso,
-      } = await mezclarCancion(cancion, efectivas, undefined, leerFormato(), (hecho) => setGuardado({ estado: "preparando", pct: Math.round(hecho * 100) }), mezclaVoces(vocesTodas), canalesVoces);
+      const hecho = await mezclarCancion(cancion, efectivas, undefined, leerFormato(), (h) => setGuardado({ estado: "preparando", pct: Math.round(h * 100) }), mezclaVoces(vocesTodas), canalesVoces);
+      const { blob, formato: salio } = hecho;
+      // (lo que mide y cómo ha salido el volumen final, con el aviso si lo hay)
+      const aviso = [hecho.medida ? textoMedida(hecho.medida, hecho.medida.volumen) : "", hecho.aviso ?? ""].filter(Boolean).join(" ") || undefined;
       const archivo = nombreArchivo({ ...cancion, nombre }, efectivas, salio);
       if (esMovil()) {
         // En el móvil el menú de compartir necesita un toque nuevo.
@@ -2680,7 +2681,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     }
   };
   /** Exportar desde la vista de pistas: toda la canción o un trozo (segundos), con sus efectos */
-  const exportarDesdeVista = async (tramo: { desde: number; hasta: number } | null, formato: Formato, alProgreso: (hecho: number) => void) => {
+  const exportarDesdeVista = async (tramo: { desde: number; hasta: number } | null, formato: Formato, alProgreso: (hecho: number) => void, volumen: VolumenFinal) => {
     const a = await mezclarCancion(
       cancion,
       efectivas,
@@ -2690,8 +2691,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       mezclaVoces(vocesTodas),
       canalesVoces,
       tramo ? { desde: tramo.desde * FRECUENCIA, hasta: tramo.hasta * FRECUENCIA } : undefined,
+      volumen,
     );
-    return { ...a, nombre: nombreArchivo({ ...cancion, nombre }, efectivas, a.formato, tramo) };
+    const medida = a.medida ? textoMedida(a.medida, a.medida.volumen) : "";
+    return { ...a, nombre: nombreArchivo({ ...cancion, nombre }, efectivas, a.formato, tramo), aviso: [medida, a.aviso ?? ""].filter(Boolean).join(" ") || undefined };
   };
   const entregar = async () => {
     if (guardado?.estado !== "listo") return;
@@ -2804,7 +2807,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     },
     mezclaConToma: async (toma: Toma, formato: Formato, alProgreso?: (hecho: number) => void) => {
       const a = await mezclarCancion(cancion, efectivas, { muestras: tomaA(toma, FRECUENCIA), desde: (toma.desde ?? 0) * FRECUENCIA }, formato, alProgreso, mezclaVoces(vocesTodas), canalesVoces);
-      return { ...a, nombre: nombreArchivo({ ...cancion, nombre }, efectivas, a.formato).replace(/\.(\w+)$/, " + mi toma.$1") };
+      const medida = a.medida ? textoMedida(a.medida, a.medida.volumen) : "";
+      return { ...a, aviso: [medida, a.aviso ?? ""].filter(Boolean).join(" ") || undefined, nombre: nombreArchivo({ ...cancion, nombre }, efectivas, a.formato).replace(/\.(\w+)$/, " + mi toma.$1") };
     },
     aplicar: (i, a) => rep.current?.aplicarPista(i, a),
     volumenGeneral: (v) => rep.current?.volumenGeneral(v),
@@ -2840,6 +2844,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   };
   const queda = describirMezcla(efectivas);
   const formato = useFormato();
+  const volumenFinal = useVolumenFinal();
 
   // La pestaña «Mesa» pinta ella la Mesa (ver `alMesa`): se le da lo de la canción tras cada cambio,
   // antes de que la pantalla se pinte. Quien llama no vuelve a pintar esta pieza por ello (va con
@@ -3453,9 +3458,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                   ? guardado.texto
                   : guardado?.estado === "listo" && guardado.aviso
                     ? guardado.aviso
-                    : `Se guarda como está ahora (${queda}), a velocidad normal, en un archivo ${formato === "mp3" ? "MP3" : "WAV"}.`}
+                    : `Se guarda como está ahora (${queda}), a velocidad normal, en un archivo ${formato === "mp3" ? "MP3" : "WAV"}${volumenFinal === "plataformas" ? ", con el volumen para plataformas" : volumenFinal === "fuerte" ? ", más fuerte" : ""}.`}
               </p>
               <SelectorFormato />
+              <SelectorVolumen />
             </section>
           </>
         )}

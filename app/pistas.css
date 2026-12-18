@@ -7956,3 +7956,12 @@ button.vp-cab-elige:focus-visible {
 .chat-escribir .boton-principal {
   flex: none;
 }
+
+/* El volumen final de la mezcla (SelectorVolumen): tres opciones */
+.formato .volumen-opciones {
+  grid-template-columns: repeat(3, auto);
+  min-width: 0;
+}
+.formato .volumen-opciones button {
+  white-space: nowrap;
+}

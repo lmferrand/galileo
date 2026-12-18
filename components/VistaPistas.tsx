@@ -56,6 +56,7 @@ import EditorCorte, { type PiezaCorte } from "./EditorCorte";
 import { EVENTO_AJUSTES, leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 import { atajosDeFabrica, choques, guardarAtajos, leerAtajos, MENU_HERRAMIENTAS, ORDENES, ordenDe, RESERVADAS, teclasDe, textoTeclas, type IdOrden, type MapaAtajos } from "@/lib/pistas/atajos";
 import { guardarArchivo } from "@/lib/pistas/exportar";
+import { OPCIONES_VOLUMEN, ponerVolumenFinal, useVolumenFinal, type VolumenFinal } from "@/lib/pistas/volumenFinal";
 import { leerFormato, type Formato } from "@/lib/pistas/formato";
 import { esMovil } from "@/lib/pistas/aparato";
 import type { Propuesta } from "@/lib/proyectos/cliente";
@@ -161,7 +162,7 @@ interface Props {
   /** Estira un clip de pista o una toma suelta hasta `largo` fotogramas, cambiando su sonido (conservando el tono o como una cinta) */
   onEstirar: (clave: string, largo: number, tono: boolean, alProgreso: (hecho: number) => void) => Promise<string | null>;
   /** Hace la mezcla (toda la canción o de `tramo.desde` a `tramo.hasta`, en segundos) como suena, con sus efectos */
-  onExportar: (tramo: { desde: number; hasta: number } | null, formato: Formato, alProgreso: (hecho: number) => void) => Promise<{ blob: Blob; formato: Formato; aviso?: string; nombre: string }>;
+  onExportar: (tramo: { desde: number; hasta: number } | null, formato: Formato, alProgreso: (hecho: number) => void, volumen: VolumenFinal) => Promise<{ blob: Blob; formato: Formato; aviso?: string; nombre: string }>;
   /** Cambia el nombre de una toma */
   onNombreToma: (id: string, nombre: string) => void;
   onRehacer: () => Promise<string | null>;
@@ -3870,6 +3871,8 @@ export default function VistaPistas({
   const [verExportar, setVerExportar] = useState(false);
   const [expQue, setExpQue] = useState<"todo" | "rango" | "ciclo" | "elegido">("todo");
   const [expFormato, setExpFormato] = useState<Formato>("mp3");
+  /** El volumen final (lib/pistas/volumenFinal): el de este aparato, y lo que elijas aquí se recuerda */
+  const expVolumen = useVolumenFinal();
   const [expEstado, setExpEstado] = useState<{ tipo: "haciendo"; pct: number } | { tipo: "listo"; blob: Blob; nombre: string; aviso?: string } | { tipo: "hecho" | "error"; texto: string } | null>(
     null,
   );
@@ -4032,7 +4035,7 @@ export default function VistaPistas({
     if (expQue !== "todo" && (!tramo || tramo.hasta - tramo.desde < 0.05)) return setExpEstado({ tipo: "error", texto: "Ese trozo no dura nada: marca otro." });
     setExpEstado({ tipo: "haciendo", pct: 0 });
     try {
-      const a = await onExportar(tramo, expFormato, (h) => setExpEstado({ tipo: "haciendo", pct: Math.round(h * 100) }));
+      const a = await onExportar(tramo, expFormato, (h) => setExpEstado({ tipo: "haciendo", pct: Math.round(h * 100) }), expVolumen);
       // (en el móvil, el menú de compartir necesita un toque nuevo)
       if (esMovil()) return setExpEstado({ tipo: "listo", blob: a.blob, nombre: a.nombre, aviso: a.aviso });
       const r = await guardarArchivo(a.blob, a.nombre);
@@ -5960,8 +5963,25 @@ export default function VistaPistas({
                       WAV: sin perder nada, para seguir trabajándolo
                     </label>
                   </fieldset>
+                  <fieldset disabled={haciendo}>
+                    <legend>Volumen final</legend>
+                    {OPCIONES_VOLUMEN.map((o) => (
+                      <label key={o.valor}>
+                        <input
+                          type="radio"
+                          name="vp-exp-volumen"
+                          checked={expVolumen === o.valor}
+                          onChange={() => {
+                            ponerVolumenFinal(o.valor);
+                            setExpEstado(null);
+                          }}
+                        />{" "}
+                        {o.nombre} ({o.detalle})
+                      </label>
+                    ))}
+                  </fieldset>
                   <p className="vp-exportar-nota">
-                    Sale como suena aquí: el volumen, el silencio y el solo de cada fila, los recortes, los fundidos, la ganancia de cada trozo, la línea de volumen y los efectos de la Mesa, con lo
+                    Sale como suena aquí (y con el volumen final elegido): el volumen, el silencio y el solo de cada fila, los recortes, los fundidos, la ganancia de cada trozo, la línea de volumen y los efectos de la Mesa, con lo
                     que siga sonando la reverb o el eco al final.
                   </p>
                   {haciendo && (

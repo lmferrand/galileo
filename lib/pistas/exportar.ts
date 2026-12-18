@@ -16,6 +16,7 @@ import { FRECUENCIA, PISTAS, vozDe, type Cancion } from "./tipos";
 import { crearWav, leerWav } from "./wav";
 import { tomaInt16, wavDeToma, type Toma } from "../mesa/toma";
 import type { Formato } from "./formato";
+import { ajustarVolumen, leerVolumenFinal, type Medida, type VolumenFinal } from "./volumenFinal";
 import { Canal } from "../mesa/mesa";
 import { conMaestros, generalCancion, leerAjustesMesa, leerAjustesPistas, paraPista, type AjustesCanal } from "../mesa/ajustes";
 
@@ -34,6 +35,8 @@ export interface Archivo {
   blob: Blob;
   formato: Formato;
   aviso?: string;
+  /** Una mezcla: su volumen medido antes y después del volumen final elegido */
+  medida?: { antes: Medida; despues: Medida; volumen: VolumenFinal };
 }
 
 /** Por dónde va el MP3 (de 0 a 1): tarda unos segundos en un ordenador y hasta un minuto en un móvil */
@@ -115,6 +118,8 @@ export async function mezclarCancion(
   canalesVoces?: number[],
   /** Solo un trozo (fotogramas de la canción: un rango, el ciclo, lo elegido); sin él, la canción entera */
   tramo?: { desde: number; hasta: number },
+  /** El volumen final (lib/pistas/volumenFinal): sin él, el elegido en este aparato */
+  volumen: VolumenFinal = leerVolumenFinal(),
 ): Promise<Archivo> {
   const pistas = await leerPistasDeCancion(cancion);
   if (!pistas) throw new Error("No se han podido leer las pistas de la canción.");
@@ -262,7 +267,8 @@ export async function mezclarCancion(
 
   // Lo que ocupa cada parte de la barra: hacer la mezcla y, si es MP3, comprimirla
   const parte = formato === "mp3" ? 0.5 : 0.95;
-  let salida: Int16Array | null = null;
+  /** La mezcla en coma flotante (los dos lados y cuánto mide), antes de pasarla a 16 bits */
+  let lado: { a: Float32Array; b: Float32Array; n: number } | null = null;
   let aviso: string | undefined;
   if (ctx && directo) {
     try {
@@ -321,19 +327,17 @@ export async function mezclarCancion(
       while (n > fin - ini && Math.abs(a[n - 1]) < UMBRAL_COLA && Math.abs(b[n - 1]) < UMBRAL_COLA) n--;
       // (si aún sonaba al acabarse la cola, se apaga en 50 ms: sin golpe al final)
       const apagar = n === largo && cola > 0 ? Math.round(FRECUENCIA * 0.05) : 0;
-      salida = new Int16Array(n * 2);
-      for (let i = 0; i < n; i++) {
-        const k = apagar && n - i <= apagar ? ((n - i) / apagar) * 32767 : 32767;
-        const l = Math.round(a[i] * k);
-        const r = Math.round(b[i] * k);
-        salida[2 * i] = l > 32767 ? 32767 : l < -32768 ? -32768 : l;
-        salida[2 * i + 1] = r > 32767 ? 32767 : r < -32768 ? -32768 : r;
+      for (let i = 0; i < apagar; i++) {
+        const k = (apagar - i) / apagar;
+        a[n - apagar + i] *= k;
+        if (b !== a) b[n - apagar + i] *= k;
       }
+      lado = { a, b, n };
     } catch {
-      salida = null;
+      lado = null;
     }
   }
-  if (!salida) {
+  if (!lado) {
     // Sin poder pasar por los efectos: todo sumado tal cual, con el MASTER
     for (const f of fuentes) {
       const fl = f.buffer.getChannelData(0);
@@ -345,22 +349,33 @@ export async function mezclarCancion(
       }
     }
     if (fuentes.length) aviso = "La mezcla va sin los efectos de la Mesa: este aparato no ha podido hacerlos.";
-    const gen = generalCancion(mesaGuardada) * 32767;
+    const gen = generalCancion(mesaGuardada);
     const n = fin - ini;
-    salida = new Int16Array(n * 2);
+    const a = L.subarray(ini, fin);
+    const b = R.subarray(ini, fin);
     for (let i = 0; i < n; i++) {
       // (un trozo: con 5 ms de rampa en cada borde, como con efectos)
       const k = gen * (tramo && ini > 0 && i < RAMPA_TRAMO ? i / RAMPA_TRAMO : 1) * (tramo && fin < frames && n - i <= RAMPA_TRAMO ? (n - i) / RAMPA_TRAMO : 1);
-      const l = Math.round(L[ini + i] * k);
-      const r = Math.round(R[ini + i] * k);
-      salida[2 * i] = l > 32767 ? 32767 : l < -32768 ? -32768 : l;
-      salida[2 * i + 1] = r > 32767 ? 32767 : r < -32768 ? -32768 : r;
+      a[i] *= k;
+      b[i] *= k;
     }
+    lado = { a, b, n };
+  }
+  // El volumen final: medirlo y, si se ha pedido, dejarlo a la sonoridad de las plataformas o más fuerte
+  // (lib/pistas/volumenFinal). Si los dos lados son el mismo (mono), se ajusta una vez.
+  const medida = ajustarVolumen(lado.b === lado.a ? [lado.a] : [lado.a, lado.b], lado.n, volumen);
+  const salida = new Int16Array(lado.n * 2);
+  for (let i = 0; i < lado.n; i++) {
+    const l = Math.round(lado.a[i] * 32767);
+    const r = Math.round(lado.b[i] * 32767);
+    salida[2 * i] = l > 32767 ? 32767 : l < -32768 ? -32768 : l;
+    salida[2 * i + 1] = r > 32767 ? 32767 : r < -32768 ? -32768 : r;
   }
   alProgreso?.(parte);
   const empaquetado = await empaquetar(salida, formato, alProgreso && ((p) => alProgreso(parte + p * (1 - parte))));
   const archivo = empaquetado.formato === "mp3" ? await conEtiqueta(empaquetado, guardada ?? cancion) : empaquetado;
-  return aviso && !archivo.aviso ? { ...archivo, aviso } : archivo;
+  const conMedida = medida ? { ...archivo, medida: { ...medida, volumen } } : archivo;
+  return aviso && !archivo.aviso ? { ...conMedida, aviso } : conMedida;
 }
 
 /** La carátula grande para el MP3: de su foto si está en el aparato; si no, la guardada */
