@@ -114,6 +114,36 @@ export type MensajeLlamada = SenalLlamada & { de: string; quien: string };
 
 export type EstadoSala = "conectando" | "directo" | "fallo";
 
+// ---------- Los canales de Supabase ----------
+// Supabase da el MISMO canal a quien pide uno con el mismo nombre, y quitarlo tarda (se despide del
+// servidor). Si una parte lo pide mientras otra lo está quitando (abrir una canción desde «Equipos»,
+// volver a la misma canción…), se quedaba con un canal a medio cerrar: sin conectar nunca. Por eso,
+// antes de abrir uno se espera a que el de ese nombre acabe de irse.
+const quitando = new Map<string, Promise<unknown>>();
+function soltarCanal(c: RealtimeChannel) {
+  const t = c.topic;
+  const p: Promise<unknown> = nube()
+    .removeChannel(c)
+    .catch(() => undefined)
+    .finally(() => {
+      if (quitando.get(t) === p) quitando.delete(t);
+    });
+  quitando.set(t, p);
+}
+const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function canalLibre(nombre: string) {
+  const t = `realtime:${nombre}`;
+  for (let i = 0; i < 3; i++) {
+    const p = quitando.get(t);
+    if (!p) return;
+    await Promise.race([p, pausa(5000)]);
+  }
+}
+/** Lo que se espera antes de volver a conectar tras un corte (y luego, cada 20 s) */
+const PAUSAS = [1500, 3000, 6000, 12000, 20000];
+/** Si el canal no conecta en este tiempo, se vuelve a empezar */
+const SIN_RESPUESTA_MS = 20000;
+
 /** Lo que la pantalla necesita de la sala para mandar y responder */
 export interface Sala {
   /**
@@ -214,7 +244,7 @@ function genteDe(aparatos: Aparato[], miUid: string): Persona[] {
  * `cancion` estás: cambiarla no vuelve a conectar.
  */
 export function useSala(pid: string | null, { equipo = false, cancion = null }: { equipo?: boolean; cancion?: string | null } = {}) {
-  const [estado, setEstado] = useState<{ pid: string; gente: Persona[]; aparatos: Aparato[]; estado: EstadoSala } | null>(null);
+  const [estado, setEstado] = useState<{ pid: string; gente: Persona[]; aparatos: Aparato[]; estado: EstadoSala; motivo: string | null } | null>(null);
   const canal = useRef<RealtimeChannel | null>(null);
   const yo = useRef<{ aparato: string; nombre: string } | null>(null);
   const presentes = useRef<Record<string, Presente[]>>({});
@@ -317,82 +347,146 @@ export function useSala(pid: string | null, { equipo = false, cancion = null }: 
     if (!pid) return;
     let vivo = true;
     let ch: RealtimeChannel | null = null;
-    const poner = (cambio: Partial<{ gente: Persona[]; aparatos: Aparato[]; estado: EstadoSala }>) => {
+    // Para volver a conectar sola tras un corte (en el iPhone, al bloquear la pantalla o al caducar la sesión)
+    let espera: ReturnType<typeof setTimeout> | null = null;
+    let vigia: ReturnType<typeof setTimeout> | null = null;
+    let intentos = 0;
+    let enCurso = false;
+    const poner = (cambio: Partial<{ gente: Persona[]; aparatos: Aparato[]; estado: EstadoSala; motivo: string | null }>) => {
       if (vivo)
         setEstado((e) => ({
           pid,
           gente: e?.pid === pid ? e.gente : VACIA,
           aparatos: e?.pid === pid ? e.aparatos : NINGUNO,
           estado: e?.pid === pid ? e.estado : "conectando",
+          motivo: e?.pid === pid ? e.motivo : null,
           ...cambio,
         }));
     };
-    (async () => {
-      const sesion = await sesionActual();
+    const soltar = () => {
+      if (vigia) clearTimeout(vigia);
+      vigia = null;
+      if (!ch) return;
+      const viejo = ch;
+      ch = null;
+      canal.current = null;
+      soltarCanal(viejo);
+    };
+    /** Algo ha fallado: se suelta lo que haya y se vuelve a probar dentro de un poco */
+    const reintentar = (motivo: string) => {
       if (!vivo) return;
-      if (!sesion) return poner({ estado: "fallo" });
-      const uid = sesion.user.id;
-      // Que sea de verdad de este proyecto (y el nombre con el que le conocen en él)
-      let nombre = "";
-      // El canal en directo es secreto: solo lo da el servidor a los del proyecto (lib/proyectos/servidor, canalDe)
-      let secreto = "";
+      soltar();
+      presentes.current = {};
+      poner({ estado: "fallo", motivo, gente: VACIA, aparatos: NINGUNO });
+      if (espera) return;
+      const ms = PAUSAS[Math.min(intentos, PAUSAS.length - 1)];
+      intentos++;
+      espera = setTimeout(() => {
+        espera = null;
+        void conectar();
+      }, ms);
+    };
+    const conectar = async () => {
+      if (!vivo || enCurso || ch) return;
+      enCurso = true;
       try {
-        const v = await verProyecto(pid);
-        nombre = v.miembros.find((m) => m.uid === uid)?.nombre ?? "";
-        secreto = (equipo ? v.canalEquipo : v.canal) ?? "";
-      } catch {
-        return poner({ estado: "fallo" });
-      }
-      if (!secreto) return poner({ estado: "fallo" });
-      await medirHora();
-      if (!vivo) return;
-      const aparato = crypto.randomUUID();
-      yo.current = { aparato, nombre: nombre || "Alguien" };
-      const sala: Sala = { enviar, soyElPrimero, aparato };
-      const desde = horaComun();
-      ch = nube().channel(`${equipo ? "equipo" : "proyecto"}:${secreto}`, { config: { presence: { key: aparato }, broadcast: { self: false } } });
-      ch.on("presence", { event: "sync" }, () => {
-        if (!ch) return;
-        presentes.current = ch.presenceState<Presente>();
-        const aparatos = aparatosDe(presentes.current, aparato);
-        poner({ aparatos, gente: genteDe(aparatos, uid) });
-      });
-      ch.on("broadcast", { event: "orden" }, ({ payload }) => {
-        const m = payload as Mensaje;
-        if (!m || m.de === aparato) return;
-        // (el chat del equipo va a quien lo esté mirando: lib/proyectos/chat)
-        if (pasarChat(m)) return;
-        receptor.current?.(m, sala);
-      });
-      ch.on("broadcast", { event: "llamada" }, ({ payload }) => {
-        const m = payload as MensajeLlamada;
-        if (m && m.de !== aparato) receptorLlamada.current?.(m);
-      });
-      ch.subscribe((s) => {
-        if (!vivo || !ch) return;
-        if (s === "SUBSCRIBED") {
-          // (también al volver tras un corte: se vuelve a presentar y a pedir cómo va)
-          canal.current = ch;
-          poner({ estado: "directo" });
-          presencia.current.yo = { uid, nombre: yo.current?.nombre ?? "", desde };
-          // (en el del equipo no se toca: nadie tiene que contarte cómo va)
-          void presentarse().then(() => (equipo ? undefined : enviar({ tipo: "hola" })));
-        } else if (s === "CHANNEL_ERROR" || s === "TIMED_OUT" || s === "CLOSED") {
-          canal.current = null;
-          poner({ estado: "fallo" });
+        const sesion = await sesionActual();
+        if (!vivo) return;
+        if (!sesion) return reintentar("Entra con tu cuenta (en Ajustes) para estar en la sesión.");
+        const uid = sesion.user.id;
+        // Que sea de verdad de este proyecto (y el nombre con el que le conocen en él)
+        let nombre = "";
+        // El canal en directo es secreto: solo lo da el servidor a los del proyecto (lib/proyectos/servidor, canalDe)
+        let secreto = "";
+        try {
+          const v = await verProyecto(pid);
+          nombre = v.miembros.find((m) => m.uid === uid)?.nombre ?? "";
+          secreto = (equipo ? v.canalEquipo : v.canal) ?? "";
+        } catch (e) {
+          const m = (e as Error).message || "";
+          // (no estar en el equipo o no aceptar la donación no se arregla probando otra vez)
+          if (/equipo|donaci/i.test(m)) return poner({ estado: "fallo", motivo: m });
+          return reintentar("Sin conexión con la sesión: vuelvo a probar…");
         }
-      });
-    })();
+        if (!vivo) return;
+        if (!secreto) return poner({ estado: "fallo", motivo: "Aún no puedes entrar en la sesión de este equipo." });
+        await medirHora().catch(() => undefined);
+        if (!vivo) return;
+        const nombreCanal = `${equipo ? "equipo" : "proyecto"}:${secreto}`;
+        await canalLibre(nombreCanal);
+        if (!vivo || ch) return;
+        const aparato = yo.current?.aparato ?? crypto.randomUUID();
+        yo.current = { aparato, nombre: nombre || "Alguien" };
+        const sala: Sala = { enviar, soyElPrimero, aparato };
+        const desde = horaComun();
+        const este = nube().channel(nombreCanal, { config: { presence: { key: aparato }, broadcast: { self: false } } });
+        ch = este;
+        este.on("presence", { event: "sync" }, () => {
+          if (!vivo || ch !== este) return;
+          presentes.current = este.presenceState<Presente>();
+          const aparatos = aparatosDe(presentes.current, aparato);
+          poner({ aparatos, gente: genteDe(aparatos, uid) });
+        });
+        este.on("broadcast", { event: "orden" }, ({ payload }) => {
+          if (!vivo || ch !== este) return;
+          const m = payload as Mensaje;
+          if (!m || m.de === aparato) return;
+          // (el chat del equipo va a quien lo esté mirando: lib/proyectos/chat)
+          if (pasarChat(m)) return;
+          receptor.current?.(m, sala);
+        });
+        este.on("broadcast", { event: "llamada" }, ({ payload }) => {
+          if (!vivo || ch !== este) return;
+          const m = payload as MensajeLlamada;
+          if (m && m.de !== aparato) receptorLlamada.current?.(m);
+        });
+        // Si no contesta, se vuelve a empezar (un canal que se quedó a medias no avisa de nada)
+        vigia = setTimeout(() => {
+          vigia = null;
+          if (vivo && ch === este && canal.current !== este) reintentar("La sesión no contesta: vuelvo a probar…");
+        }, SIN_RESPUESTA_MS);
+        este.subscribe((s) => {
+          if (!vivo || ch !== este) return;
+          if (s === "SUBSCRIBED") {
+            // (también al volver tras un corte: se vuelve a presentar y a pedir cómo va)
+            if (vigia) clearTimeout(vigia);
+            vigia = null;
+            intentos = 0;
+            canal.current = este;
+            poner({ estado: "directo", motivo: null });
+            presencia.current.yo = { uid, nombre: yo.current?.nombre ?? "", desde };
+            // (en el del equipo no se toca: nadie tiene que contarte cómo va)
+            void presentarse().then(() => (equipo ? undefined : enviar({ tipo: "hola" })));
+          } else if (s === "CHANNEL_ERROR" || s === "TIMED_OUT" || s === "CLOSED") {
+            reintentar("Se ha cortado la sesión: vuelvo a conectar…");
+          }
+        });
+      } finally {
+        enCurso = false;
+      }
+    };
+    void conectar();
+    // Al volver a la app o recuperar la red: si estaba cortada, se prueba ya (sin esperar)
+    const ya = () => {
+      if (!vivo || document.visibilityState !== "visible" || ch || enCurso) return;
+      if (espera) clearTimeout(espera);
+      espera = null;
+      void conectar();
+    };
+    document.addEventListener("visibilitychange", ya);
+    window.addEventListener("online", ya);
     const esperando = agrupadas.current;
     return () => {
       vivo = false;
+      document.removeEventListener("visibilitychange", ya);
+      window.removeEventListener("online", ya);
+      if (espera) clearTimeout(espera);
       for (const g of esperando.values()) if (g.t) clearTimeout(g.t);
       esperando.clear();
       presentes.current = {};
       presencia.current = { yo: null, llamada: null, grabando: false, cancion: presencia.current.cancion };
-      canal.current = null;
+      soltar();
       yo.current = null;
-      if (ch) void nube().removeChannel(ch);
     };
   }, [pid, equipo, enviar, soyElPrimero, presentarse]);
 
@@ -404,6 +498,8 @@ export function useSala(pid: string | null, { equipo = false, cancion = null }: 
     /** Cada aparato conectado, con cómo está en la videollamada */
     aparatos: actual?.aparatos ?? NINGUNO,
     estado: actual?.estado ?? ("conectando" as EstadoSala),
+    /** Por qué no está en directo (o null): «Se ha cortado la sesión: vuelvo a conectar…» */
+    motivo: actual?.motivo ?? null,
     enviar,
     soyElPrimero,
     escuchar,
@@ -424,23 +520,30 @@ export function useGenteEquipo(canal: string | null): { aparatos: Aparato[]; env
   useEffect(() => {
     if (!canal) return;
     let vivo = true;
+    let ch: RealtimeChannel | null = null;
     const clave = `mira-${crypto.randomUUID()}`;
-    const ch = nube().channel(`equipo:${canal}`, { config: { presence: { key: clave } } });
-    ch.on("presence", { event: "sync" }, () => {
-      if (vivo) setAparatos({ canal, lista: aparatosDe(ch.presenceState<Presente>(), "") });
-    });
-    // (el chat del equipo también llega aquí)
-    ch.on("broadcast", { event: "orden" }, ({ payload }) => {
-      const m = payload as Mensaje;
-      if (m && m.de !== clave) pasarChat(m);
-    });
-    ch.subscribe((s) => {
-      if (vivo && s === "SUBSCRIBED") abierto.current = { ch, clave };
-    });
+    void (async () => {
+      // (el canal del equipo lo puede estar soltando la canción que acabas de cerrar)
+      await canalLibre(`equipo:${canal}`);
+      if (!vivo) return;
+      const este = nube().channel(`equipo:${canal}`, { config: { presence: { key: clave } } });
+      ch = este;
+      este.on("presence", { event: "sync" }, () => {
+        if (vivo) setAparatos({ canal, lista: aparatosDe(este.presenceState<Presente>(), "") });
+      });
+      // (el chat del equipo también llega aquí)
+      este.on("broadcast", { event: "orden" }, ({ payload }) => {
+        const m = payload as Mensaje;
+        if (vivo && m && m.de !== clave) pasarChat(m);
+      });
+      este.subscribe((s) => {
+        if (vivo && s === "SUBSCRIBED") abierto.current = { ch: este, clave };
+      });
+    })();
     return () => {
       vivo = false;
       abierto.current = null;
-      void nube().removeChannel(ch);
+      if (ch) soltarCanal(ch);
     };
   }, [canal]);
   const enviar = useCallback((o: Orden, quien: string) => {

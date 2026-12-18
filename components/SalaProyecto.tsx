@@ -28,6 +28,8 @@ export interface VistaEquipo {
 export interface VistaSala {
   gente: Persona[];
   estado: EstadoSala;
+  /** Por qué no está en directo: lo que se enseña en lugar de «Sin conexión con la sesión» */
+  motivo?: string | null;
   /** Lo último que ha hecho otro (`n` cambia en cada aviso: vuelve a salir aunque diga lo mismo) */
   aviso: { texto: string; n: number } | null;
   sinSonido: boolean;
@@ -48,7 +50,7 @@ export default function SalaProyecto({ sala, compacta = false, onAbrir }: { sala
   const grabandoOtros = otros.filter((p) => p.grabando).map((p) => p.nombre);
   const texto =
     sala.estado === "fallo"
-      ? "Sin conexión con la sesión"
+      ? sala.motivo || "Sin conexión con la sesión"
       : sala.estado === "conectando"
         ? "Entrando en la sesión…"
         : otros.length

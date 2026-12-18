@@ -2510,6 +2510,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
           }
         : undefined,
     estado: pidSala ? sala.estado : "conectando",
+    motivo: pidSala ? sala.motivo : null,
     aviso: avisoSala,
     sinSonido,
     onOir: () => {
