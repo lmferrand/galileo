@@ -345,10 +345,12 @@ function tonoCorto(t: Tonalidad, notacion: Notacion): string {
 
 /**
  * La pantalla ámbar de arriba (como las de válvulas): por dónde va la canción (en compases si se sabe
- * el pulso), el tempo, el tono y el compás. Solo ella se repinta mientras suena.
+ * el pulso) y, debajo, cuánto dura («1:23 de 3:45»), el tempo, el tono y el compás. Solo ella se
+ * repinta mientras suena.
  */
 function Pantalla({
   posicion,
+  duracion,
   pulso,
   buscandoPulso,
   onBuscarPulso,
@@ -358,6 +360,8 @@ function Pantalla({
   notacion,
 }: {
   posicion: Posicion;
+  /** Lo que dura la canción, en segundos */
+  duracion: number;
   pulso: ClickCancion | null;
   buscandoPulso: "no" | "buscando" | "sin";
   onBuscarPulso: () => void;
@@ -366,11 +370,17 @@ function Pantalla({
   onTono: () => void;
   notacion: Notacion;
 }) {
-  const texto = usePosicion(posicion, (s) => textoPantalla(s, pulso));
+  // (con el pulso, debajo de los compases van también los minutos: «1:23 de 3:45»)
+  const [texto, minutos] = usePosicion(posicion, (s) => `${textoPantalla(s, pulso)}|${pulso ? formatoTiempo(s) : ""}`).split("|");
   const partes = texto.split(" ");
+  const total = formatoTiempo(duracion);
   return (
     <div className="vp-lcd" role="group" aria-label="Pantalla">
-      <div className="vp-lcd-celda vp-lcd-pos" aria-label={pulso ? `Compás ${partes[0]}, tiempo ${partes[1]}` : `Tiempo ${texto}`}>
+      <div
+        className="vp-lcd-celda vp-lcd-pos"
+        aria-label={pulso ? `Compás ${partes[0]}, tiempo ${partes[1]}; ${minutos} de ${total}` : `Tiempo ${texto} de ${total}`}
+        title={pulso ? "Compás · tiempo · división · tic" : undefined}
+      >
         <b className={pulso ? "compases" : ""}>
           {pulso
             ? partes.map((x, i) => (
@@ -380,7 +390,7 @@ function Pantalla({
               ))
             : texto}
         </b>
-        <small>{pulso ? "compás · tiempo · división · tic" : "minutos : segundos"}</small>
+        <small className="vp-lcd-dura">{pulso ? `${minutos} de ${total}` : `de ${total}`}</small>
       </div>
       {pulso || buscandoPulso !== "no" ? (
         <div className="vp-lcd-celda">
@@ -4459,7 +4469,7 @@ export default function VistaPistas({
             )}
           </button>
         </div>
-        <Pantalla posicion={posicion} pulso={pulso} buscandoPulso={buscandoPulso} onBuscarPulso={onBuscarPulso} tono={tono} leyendoTono={leyendoTono} onTono={leerTono} notacion={notacion} />
+        <Pantalla posicion={posicion} duracion={duracion} pulso={pulso} buscandoPulso={buscandoPulso} onBuscarPulso={onBuscarPulso} tono={tono} leyendoTono={leyendoTono} onTono={leerTono} notacion={notacion} />
         <div className="vp-mandos">
           {deshacer > 0 && (
             <button

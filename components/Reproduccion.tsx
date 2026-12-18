@@ -2528,6 +2528,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       esperaTocar,
       posicion,
       duracion: cancion.duracion,
+      // (lo que dura lo que suena: más que la canción si una toma o un clip acaba después)
+      largo: largoConClips(cancion.frames, clipsPistas, tomasCancion) / FRECUENCIA,
       onda,
       desde,
       hasta,

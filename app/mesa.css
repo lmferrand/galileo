@@ -602,6 +602,13 @@ html.con-mesa body::before {
   color: #b9d0ee;
   pointer-events: none;
 }
+.pc-ahora {
+  flex: none;
+  white-space: nowrap;
+}
+.pc-de {
+  opacity: 0.6;
+}
 .pc-ayuda {
   overflow: hidden;
   white-space: nowrap;

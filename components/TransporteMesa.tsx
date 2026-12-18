@@ -20,6 +20,8 @@ export interface Transporte {
   /** Por dónde va la canción: fuera de React, para no repintar la Mesa entera en cada cambio */
   posicion: Posicion;
   duracion: number;
+  /** Lo que dura todo lo que suena (si una toma acaba después de la canción, más que `duracion`) */
+  largo?: number;
   /** La onda de la canción (0–1 por trozo), para dibujarla en la pantalla */
   onda: Float32Array | null;
   desde: number | null;
@@ -222,8 +224,9 @@ export default function TransporteMesa({
         onKeyDown={teclaBarra}
       >
         <div className="pc-tiempos" aria-hidden="true">
-          <span>
+          <span className="pc-ahora">
             <Ahora posicion={t.posicion} />
+            <span className="pc-de"> / {formatoTiempo(Math.max(t.duracion, t.largo ?? 0))}</span>
           </span>
           {aviso ? (
             <span className="pc-ayuda pc-aviso">{aviso}</span>
@@ -236,7 +239,6 @@ export default function TransporteMesa({
           ) : (
             <span className="pc-ayuda">Arrastra para elegir un trozo</span>
           )}
-          <span>{formatoTiempo(t.duracion)}</span>
         </div>
         <div className="pc-onda">
           {N > 0 ? (
