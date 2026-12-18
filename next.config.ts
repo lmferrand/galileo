@@ -37,8 +37,9 @@ const CSP = [
   "font-src 'self' data:",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
-  "frame-src 'none'",
-  "frame-ancestors 'none'",
+  // (solo la propia app: la Mesa tumbada a mano va en un marco de /mesa/tumbada)
+  "frame-src 'self'",
+  "frame-ancestors 'self'",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -49,7 +50,7 @@ const CSP = [
 const SEGURIDAD = [
   { key: "Content-Security-Policy", value: CSP },
   // (nadie puede meter Galileo dentro de otra web para engañar con clics)
-  { key: "X-Frame-Options", value: "DENY" },
+  { key: "X-Frame-Options", value: "SAMEORIGIN" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   // (al ir a otro sitio no se le dice qué página de Galileo tenías abierta: ni ids de proyectos ni enlaces de invitación)
   { key: "Referrer-Policy", value: "no-referrer" },
@@ -73,6 +74,10 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   // Aislamiento entre orígenes: sin él el navegador no deja usar varios
   // núcleos del procesador (SharedArrayBuffer) para separar las pistas.
+  // «Pistas» pasó a llamarse «Estudio» (18-dic-2026): los enlaces viejos (/pistas?proyecto=…) siguen valiendo
+  async redirects() {
+    return [{ source: "/pistas", destination: "/estudio", permanent: false }];
+  },
   async headers() {
     return [
       {

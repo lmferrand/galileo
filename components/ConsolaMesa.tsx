@@ -2482,7 +2482,7 @@ export default function ConsolaMesa({
                     </p>
                   )}
                   <p className="toma-ayuda">
-                    Se guardan con la canción y suenan desde su sitio (también en Pistas y al exportar la mezcla). Si grabas otra vez la misma parte, la nueva queda como la buena (★) y la de antes
+                    Se guardan con la canción y suenan desde su sitio (también en la vista de pistas y al exportar la mezcla). Si grabas otra vez la misma parte, la nueva queda como la buena (★) y la de antes
                     aparte, sin borrarse: «Escuchar» la pone a sonar y «★ Que sea la buena» la deja. Con «Otra capa encima» suenan todas (una voz, luego una guitarra…); «Que suene también» hace lo
                     mismo con una apartada. Con un trozo repitiéndose (Bucle), REC graba una toma en cada vuelta. Suenan {pistas.tomas.tope} a la vez como mucho y se guardan {MAX_TOMAS_GUARDADAS}.
                     Llevan los efectos con que las grabaste. Si una se oye tarde, «◀ Antes»; si se adelanta, «Después ▶» (de 10 en 10 ms, con la canción sonando). Toca su nombre para cambiarlo.

@@ -247,7 +247,7 @@ function Nuevo({
       </label>
       <p className="proyectos-sub">La canción base</p>
       {elegibles.length === 0 ? (
-        <p className="nube-texto suave">Primero añade una canción en Pistas: será la base sobre la que grabe cada uno.</p>
+        <p className="nube-texto suave">Primero añade una canción en el Estudio: será la base sobre la que grabe cada uno.</p>
       ) : (
         <ul className="proyectos-canciones" role="radiogroup" aria-label="La canción base">
           {elegibles.map((c) => (

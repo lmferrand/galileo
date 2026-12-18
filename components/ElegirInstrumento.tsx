@@ -1,6 +1,7 @@
 "use client";
 
-// Al abrir la app: el estudio entero y «¿Qué vas a afinar?». Tocas un
+// La primera vez: el estudio entero y «¿Qué instrumento tocas?» (Galileo se abre luego siempre con él;
+// el piano, la voz y la batería van al Estudio). Desde el afinador, «Instrumentos»: «¿Qué vas a afinar?». Tocas un
 // instrumento, la vista se acerca a él y se funde con el afinador, donde su
 // clavijero sube a primer plano (lo hace Afinador). Las medidas van en píxeles
 // de cada foto (vertical para el móvil, horizontal para PC e iPad tumbado). La foto
@@ -14,6 +15,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { InstrumentoId } from "@/lib/instrumentos";
+import type { MiInstrumento, OtroInstrumento } from "@/lib/miInstrumento";
 import { precargarSonidos } from "@/lib/sonidos";
 import { useHorizontal } from "@/lib/horizontal";
 
@@ -28,9 +30,12 @@ interface Opcion {
   pronto?: boolean;
 }
 
-/** Lo que se puede tocar pero aún no tiene afinador: sale «Próximamente». */
+/**
+ * Lo que se puede tocar pero aún no tiene afinador. La primera vez (al elegir tu instrumento) se elige
+ * igual y Galileo te abre el Estudio; después, al cambiar de instrumento, sale «Próximamente».
+ */
 interface Proximo {
-  id: string;
+  id: OtroInstrumento;
   nombre: string;
   cx: number;
   cy: number;
@@ -60,6 +65,7 @@ const VERTICAL: Foto = {
   proximos: [
     { id: "piano", nombre: "Piano", cx: 252, cy: 842, rx: 74, ry: 66 },
     { id: "microfono", nombre: "Micrófono", cx: 303, cy: 905, rx: 20, ry: 195 },
+    { id: "bateria", nombre: "Batería", cx: 515, cy: 935, rx: 150, ry: 120 },
   ],
 };
 
@@ -76,18 +82,23 @@ const HORIZONTAL: Foto = {
   proximos: [
     { id: "piano", nombre: "Piano", cx: 430, cy: 520, rx: 115, ry: 80 },
     { id: "microfono", nombre: "Micrófono", cx: 474, cy: 600, rx: 26, ry: 320 },
+    { id: "bateria", nombre: "Batería", cx: 860, cy: 660, rx: 250, ry: 215 },
   ],
 };
 
 interface Props {
   /** La que se ha tocado: se acerca a ella mientras la pantalla se va. */
-  saliendo: InstrumentoId | null;
+  saliendo: MiInstrumento | null;
   /** Al volver desde el afinador: empieza cerca de ese instrumento y se aleja hasta el estudio entero. */
   volviendoDe?: InstrumentoId | null;
+  /** La primera vez: eliges tu instrumento (también el piano, la voz o la batería, que van al Estudio) */
+  primeraVez?: boolean;
   onElegir: (id: InstrumentoId) => void;
+  /** La primera vez, el piano, el micrófono o la batería */
+  onElegirOtro?: (id: OtroInstrumento) => void;
 }
 
-export default function ElegirInstrumento({ saliendo, volviendoDe = null, onElegir }: Props) {
+export default function ElegirInstrumento({ saliendo, volviendoDe = null, primeraVez = false, onElegir, onElegirOtro }: Props) {
   // Los sonidos de cada instrumento, listos para cuando lo toques
   useEffect(() => precargarSonidos(), []);
   // Hasta saber si la pantalla es apaisada no se pinta ninguna foto (así no se descarga la que no toca).
@@ -128,7 +139,7 @@ export default function ElegirInstrumento({ saliendo, volviendoDe = null, onEleg
   }, [aviso]);
   const avisar = (id: string) => setAviso((a) => ({ id, vez: (a?.vez ?? 0) + 1 }));
   const destino = saliendo ?? (acercada ? volviendoDe : null);
-  const elegida = foto.opciones.find((o) => o.id === destino);
+  const elegida = foto.opciones.find((o) => o.id === destino) ?? foto.proximos.find((o) => o.id === destino);
 
   // La foto entera dentro de la pantalla (como «contain») y, al elegir, el instrumento al centro y más cerca.
   const listo = horizontal !== null && tam !== null;
@@ -176,26 +187,49 @@ export default function ElegirInstrumento({ saliendo, volviendoDe = null, onEleg
                 </radialGradient>
               </defs>
               {/* Primero lo que aún no se puede afinar: los instrumentos quedan encima si se tocan los bordes */}
-              {foto.proximos.map((p) => (
-                <ellipse
-                  key={p.id}
-                  cx={p.cx}
-                  cy={p.cy}
-                  rx={p.rx}
-                  ry={p.ry}
-                  className="elegir-toque elegir-proximo"
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`${p.nombre}: próximamente`}
-                  onClick={() => !saliendo && avisar(p.id)}
-                  onKeyDown={(ev) => {
-                    if (ev.key === "Enter" || ev.key === " ") {
-                      ev.preventDefault();
-                      avisar(p.id);
-                    }
-                  }}
-                />
-              ))}
+              {foto.proximos.map((p) =>
+                primeraVez ? (
+                  <g key={p.id} className="elegir-opcion">
+                    <ellipse cx={p.cx} cy={p.cy} rx={p.rx * 1.5} ry={p.ry * 1.15} fill="url(#elegir-halo)" className="elegir-halo" />
+                    <ellipse
+                      cx={p.cx}
+                      cy={p.cy}
+                      rx={p.rx}
+                      ry={p.ry}
+                      className="elegir-toque"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Toco ${p.id === "microfono" ? "con la voz" : p.id === "bateria" ? "la batería" : "el piano"}`}
+                      onClick={() => !saliendo && onElegirOtro?.(p.id)}
+                      onKeyDown={(ev) => {
+                        if ((ev.key === "Enter" || ev.key === " ") && !saliendo) {
+                          ev.preventDefault();
+                          onElegirOtro?.(p.id);
+                        }
+                      }}
+                    />
+                  </g>
+                ) : (
+                  <ellipse
+                    key={p.id}
+                    cx={p.cx}
+                    cy={p.cy}
+                    rx={p.rx}
+                    ry={p.ry}
+                    className="elegir-toque elegir-proximo"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${p.nombre}: próximamente`}
+                    onClick={() => !saliendo && avisar(p.id)}
+                    onKeyDown={(ev) => {
+                      if (ev.key === "Enter" || ev.key === " ") {
+                        ev.preventDefault();
+                        avisar(p.id);
+                      }
+                    }}
+                  />
+                ),
+              )}
               {foto.opciones.map((o) => (
                 <g key={o.id} className={`elegir-opcion ${o.pronto ? "pronto" : ""}`}>
                   {!o.pronto && <ellipse cx={o.cx} cy={o.cy} rx={o.rx * 1.5} ry={o.ry * 1.15} fill="url(#elegir-halo)" className="elegir-halo" />}
@@ -245,8 +279,8 @@ export default function ElegirInstrumento({ saliendo, volviendoDe = null, onEleg
       })()}
 
       <div className="elegir-texto">
-        <h1 id="elegir-titulo">¿Qué vas a afinar?</h1>
-        <p>Toca el instrumento.</p>
+        <h1 id="elegir-titulo">{primeraVez ? "¿Qué instrumento tocas?" : "¿Qué vas a afinar?"}</h1>
+        <p>{primeraVez ? "Tócalo en la foto: Galileo se abrirá siempre con él." : "Toca el instrumento."}</p>
       </div>
     </div>
   );

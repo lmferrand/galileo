@@ -11,7 +11,6 @@ import Ajustes from "./Ajustes";
 import Navegacion from "./Navegacion";
 import FondoEstudio, { pedirPermisoMovimiento } from "./FondoEstudio";
 import ElegirInstrumento from "./ElegirInstrumento";
-import Portada from "./Portada";
 import BarraAbajo from "./BarraAbajo";
 import MetronomoPanel from "./MetronomoPanel";
 import Grabadora from "./Grabadora";
@@ -20,7 +19,9 @@ import Equipo from "./Equipo";
 import { leerAjusteRetraso, Looper, type EstadoLooper, type ModoLooper } from "@/lib/looper";
 import { guardarAjustesMetronomo, leerAjustesMetronomo, Metronomo, type AjustesMetronomo, type Compas } from "@/lib/metronomo";
 import { afinacionesDe, estandarDe, familiaDe, ESTANDAR, type Afinacion } from "@/lib/afinaciones";
-import { enLetra, INSTRUMENTOS, instrumentoDe, marcarElegido, yaSeEligio, type InstrumentoId, marcarPortada, yaSeVioPortada } from "@/lib/instrumentos";
+import { enLetra, INSTRUMENTOS, instrumentoDe, marcarElegido, yaSeEligio, type InstrumentoId } from "@/lib/instrumentos";
+import { abiertaPorElInicio, esOtro, guardarMiInstrumento, leerMiInstrumento, type OtroInstrumento } from "@/lib/miInstrumento";
+import { consejoPermisoMicro } from "@/lib/permisoMicro";
 import { sonarInstrumento } from "@/lib/sonidos";
 import { instrumentoDelFondo, sitioDelFondo, type DelFondo } from "@/lib/fondoInstrumentos";
 import { useHorizontal } from "@/lib/horizontal";
@@ -79,13 +80,14 @@ export default function Afinador() {
   const [celebrando, setCelebrando] = useState(false);
   const [tonoEn, setTonoEn] = useState<number | null>(null);
   // Pantalla de elegir instrumento: visible, yéndose (con la transición) o quitada.
-  // «volviendo»: has tocado «Estudio» y la vista se aleja de tu instrumento hasta el estudio.
-  const [eleccion, setEleccion] = useState<{ fase: "si" | "saliendo" | "volviendo" | "no"; id: InstrumentoId | null }>(() => ({
-    fase: yaSeEligio() ? "no" : "si",
+  // «volviendo»: has tocado «Instrumentos» y la vista se aleja de tu instrumento hasta el estudio.
+  // «espera»: al abrir la app, hasta saber si este músico ya eligió su instrumento (no se pinta nada).
+  const [eleccion, setEleccion] = useState<{ fase: "espera" | "si" | "saliendo" | "volviendo" | "no"; id: InstrumentoId | OtroInstrumento | null }>(() => ({
+    fase: yaSeEligio() ? "no" : "espera",
     id: null,
   }));
-  // Portada con el logo al abrir la app (4 s), encima de la pantalla de elegir.
-  const [portada, setPortada] = useState(() => !yaSeVioPortada() && !yaSeEligio());
+  // La primera vez de este músico: elige SU instrumento (Galileo se abre siempre con él)
+  const [primeraVez, setPrimeraVez] = useState(false);
   const [subeLaPala, setSubeLaPala] = useState<boolean | "cambio">(false);
   // Has tocado un instrumento del fondo: la pala que hay se está yendo y viene la suya
   const [cambiandoA, setCambiandoA] = useState<InstrumentoId | null>(null);
@@ -115,7 +117,26 @@ export default function Afinador() {
   // repinta todo el afinador (era parte del tirón al volver).
   useEffect(() => {
     const igual = <T,>(antes: T, ahora: T) => (JSON.stringify(antes) === JSON.stringify(ahora) ? antes : ahora);
-    setPrefs((p) => igual(p, leerPreferencias()));
+    let leidas = leerPreferencias();
+    // Al abrir la app: con el instrumento de este músico; si aún no lo ha elegido, se lo preguntamos.
+    // El piano, la voz y la batería no se afinan: a quien los toca, Galileo le abre el Estudio.
+    if (!yaSeEligio()) {
+      const mio = leerMiInstrumento();
+      if (mio === null) {
+        setPrimeraVez(true);
+        setEleccion({ fase: "si", id: null });
+      } else {
+        marcarElegido();
+        if (esOtro(mio)) {
+          if (abiertaPorElInicio()) router.replace("/estudio");
+        } else if (leidas.instrumento !== mio) {
+          leidas = { ...leidas, instrumento: mio };
+          guardarPreferencias(leidas);
+        }
+        setEleccion({ fase: "no", id: null });
+      }
+    }
+    setPrefs((p) => igual(p, leidas));
     setMetro((m) => igual(m, leerAjustesMetronomo()));
     setListo(true);
     return () => {
@@ -124,6 +145,7 @@ export default function Afinador() {
       looperRef.current?.cerrar();
       looperRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo al montar (router no cambia)
   }, []);
 
   usePestanaVisible("afinar");
@@ -221,12 +243,24 @@ export default function Afinador() {
   const elegirAlEntrar = (id: InstrumentoId) => {
     sonarInstrumento(id);
     marcarElegido();
+    if (primeraVez) {
+      guardarMiInstrumento(id);
+      setPrimeraVez(false);
+    }
     pedirPermisoMovimiento();
     cambiarInstrumento(id);
     setSubeLaPala(true);
     setEleccion({ fase: "saliendo", id });
     temporizadores.current.push(setTimeout(() => setEleccion({ fase: "no", id: null }), MS_TRANSICION));
     temporizadores.current.push(setTimeout(() => setSubeLaPala(false), MS_TRANSICION + 900));
+  };
+
+  // La primera vez, el piano, la voz o la batería: la vista se acerca a él y se abre el Estudio
+  const elegirOtroAlEntrar = (id: OtroInstrumento) => {
+    marcarElegido();
+    guardarMiInstrumento(id);
+    setEleccion({ fase: "saliendo", id });
+    temporizadores.current.push(setTimeout(() => router.push("/estudio"), MS_TRANSICION - 150));
   };
 
   const cambiarInstrumento = (id: InstrumentoId) => {
@@ -256,7 +290,7 @@ export default function Afinador() {
   };
   /** Lo que hay bajo el dedo (o el ratón), si lo que se toca es el fondo: un instrumento o el ampli */
   const delFondo = (e: React.MouseEvent<HTMLElement>): DelFondo | null => {
-    if (!listo || !instrumento.fondo || eleccion.fase !== "no" || portada || cambiandoA || equipo !== "no") return null;
+    if (!listo || !instrumento.fondo || eleccion.fase !== "no" || cambiandoA || equipo !== "no") return null;
     if ((e.target as Element).closest(NO_ES_FONDO)) return null;
     const fondo = e.currentTarget.querySelector<HTMLElement>(".fondo-estudio");
     if (!fondo) return null;
@@ -296,7 +330,7 @@ export default function Afinador() {
     const [w, h] = tamano.split(" ").map(Number);
     return w && h ? sitioDelFondo(instrumento.id, "ampli", { w, h }) : null;
   }, [tamano, instrumento.id]);
-  const ampliALaVista = listo && !!instrumento.fondo && eleccion.fase === "no" && !portada && !cambiandoA && equipo === "no";
+  const ampliALaVista = listo && !!instrumento.fondo && eleccion.fase === "no" && !cambiandoA && equipo === "no";
   // Con ratón: la mano sobre los instrumentos que se pueden coger
   const alMoverRaton = (e: React.MouseEvent<HTMLElement>) => {
     const cursor = delFondo(e) ? "pointer" : "";
@@ -436,8 +470,8 @@ export default function Afinador() {
     };
   }, [pedirBloqueo]);
 
-  // ---------- Volver al estudio a elegir otro instrumento ----------
-  const volverAlEstudio = () => {
+  // ---------- Volver a la foto del estudio a elegir otro instrumento ----------
+  const elegirOtroInstrumento = () => {
     parar();
     setHoja(null);
     setEleccion({ fase: "volviendo", id: instrumento.id });
@@ -483,7 +517,7 @@ export default function Afinador() {
   let detalle = "";
   if (estado === "pidiendo") {
     principal = "Permite el micrófono";
-    detalle = `Solo lo usamos para oír ${instrumento.tuyo}. No se graba nada.`;
+    detalle = `Solo lo usamos para oír ${instrumento.tuyo}. No se graba nada. ${consejoPermisoMicro()}`;
   } else if (estado === "denegado") {
     principal = "No hay permiso para el micrófono";
     detalle = "En el iPhone: Ajustes, Safari, Micrófono, y permite esta página. Luego vuelve a tocar el botón.";
@@ -572,19 +606,13 @@ export default function Afinador() {
     >
       {/* (al tocar un instrumento del fondo, su foto se pone ya: se va de su soporte) */}
       {listo && instrumento.fondo && <FondoEstudio foto={enFondo.fondo ?? instrumento.fondo} fotoHorizontal={enFondo.fondoHorizontal} vertical velo={false} />}
-      {portada && (
-        <Portada
-          onFin={() => {
-            marcarPortada();
-            setPortada(false);
-          }}
-        />
-      )}
-      {eleccion.fase !== "no" && (
+      {eleccion.fase !== "no" && eleccion.fase !== "espera" && (
         <ElegirInstrumento
           saliendo={eleccion.fase === "saliendo" ? eleccion.id : null}
-          volviendoDe={eleccion.fase === "volviendo" ? eleccion.id : null}
+          volviendoDe={eleccion.fase === "volviendo" && eleccion.id && !esOtro(eleccion.id) ? eleccion.id : null}
+          primeraVez={primeraVez}
           onElegir={elegirAlEntrar}
+          onElegirOtro={elegirOtroAlEntrar}
         />
       )}
       <header className="cabecera">
@@ -681,7 +709,7 @@ export default function Afinador() {
         <div className="zona-pala">
           <div className="pala-marco">
             {/* Hasta saber qué instrumento tienes elegido no se pinta ninguna pala */}
-            {listo && eleccion.fase !== "si" && equipo !== "si" && (
+            {listo && eleccion.fase !== "si" && eleccion.fase !== "espera" && !(eleccion.id && esOtro(eleccion.id)) && equipo !== "si" && (
               <Pala
                 key={instrumento.id}
                 sube={subeLaPala}
@@ -736,8 +764,7 @@ export default function Afinador() {
 
       {eleccion.fase === "no" && (
         <BarraAbajo
-          onEstudio={volverAlEstudio}
-          onMesa={() => router.push("/mesa")}
+          onInstrumentos={elegirOtroInstrumento}
           onAmpli={equipoDe ? abrirEquipo : undefined}
           onMetronomo={() => setHoja("metronomo")}
           onLooper={abrirLooper}

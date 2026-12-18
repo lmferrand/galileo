@@ -1,14 +1,13 @@
 "use client";
 
-// Barra de abajo del afinador: volver al estudio, la Mesa, el ampli de la guitarra (con la
-// eléctrica y la acústica; el bajo no tiene), el metrónomo, el looper y grabarte. Ocupa el borde
+// Barra de abajo del afinador: elegir otro instrumento (en la foto del estudio), el ampli de la guitarra
+// (con la eléctrica y la acústica; el bajo no tiene), el metrónomo, el looper y grabarte. La Mesa está
+// dentro del Estudio (pestaña de arriba). Ocupa el borde
 // de abajo de la pantalla (también el hueco que deja el iPhone en modo app).
 
-import { useEstadoMesa } from "@/lib/mesa/usarMesa";
-
 interface Props {
-  onEstudio: () => void;
-  onMesa: () => void;
+  /** Volver a la foto del estudio para elegir otro instrumento */
+  onInstrumentos: () => void;
   /** Abre el ampli y la pedalera de la guitarra. Sin él (el bajo), el botón no sale. */
   onAmpli?: () => void;
   onMetronomo: () => void;
@@ -21,17 +20,12 @@ interface Props {
   golpe: number;
 }
 
-export default function BarraAbajo({ onEstudio, onMesa, onAmpli, onMetronomo, onLooper, onGrabar, looperActivo, metronomoSonando, golpe }: Props) {
-  const mesaEncendida = useEstadoMesa() === "encendida";
+export default function BarraAbajo({ onInstrumentos, onAmpli, onMetronomo, onLooper, onGrabar, looperActivo, metronomoSonando, golpe }: Props) {
   return (
     <nav className={`barra-abajo${onAmpli ? " seis" : ""}`} aria-label="Herramientas">
-      <button type="button" onClick={onEstudio} aria-label="Volver al estudio para elegir otro instrumento">
+      <button type="button" onClick={onInstrumentos} aria-label="Elegir otro instrumento">
         <IconoEstudio />
-        <span>Estudio</span>
-      </button>
-      <button type="button" onClick={onMesa} className={mesaEncendida ? "activo" : ""} aria-label={mesaEncendida ? "Mesa, encendida" : "Mesa"}>
-        <IconoMesa />
-        <span>Mesa</span>
+        <span>Instrumentos</span>
       </button>
       {onAmpli && (
         <button type="button" onClick={onAmpli} aria-label="Amplificador y pedalera">
@@ -67,18 +61,6 @@ function IconoAmpli() {
       <path d="M3.5 9h17" />
       <path d="M7 6.8h.01M10 6.8h.01M13 6.8h.01" strokeWidth="2.2" />
       <circle cx="12" cy="14.2" r="3.1" />
-    </svg>
-  );
-}
-
-/** Tres faders de mesa de mezclas, cada uno a una altura. */
-function IconoMesa() {
-  return (
-    <svg className="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-      <path d="M6 4v16M12 4v16M18 4v16" opacity="0.55" />
-      <rect x="3.6" y="12.5" width="4.8" height="3.4" rx="1" fill="currentColor" stroke="none" />
-      <rect x="9.6" y="6.5" width="4.8" height="3.4" rx="1" fill="currentColor" stroke="none" />
-      <rect x="15.6" y="10" width="4.8" height="3.4" rx="1" fill="currentColor" stroke="none" />
     </svg>
   );
 }

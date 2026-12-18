@@ -158,7 +158,7 @@ export default function PanelProyecto({ proyecto }: { proyecto: VistaProyecto })
           ))}
         </ul>
       )}
-      {cosas && cosas.tomas.length > 0 && <p className="pp-vacio">Suenan con la canción en la Mesa y en Pistas, cada una en su sitio.</p>}
+      {cosas && cosas.tomas.length > 0 && <p className="pp-vacio">Suenan con la canción en la Mesa y en la vista de pistas, cada una en su sitio.</p>}
 
       <h3 className="proyectos-sub">Partituras</h3>
       {cosas && cosas.partituras.length === 0 && <p className="pp-vacio">Sube la partitura o la letra de tu parte: un PDF o una foto.</p>}

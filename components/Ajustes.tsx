@@ -5,6 +5,7 @@ import type { Notacion } from "@/lib/notas";
 import { guardarEntrada, leerEntrada, listarEntradas, pedirAudio, type Entrada } from "@/lib/entrada";
 import { antesDelMicro } from "@/lib/sesionAudio";
 import { InterruptorLupa } from "./LupaMandos";
+import { guardarMiInstrumento, leerMiInstrumento, MIS_INSTRUMENTOS, type MiInstrumento } from "@/lib/miInstrumento";
 
 interface Props {
   la4: number;
@@ -61,6 +62,8 @@ export default function Ajustes({ la4, notacion, onLa4, onNotacion, onEntrada }:
 
   return (
     <div className="ajustes">
+      <TuInstrumento />
+
       <section>
         <h3>Entrada de sonido</h3>
         <p className="ajustes-ayuda">
@@ -135,5 +138,37 @@ export default function Ajustes({ la4, notacion, onLa4, onNotacion, onEntrada }:
       </section>
       {medidas && <p className="ajustes-medidas">Medidas de la pantalla: {medidas}</p>}
     </div>
+  );
+}
+
+/** Con qué abre Galileo: lo eligió el músico la primera vez; aquí se cambia (también en su cuenta). */
+function TuInstrumento() {
+  const [mio, setMio] = useState<MiInstrumento | "">("");
+  useEffect(() => {
+    // (se lee del aparato después de hidratar)
+    setMio(leerMiInstrumento() ?? "");
+  }, []);
+  return (
+    <section>
+      <h3>Tu instrumento</h3>
+      <p className="ajustes-ayuda">Galileo se abre con él. Con el piano, la voz o la batería se abre en el Estudio.</p>
+      <select
+        className="ajustes-entrada"
+        value={mio}
+        onChange={(e) => {
+          const id = e.target.value as MiInstrumento;
+          setMio(id);
+          guardarMiInstrumento(id);
+        }}
+        aria-label="Tu instrumento"
+      >
+        {mio === "" && <option value="">Sin elegir</option>}
+        {MIS_INSTRUMENTOS.map((i) => (
+          <option key={i.id} value={i.id}>
+            {i.nombre}
+          </option>
+        ))}
+      </select>
+    </section>
   );
 }

@@ -2,8 +2,12 @@
 
 import Link from "next/link";
 
-/** Logo y pestañas «Afinar» / «Pistas» / «Aprender» / «Mesa» de la cabecera. */
-export default function Navegacion({ actual }: { actual: "afinar" | "pistas" | "aprender" | "mesa"; sobreOscuro?: boolean }) {
+/**
+ * Logo y pestañas «Afinar» / «Estudio» / «Aprender» de la cabecera. La Mesa está dentro del Estudio:
+ * en ella (y en la vista de pistas) la pestaña marcada es «Estudio».
+ */
+export default function Navegacion({ actual }: { actual: "afinar" | "estudio" | "pistas" | "aprender" | "mesa"; sobreOscuro?: boolean }) {
+  const enEstudio = actual === "estudio" || actual === "pistas" || actual === "mesa";
   return (
     <div className="navegacion">
       <Link href="/" className="marca" aria-label="Galileo, inicio">
@@ -15,14 +19,11 @@ export default function Navegacion({ actual }: { actual: "afinar" | "pistas" | "
         <Link href="/" aria-current={actual === "afinar" ? "page" : undefined}>
           Afinar
         </Link>
-        <Link href="/pistas" aria-current={actual === "pistas" ? "page" : undefined}>
-          Pistas
+        <Link href="/estudio" aria-current={enEstudio ? "page" : undefined}>
+          Estudio
         </Link>
         <Link href="/aprender" aria-current={actual === "aprender" ? "page" : undefined}>
           Aprender
-        </Link>
-        <Link href="/mesa" aria-current={actual === "mesa" ? "page" : undefined}>
-          Mesa
         </Link>
       </nav>
     </div>

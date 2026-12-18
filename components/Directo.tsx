@@ -262,7 +262,7 @@ export default function Directo({ repertorio, canciones, onSalir }: Props) {
         </p>
         {ajustes.ruta !== "no" && (
           <p className={`directo-pulso${pulso ? "" : " falta"}`}>
-            {pulso ? `${Math.round(pulso.bpm)} BPM${ajustes.ruta === "cascos" ? ", click en tus cascos" : ""}` : "Sin click: saca su pulso en Pistas"}
+            {pulso ? `${Math.round(pulso.bpm)} BPM${ajustes.ruta === "cascos" ? ", click en tus cascos" : ""}` : "Sin click: saca su pulso en el Estudio"}
           </p>
         )}
         <div className="directo-barra" aria-hidden="true">
@@ -336,7 +336,7 @@ export default function Directo({ repertorio, canciones, onSalir }: Props) {
                   </span>
                   <span>Cuenta de entrada: un compás de click antes de que entre la canción</span>
                 </button>
-                {!pulso && <p className="directo-ayuda">Esta canción aún no tiene su pulso: en Pistas, ábrela y toca «Sacar el pulso de la batería».</p>}
+                {!pulso && <p className="directo-ayuda">Esta canción aún no tiene su pulso: en el Estudio, ábrela y toca «Sacar el pulso de la batería».</p>}
               </>
             )}
             <button type="button" className="boton-principal" onClick={() => setVerClick(false)}>

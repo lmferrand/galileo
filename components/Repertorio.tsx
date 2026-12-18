@@ -83,7 +83,7 @@ export default function Repertorio({ canciones, onDirecto }: Props) {
 
         <h3>Añadir</h3>
         {canciones.filter((c) => !enEdicion.canciones.includes(c.id)).length === 0 ? (
-          <p className="practica-ayuda">{canciones.length === 0 ? "Primero separa o añade canciones en Pistas." : "Ya están todas tus canciones."}</p>
+          <p className="practica-ayuda">{canciones.length === 0 ? "Primero separa o añade canciones en el Estudio." : "Ya están todas tus canciones."}</p>
         ) : (
           <div className="repertorio-anadir">
             {canciones

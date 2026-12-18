@@ -2802,7 +2802,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
 
       <div className="reproductor-arriba" ref={arriba}>
         <header className="cabecera">
-          <Navegacion actual="pistas" sobreOscuro />
+          <Navegacion actual="estudio" sobreOscuro />
         </header>
 
         <button type="button" className="volver" onClick={onVolver}>

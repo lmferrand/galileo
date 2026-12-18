@@ -64,7 +64,7 @@ export default function Pistas() {
   const entrada = useRef<HTMLInputElement>(null);
   // Hoja abierta: la nube o la ayuda (antes eran una tarjeta y párrafos en la pantalla)
   const [hoja, setHoja] = useState<"nube" | "ayuda" | "tocar" | "repertorio" | "proyectos" | null>(null);
-  // Al volver de aceptar una invitación (/pistas?proyecto=…): se abre ese proyecto
+  // Al volver de aceptar una invitación (/estudio?proyecto=…): se abre ese proyecto
   const [proyectoAlEntrar, setProyectoAlEntrar] = useState<string | null>(null);
   useEffect(() => {
     const pid = new URLSearchParams(location.search).get("proyecto");
@@ -349,7 +349,7 @@ export default function Pistas() {
       {/* La foto nítida del estudio (la «-fondo» era una copia desenfocada y se veía opaca) */}
       <FondoEstudio foto="/estudio/pistas-3.webp" fotoHorizontal="/estudio/completo-h3.webp" vertical />
       <header className="cabecera">
-        <Navegacion actual="pistas" />
+        <Navegacion actual="estudio" />
       </header>
 
       <section className="pistas-intro">

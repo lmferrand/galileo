@@ -5,6 +5,8 @@
 // (El reproductor de canciones y la Mesa ya lo hacían por su cuenta: lib/pistas/reproductor, lib/mesa/mesa.)
 // Hecho según lo que documenta WebKit; sin comprobar en un iPhone de verdad (21-nov-2026).
 
+import { apuntarMicroDado } from "./permisoMicro";
+
 type Sesion = { type: string };
 
 const sesion = (): Sesion | null => (typeof navigator === "undefined" ? null : ((navigator as Navigator & { audioSession?: Sesion }).audioSession ?? null));
@@ -32,7 +34,9 @@ export function antesDelMicro() {
 
 /** Un micro recién abierto */
 export function apuntarMicro(flujo: MediaStream | null) {
-  if (flujo) micros.add(flujo);
+  if (!flujo) return;
+  micros.add(flujo);
+  apuntarMicroDado();
 }
 
 /**

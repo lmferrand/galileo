@@ -32,7 +32,7 @@ const AUDIO = [
 const esDeAudio = (ruta) => /^\/[^/]+\.(worklet|worker)\.js$/.test(ruta) || ruta.startsWith("/lamejs/");
 
 // Las pantallas, por si la lista no llega (la buena viene en /precarga.json)
-const PAGINAS = ["/", "/pistas", "/aprender", "/mesa"];
+const PAGINAS = ["/", "/estudio", "/aprender", "/mesa"];
 // Cuánto se espera a la red antes de tirar de la copia guardada
 const ESPERA = 3000;
 // Cuántos archivos se bajan a la vez al guardar la app (para no ahogar una conexión floja)

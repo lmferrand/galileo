@@ -40,7 +40,7 @@ export default function Invitacion() {
   }, []);
 
   const irAlProyecto = (pid: string) => {
-    location.href = `/pistas?proyecto=${pid}`;
+    location.href = `/estudio?proyecto=${pid}`;
   };
 
   const aceptar = async () => {
@@ -81,8 +81,8 @@ export default function Invitacion() {
         ) : info.usada && !correoSesion ? (
           <>
             <p className="nube-titulo">Esta invitación ya se ha usado</p>
-            <p className="nube-texto">Si eres tú quien la usó, entra en Galileo con tu cuenta y abre «Proyectos» en Pistas. Si no, pide otra a {info.de}.</p>
-            <a className="boton-secundario ancho" href="/pistas">
+            <p className="nube-texto">Si eres tú quien la usó, entra en Galileo con tu cuenta y abre «Proyectos» en el Estudio. Si no, pide otra a {info.de}.</p>
+            <a className="boton-secundario ancho" href="/estudio">
               Ir a Galileo
             </a>
           </>
