@@ -58,9 +58,13 @@ export interface AjustesMesa {
   /**
    * El ampli y la pedalera por los que pasa cada entrada antes de llegar a su canal (lib/ampli): el
    * de la eléctrica, el de la acústica o ninguno (null: la entrada tal cual, para la voz o un teclado).
+   * O «piano»: la entrada es el piano de cola que tocas con un piano USB (lib/piano), en estéreo.
    */
-  equipos: [EquipoId | null, EquipoId | null];
+  equipos: [InstrumentoEntrada | null, InstrumentoEntrada | null];
 }
+
+/** Lo que se enchufa a una entrada: un ampli con su pedalera o el piano de cola */
+export type InstrumentoEntrada = EquipoId | "piano";
 
 /**
  * Las ruedas de la sección general de la mesa, en dB (0 = tal cual): MASTER es el volumen de la
@@ -265,7 +269,7 @@ export function leerAjustesMesa(): AjustesMesa {
     const canales: AjustesMesa["canales"] = [completar(p.canales[0], AJUSTES_INICIALES.canales[0]), completar(p.canales[1], AJUSTES_INICIALES.canales[1])];
     // Desde la versión 3 todo empieza en 0 dB: lo guardado antes se pone a 0 dB una vez (los efectos se quedan)
     const maestros = leerMaestros(p.maestros);
-    const equipo = (v: unknown): EquipoId | null => (v === "electrica" || v === "acustica" ? v : null);
+    const equipo = (v: unknown): InstrumentoEntrada | null => (v === "electrica" || v === "acustica" || v === "piano" ? v : null);
     const equipos: AjustesMesa["equipos"] = Array.isArray(p.equipos) ? [equipo(p.equipos[0]), equipo(p.equipos[1])] : [null, null];
     if ((p.v ?? 1) < 3) return { canales: canales.map(aCero) as AjustesMesa["canales"], general: 1, maestros, equipos };
     return { canales, general, maestros, equipos };

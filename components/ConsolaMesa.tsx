@@ -33,6 +33,7 @@ import {
   leerAjustesPistas,
   type AjustesCanal,
   type AjustesMesa,
+  type InstrumentoEntrada,
 } from "@/lib/mesa/ajustes";
 import { mesa } from "@/lib/mesa/mesa";
 import { duracionToma, nivelarToma, type Toma } from "@/lib/mesa/toma";
@@ -51,7 +52,7 @@ import CarpetasMesa from "./CarpetasMesa";
 import DiscoGalileo, { EstucheMesa, type Caja } from "./DiscoGalileo";
 import { DISCO } from "@/lib/pistas/discoGalileo";
 import Equipo from "./Equipo";
-import type { EquipoId } from "@/lib/ampli/ajustes";
+import PianoMesa from "./PianoMesa";
 import { EVENTO_AJENO, type Ajeno } from "@/lib/mesa/compartida";
 import BucleMesa from "./BucleMesa";
 import { guardarCuentaMesa, leerCuentaMesa, SEGUNDOS_CUENTA } from "@/lib/mesa/cuenta";
@@ -517,13 +518,16 @@ export default function ConsolaMesa({
     cambiar({ ...ajustes, canales });
   };
   // El ampli y la pedalera por los que pasa una entrada antes de su canal (lib/ampli), y su pantalla
-  const ponerEquipo = (i: number, tipo: EquipoId | null) => {
+  const ponerEquipo = (i: number, tipo: InstrumentoEntrada | null) => {
     const equipos = [...ajustes.equipos] as AjustesMesa["equipos"];
     equipos[i] = tipo;
     cambiar({ ...ajustes, equipos });
   };
   const [verEquipo, setVerEquipo] = useState<0 | 1 | null>(null);
   const cerrarEquipo = useCallback(() => setVerEquipo(null), []);
+  // La pantalla del piano de cola de una entrada (components/PianoMesa)
+  const [verPiano, setVerPiano] = useState<0 | 1 | null>(null);
+  const cerrarPiano = useCallback(() => setVerPiano(null), []);
   const cambiarPista = (i: number, f: (c: AjustesCanal) => AjustesCanal) => {
     const lista = [...ajustesPistas];
     lista[i] = f(lista[i]);
@@ -2181,7 +2185,10 @@ export default function ConsolaMesa({
       )}
 
       {disco && canciones && <DiscoGalileo origen={disco} canciones={canciones} onCerrar={alGuardarDisco} />}
-      {verEquipo !== null && ajustes.equipos[verEquipo] && (
+      {verPiano !== null && ajustes.equipos[verPiano] === "piano" && (
+        <PianoMesa entrada={verPiano} encendida={encendida} ocupada={estado === "abriendo"} onEncender={() => void encender()} onCerrar={cerrarPiano} />
+      )}
+      {verEquipo !== null && ajustes.equipos[verEquipo] && ajustes.equipos[verEquipo] !== "piano" && (
         <Equipo
           key={`${verEquipo} ${ajustes.equipos[verEquipo]}`}
           tipo={ajustes.equipos[verEquipo]}
@@ -2537,13 +2544,14 @@ export default function ConsolaMesa({
               {/* Lo primero de una entrada: el ampli y la pedalera de la guitarra (lib/ampli) */}
               {abierta.tipo === "entrada" && (
                 <section className="mesa-equipo">
-                  <h3>Ampli y pedalera</h3>
-                  <div className="segmentado" role="group" aria-label={`Ampli y pedalera de ${tituloHoja}`} style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
+                  <h3>Ampli, pedalera o piano</h3>
+                  <div className="segmentado" role="group" aria-label={`Ampli, pedalera o piano de ${tituloHoja}`} style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
                     {(
                       [
                         [null, "Sin ampli"],
                         ["electrica", "Eléctrica"],
                         ["acustica", "Acústica"],
+                        ["piano", "Piano"],
                       ] as const
                     ).map(([tipo, nombre]) => (
                       <button key={nombre} type="button" aria-pressed={ajustes.equipos[abierta.i] === tipo} onClick={() => ponerEquipo(abierta.i, tipo)}>
@@ -2556,17 +2564,20 @@ export default function ConsolaMesa({
                       type="button"
                       className="boton-secundario ancho"
                       onClick={() => {
-                        setVerEquipo(abierta.i as 0 | 1);
+                        if (ajustes.equipos[abierta.i] === "piano") setVerPiano(abierta.i as 0 | 1);
+                        else setVerEquipo(abierta.i as 0 | 1);
                         setAbierta(null);
                       }}
                     >
-                      Abrir el ampli y los pedales
+                      {ajustes.equipos[abierta.i] === "piano" ? "Abrir el piano" : "Abrir el ampli y los pedales"}
                     </button>
                   )}
                   <p className="toma-ayuda">
-                    {ajustes.equipos[abierta.i]
-                      ? "La guitarra pasa por su ampli y sus pedales antes de este canal: suena con la canción y REC la graba así. Son los mismos mandos que en el afinador."
-                      : "Para una guitarra: pásala por su ampli y sus pedales antes de este canal. Sonará con la canción y REC la grabará así."}
+                    {ajustes.equipos[abierta.i] === "piano"
+                      ? "Por esta entrada suena un piano de cola, en estéreo, con lo que tocas en tu piano USB: suena con la canción, con los efectos de este canal, y REC lo graba. La interfaz no entra por aquí."
+                      : ajustes.equipos[abierta.i]
+                        ? "La guitarra pasa por su ampli y sus pedales antes de este canal: suena con la canción y REC la graba así. Son los mismos mandos que en el afinador."
+                        : "Para una guitarra: pásala por su ampli y sus pedales antes de este canal. Sonará con la canción y REC la grabará así. Con un piano USB, elige «Piano»."}
                   </p>
                 </section>
               )}

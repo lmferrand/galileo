@@ -1,0 +1,5 @@
+Piano de cola de Galileo: «Salamander Grand Piano V3», de Alexander Holm.
+Licencia Creative Commons Reconocimiento 3.0 (CC BY 3.0): http://creativecommons.org/licenses/by/3.0/
+Original: https://archive.org/details/SalamanderGrandPianoV3
+Estos MP3 (30 notas, una cada tres semitonos, en 4 fuerzas de pulsación: v4, v8, v12 y v16) son la
+versión comprimida que publica https://github.com/tambien/Piano. No se han modificado.

@@ -4515,3 +4515,248 @@ html.con-mesa body::before {
   top: 2px;
   font-size: 9px;
 }
+
+/* ---------- El piano de cola de una entrada (components/PianoMesa) ---------- */
+.piano-mesa {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: calc(env(safe-area-inset-top, 0px) + 58px) 12px calc(env(safe-area-inset-bottom, 0px) + 16px);
+  background: radial-gradient(120% 75% at 50% 0%, rgba(58, 31, 14, 0.97), rgba(14, 8, 5, 0.98) 70%);
+  color: #f3e8d6;
+  font-family: var(--f-ui);
+  animation: piano-entra var(--dur-media, 240ms) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+/* (nada se encoge: si no cabe, la pantalla del piano se desliza) */
+.piano-mesa > * {
+  flex: none;
+}
+@media (max-height: 480px) {
+  .piano-mesa {
+    gap: 8px;
+    padding-top: calc(env(safe-area-inset-top, 0px) + 52px);
+  }
+  .piano-placa {
+    padding: 6px 18px 7px;
+  }
+  .piano-placa h2 {
+    font-size: 20px;
+  }
+}
+@keyframes piano-entra {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+.piano-placa {
+  max-width: 560px;
+  padding: 10px 22px 11px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #e6c27a 0%, #c79a4c 48%, #a87b34 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 244, 214, 0.7),
+    inset 0 -1px 0 rgba(70, 40, 10, 0.5),
+    0 6px 16px rgba(0, 0, 0, 0.5);
+  color: #2a1a0c;
+  text-align: center;
+}
+.piano-placa h2 {
+  margin: 0;
+  font-family: var(--f-display);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.piano-placa p {
+  margin: 3px 0 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: rgba(42, 26, 12, 0.85);
+}
+.piano-estado {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: min(640px, 100%);
+  text-align: center;
+}
+.piano-linea {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+  text-align: left;
+}
+.piano-luz {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: #4a3a2c;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+.piano-linea.bien .piano-luz {
+  background: #f2b544;
+  box-shadow:
+    0 0 8px rgba(242, 181, 68, 0.8),
+    inset 0 -1px 2px rgba(120, 70, 10, 0.6);
+}
+.piano-apagada {
+  text-align: center;
+}
+.piano-apagada p,
+.piano-aviso {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: rgba(243, 232, 214, 0.85);
+}
+.piano-carga {
+  position: relative;
+  width: min(420px, 100%);
+}
+.piano-carga > span {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #c79a4c, #f2b544);
+  box-shadow: 0 0 10px rgba(242, 181, 68, 0.45);
+  transition: width var(--dur-corta, 160ms) linear;
+}
+.piano-carga::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(243, 232, 214, 0.12);
+}
+.piano-carga p {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: rgba(243, 232, 214, 0.75);
+}
+.piano-pedales {
+  display: flex;
+  gap: 18px;
+}
+.piano-pedal {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  color: rgba(243, 232, 214, 0.55);
+}
+.piano-pedal::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #4a3a2c;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+.piano-pedal.on {
+  color: #f3e8d6;
+}
+.piano-pedal.on::before {
+  background: #f2b544;
+  box-shadow: 0 0 8px rgba(242, 181, 68, 0.8);
+}
+/* La tapa del teclado: laca negra con el fieltro rojo sobre las teclas */
+.piano-tapa {
+  width: min(1180px, 100%);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 16px 12px 12px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #1f1915 0%, #0b0807 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 14px 30px rgba(0, 0, 0, 0.6);
+}
+.piano-teclado {
+  position: relative;
+  display: flex;
+  min-width: 780px;
+  height: clamp(120px, 26vh, 210px);
+  border-top: 5px solid #6e1c1a;
+  touch-action: none;
+  user-select: none;
+}
+.piano-blanca,
+.piano-negra {
+  padding: 0;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.piano-blanca {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  border-right: 1px solid rgba(60, 40, 20, 0.35);
+  border-radius: 0 0 4px 4px;
+  background: linear-gradient(180deg, #e9dfca 0%, #fbf6ea 14%, #f4ecda 88%, #ddd0b4 100%);
+  box-shadow: inset 0 -5px 0 rgba(120, 95, 60, 0.18);
+}
+.piano-blanca.on {
+  background: linear-gradient(180deg, #e0a83c 0%, #f6cf78 30%, #f2b544 100%);
+  box-shadow:
+    inset 0 -2px 0 rgba(120, 70, 10, 0.35),
+    0 0 14px rgba(242, 181, 68, 0.55);
+}
+.piano-negra {
+  position: absolute;
+  top: 0;
+  z-index: 1;
+  height: 62%;
+  border-radius: 0 0 3px 3px;
+  background: linear-gradient(180deg, #0b0908 0%, #2c2622 78%, #3a332e 92%, #151110 100%);
+  box-shadow:
+    inset 0 -4px 0 rgba(255, 255, 255, 0.07),
+    1px 3px 4px rgba(0, 0, 0, 0.55);
+}
+.piano-negra.on {
+  background: linear-gradient(180deg, #6a4610 0%, #c88a26 80%, #8a5a14 100%);
+  box-shadow: 0 0 12px rgba(242, 181, 68, 0.6);
+}
+.piano-blanca:focus-visible,
+.piano-negra:focus-visible {
+  outline: 2px solid #f2b544;
+  outline-offset: -3px;
+}
+.piano-do {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  color: rgba(90, 70, 45, 0.75);
+  text-align: center;
+  pointer-events: none;
+}
+.piano-credito {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: rgba(243, 232, 214, 0.5);
+  text-align: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .piano-mesa {
+    animation: none;
+  }
+}

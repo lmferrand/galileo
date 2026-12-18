@@ -15,7 +15,7 @@
 // copia y siguen probando la red por detrás) hasta que vuelva a contestar: si no, cada pestaña
 // sumaba sus segundos de espera.
 
-const CACHE = "clavija-app-v197";
+const CACHE = "clavija-app-v198";
 
 const AUDIO = [
   "/mezclador.worklet.js",
@@ -149,6 +149,9 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(redPrimero(e, req, url.pathname + url.search, { sinEsperas: true }));
     return;
   }
+
+  // El piano de cola (22 MB): lo guarda lib/piano/cola en su propia caché, que no se borra con cada versión
+  if (url.pathname.startsWith("/piano/")) return;
 
   if (esDeAudio(url.pathname)) {
     e.respondWith(redPrimero(e, req, url.pathname));

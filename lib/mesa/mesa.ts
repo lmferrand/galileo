@@ -17,6 +17,8 @@ import { leerEscucha } from "./escucha";
 import { conMaestros, generalEntradas, REVERB_MAX_TIEMPO, type AjustesCanal, type AjustesMesa, type TipoSala } from "./ajustes";
 import { CadenaEquipo } from "../ampli/cadena";
 import { leerEquipo, type AjustesEquipo, type EquipoId } from "../ampli/ajustes";
+import { PianoCola, soltarSonidos } from "../piano/cola";
+import { escucharMidi } from "../piano/midi";
 
 export type EstadoMesa = "apagada" | "abriendo" | "encendida" | "denegada" | "error" | "sin-soporte";
 
@@ -459,6 +461,14 @@ export class Mesa {
   private vigia: { reloj: ReturnType<typeof setInterval>; separa: ChannelSplitterNode } | null = null;
   /** El ampli y la pedalera de cada entrada (null: no lleva) */
   private equipos: ({ tipo: EquipoId; cadena: CadenaEquipo } | null)[] = [null, null];
+  /**
+   * El piano de cola en una entrada: suena por un canal estéreo (como los de las pistas) que ocupa el
+   * sitio del de la entrada mientras está enchufado; `mono` es el de la entrada, para volver a él
+   */
+  private pianos: ({ canal: Canal; mono: Canal; directo: GainNode } | null)[] = [null, null];
+  /** El piano de cola (uno para toda la Mesa) y cómo dejar de escuchar al piano USB */
+  private piano: PianoCola | null = null;
+  private quitarMidi: (() => void) | null = null;
   /** Los procesadores sin espera que se han podido cargar: los usan también los equipos */
   private modulos = { puerta: false, compresor: false };
   private general: GainNode | null = null;
@@ -677,6 +687,7 @@ export class Mesa {
   oirse(si: boolean) {
     this.escuchar = si;
     if (this.escucha && this.ctx) poner(this.escucha.gain, si ? 1 : 0, this.ctx);
+    if (this.ctx) for (const p of this.pianos) if (p) poner(p.directo.gain, si ? 0 : 1, this.ctx);
   }
 
   /** ¿Te oyes en los cascos? */
@@ -686,9 +697,10 @@ export class Mesa {
 
   aplicar(a: AjustesMesa) {
     if (!this.ctx || !this.general) return;
+    // (primero lo enchufado: el piano cambia el canal de su entrada, que luego recibe sus ajustes)
+    this.ponerEquipos(a.equipos);
     this.canales.forEach((c, i) => c.aplicar(conMaestros(a.canales[i], a.maestros)));
     poner(this.general.gain, generalEntradas(a), this.ctx);
-    this.ponerEquipos(a.equipos);
   }
 
   // ---------- El ampli y la pedalera de cada entrada ----------
@@ -696,21 +708,47 @@ export class Mesa {
   private ponerEquipos(tipos: AjustesMesa["equipos"]) {
     const ctx = this.ctx;
     const separador = this.separador;
-    if (!ctx || !separador) return;
-    this.canales.forEach((canal, i) => {
+    const general = this.general;
+    if (!ctx || !separador || !general) return;
+    const antes = this.pianoCola;
+    [0, 1].forEach((i) => {
       const quiere = tipos?.[i] ?? null;
       const hay = this.equipos[i];
-      if ((hay?.tipo ?? null) === quiere) return;
-      try {
-        separador.disconnect(hay ? hay.cadena.entrada : canal.entrada, i);
-      } catch {
-        /* ya estaba suelto */
+      const conPiano = this.pianos[i];
+      if ((conPiano ? "piano" : (hay?.tipo ?? null)) === quiere) return;
+      // Fuera el piano: vuelve el canal de la entrada (la interfaz se le conecta abajo)
+      if (conPiano) {
+        this.piano?.salida.disconnect(conPiano.canal.entrada);
+        conPiano.canal.salida.disconnect();
+        conPiano.directo.disconnect();
+        conPiano.canal.parar();
+        this.canales[i] = conPiano.mono;
+        this.pianos[i] = null;
+      } else {
+        try {
+          separador.disconnect(hay ? hay.cadena.entrada : this.canales[i].entrada, i);
+        } catch {
+          /* ya estaba suelto */
+        }
       }
       if (hay) {
         hay.cadena.salida.disconnect();
         hay.cadena.parar();
+        this.equipos[i] = null;
       }
-      if (quiere) {
+      const canal = this.canales[i];
+      if (quiere === "piano") {
+        // La interfaz no entra por aquí: entra el piano de cola, en estéreo
+        const estereo = new Canal(ctx, false, false);
+        estereo.salida.connect(general);
+        // El piano lo hace la Mesa: se oye siempre, también sin «oírse» (que es para no oír la interfaz)
+        const directo = ctx.createGain();
+        directo.gain.value = this.escuchar ? 0 : 1;
+        estereo.salida.connect(directo).connect(ctx.destination);
+        this.pianoDe(ctx).salida.connect(estereo.entrada);
+        this.pianos[i] = { canal: estereo, mono: canal, directo };
+        this.canales[i] = estereo;
+      } else if (quiere) {
         const cadena = new CadenaEquipo(ctx, quiere, this.modulos);
         // Con los mandos como los dejaste (los mismos que en el afinador)
         cadena.aplicar(leerEquipo(quiere));
@@ -722,6 +760,30 @@ export class Mesa {
         this.equipos[i] = null;
       }
     });
+    // Sin piano en ninguna entrada: se deja de escuchar al piano USB (lo cargado se queda para la próxima)
+    if (!this.pianos.some(Boolean) && this.quitarMidi) {
+      this.quitarMidi();
+      this.quitarMidi = null;
+      this.piano?.silencio();
+    }
+    // (la pantalla del piano se entera de que hay piano o deja de haberlo)
+    if (this.pianoCola !== antes) this.oyentes.forEach((f) => f(this.estado));
+  }
+
+  /** El piano de cola de esta Mesa (se crea y empieza a cargar la primera vez que se enchufa) */
+  private pianoDe(ctx: AudioContext): PianoCola {
+    if (!this.piano) {
+      this.piano = new PianoCola(ctx);
+      void this.piano.cargar();
+    }
+    const piano = this.piano;
+    this.quitarMidi ??= escucharMidi((d) => piano.recibir(d));
+    return piano;
+  }
+
+  /** El piano de cola, si hay alguno enchufado (para su pantalla: components/PianoMesa) */
+  get pianoCola(): PianoCola | null {
+    return this.pianos.some(Boolean) ? this.piano : null;
   }
 
   /** Los mandos del ampli y de los pedales de una entrada: los mueve su pantalla (components/Equipo) */
@@ -816,6 +878,16 @@ export class Mesa {
     this.canales = [];
     this.equipos.forEach((e) => e?.cadena.parar());
     this.equipos = [null, null];
+    // (el canal del piano está en `canales`: ya se ha parado; el de la entrada se queda sin usar)
+    this.pianos.forEach((p) => p?.mono.parar());
+    this.pianos = [null, null];
+    this.quitarMidi?.();
+    this.quitarMidi = null;
+    if (this.piano) {
+      this.piano.parar();
+      this.piano = null;
+      soltarSonidos();
+    }
     this.dejarDeVigilar();
     this.separador = null;
     this.mono = null;
