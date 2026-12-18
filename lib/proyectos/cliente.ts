@@ -65,6 +65,9 @@ export const invitar = async (pid: string, para: string) => (await proyectos<{ i
 export const anularInvitacion = (pid: string, token: string) => proyectos("anular", { pid, token });
 export const salirDelProyecto = (pid: string) => proyectos("salir", { pid });
 export const borrarProyecto = (pid: string) => proyectos("borrar", { pid });
+/** La mezcla de la Mesa guardada en el proyecto (sin revisar: ver sanearMezcla en lib/mesa/compartida) */
+export const leerMezclaProyecto = async (pid: string) => (await proyectos<{ mezcla: unknown }>("mezcla", { pid })).mezcla;
+export const guardarMezclaProyecto = (pid: string, mezcla: object) => proyectos("guardarMezcla", { pid, mezcla });
 
 // ---------- Lo que sube cada uno: partituras, propuestas y tomas ----------
 interface DeAlguien {

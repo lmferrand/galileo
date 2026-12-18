@@ -99,6 +99,8 @@ export const ruta = {
   indice: (uid: string, pid: string) => `usuarios/${uid}/proyectos/${pid}.json`,
   cosas: (pid: string, tipo: TipoCosa) => `proyectos/${pid}/${CARPETA_COSA[tipo]}`,
   cosa: (pid: string, tipo: TipoCosa, id: string, ext = "json") => `proyectos/${pid}/${CARPETA_COSA[tipo]}/${id}.${ext}`,
+  /** La mezcla de la Mesa del proyecto (la última que alguien dejó: ver lib/mesa/compartida) */
+  mezcla: (pid: string) => `proyectos/${pid}/mezcla.json`,
 };
 
 export const pidValido = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);

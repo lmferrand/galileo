@@ -15,6 +15,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { nube, sesionActual } from "@/lib/nube/cliente";
 import { verProyecto } from "./cliente";
+import type { AjustesCanal } from "@/lib/mesa/ajustes";
+import type { MaestrosCompartidos, MezclaMesa } from "@/lib/mesa/compartida";
 
 /** Lo que comparten todos: lo que se oye y cómo */
 export interface Compartido {
@@ -32,7 +34,7 @@ export type Orden =
   /** Acabo de entrar: que me cuenten cómo va */
   | { tipo: "hola" }
   /** Cómo va todo, para el que acaba de entrar (`para`: su aparato) */
-  | { tipo: "todo"; para: string; tocando: boolean; segundo: number; hora: number; ajustes: Compartido }
+  | { tipo: "todo"; para: string; tocando: boolean; segundo: number; hora: number; ajustes: Compartido; mesa?: MezclaMesa }
   /** Suena desde `segundo` a la hora común `hora` (puede ser un poco después: con la cuenta de entrada) */
   | { tipo: "tocar"; segundo: number; hora: number }
   | { tipo: "pausa"; segundo: number }
@@ -40,6 +42,10 @@ export type Orden =
   /** Por dónde va (del que hace de reloj, mientras suena) */
   | { tipo: "pulso"; segundo: number; hora: number }
   | { tipo: "ajustes"; ajustes: Compartido }
+  /** Los efectos de un canal de la canción en la Mesa (`canal`: en el orden de PISTAS) */
+  | { tipo: "mesa"; canal: number; ajustes: AjustesCanal }
+  /** La sección general de la Mesa (sin MONITOR: eso es de cada uno) */
+  | { tipo: "mesa-general"; general: number; maestros: MaestrosCompartidos }
   /** Alguien ha subido o quitado una partitura, una propuesta o una toma (`aviso`: «ha subido una partitura») */
   | { tipo: "cambios"; aviso: string };
 
@@ -89,9 +95,10 @@ export type EstadoSala = "conectando" | "directo" | "fallo";
 export interface Sala {
   /**
    * Manda una orden a los demás. Con `agrupar`, como mucho una de su tipo cada poco (la última): al
-   * mover un fader o arrastrar la barra salen muchas seguidas.
+   * mover un fader o arrastrar la barra salen muchas seguidas. Si `agrupar` es un texto, se agrupan
+   * las que lo llevan (así, dos ruedas de canales distintos no se pisan).
    */
-  enviar: (o: Orden, agrupar?: boolean) => void;
+  enviar: (o: Orden, agrupar?: boolean | string) => void;
   /** Este aparato es el que más tiempo lleva conectado (hace de reloj) */
   soyElPrimero: () => boolean;
   aparato: string;
@@ -218,7 +225,7 @@ export function useSala(pid: string | null) {
   /** Por tipo de orden: la que espera para salir y cuándo salió la última */
   const agrupadas = useRef(new Map<string, { t: ReturnType<typeof setTimeout> | null; ultimo: number; orden: Orden | null }>());
 
-  const enviar = useCallback((o: Orden, agrupar = false) => {
+  const enviar = useCallback((o: Orden, agrupar: boolean | string = false) => {
     const mandar = (x: Orden) => {
       const ch = canal.current;
       const y = yo.current;
@@ -238,8 +245,9 @@ export function useSala(pid: string | null) {
       }
       return mandar(o);
     }
-    let g = agrupadas.current.get(o.tipo);
-    if (!g) agrupadas.current.set(o.tipo, (g = { t: null, ultimo: 0, orden: null }));
+    const clave = typeof agrupar === "string" ? agrupar : o.tipo;
+    let g = agrupadas.current.get(clave);
+    if (!g) agrupadas.current.set(clave, (g = { t: null, ultimo: 0, orden: null }));
     const slot = g;
     slot.orden = o;
     if (slot.t) return;

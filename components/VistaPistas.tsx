@@ -53,7 +53,7 @@ import { IconoMarca } from "./TransporteMesa";
 import InspectorPistas, { type CanalInspector } from "./InspectorPistas";
 import EditorNotas, { type DatosNotas } from "./EditorNotas";
 import EditorCorte, { type PiezaCorte } from "./EditorCorte";
-import { leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
+import { EVENTO_AJUSTES, leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 import { atajosDeFabrica, choques, guardarAtajos, leerAtajos, MENU_HERRAMIENTAS, ORDENES, ordenDe, RESERVADAS, teclasDe, textoTeclas, type IdOrden, type MapaAtajos } from "@/lib/pistas/atajos";
 import { guardarArchivo } from "@/lib/pistas/exportar";
 import { leerFormato, type Formato } from "@/lib/pistas/formato";
@@ -1323,6 +1323,15 @@ export default function VistaPistas({
   const [selCanal, setSelCanal] = useState<SelCanal | null>(null);
   const [canales, setCanales] = useState<AjustesCanal[]>(() => leerAjustesPistas(PISTAS.length));
   const [general, setGeneral] = useState(() => leerAjustesMesa().general);
+  // (los cambia también la Mesa, o alguien de la sesión del proyecto: se vuelven a leer)
+  useEffect(() => {
+    const f = () => {
+      setCanales(leerAjustesPistas(PISTAS.length));
+      setGeneral(leerAjustesMesa().general);
+    };
+    window.addEventListener(EVENTO_AJUSTES, f);
+    return () => window.removeEventListener(EVENTO_AJUSTES, f);
+  }, []);
   const selInsp: SelCanal | null =
     selCanal && (selCanal.k === "pista" ? pistas.some((p) => p.id === selCanal.id) : selCanal.v < voces.length)
       ? selCanal

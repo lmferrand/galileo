@@ -355,9 +355,11 @@ interface Props {
   /** En el móvil: tocar un canal (su rótulo o sus ruedas) lo abre en grande */
   alTocarCanal?: (i: number) => void;
   leer: (donde: string, texto: string) => void;
+  /** Quién de la sesión acaba de mover algo (en un proyecto): su inicial sale un momento encima del canal */
+  ajenos?: { donde: number | "general"; texto: string; color: string; sale: boolean }[];
 }
 
-export default function MesaFoto({ escala, canales, sinEntrada2, general, onGeneral, maestros, onMaestros, conCancion, entradas, alTocarCanal, leer }: Props) {
+export default function MesaFoto({ escala, canales, sinEntrada2, general, onGeneral, maestros, onMaestros, conCancion, entradas, alTocarCanal, leer, ajenos }: Props) {
   return (
     <div className="mf-caja" style={{ width: ANCHO_MESA * escala, height: ALTO_MESA * escala }}>
       <div className="mf" style={{ width: ANCHO_MESA, height: ALTO_MESA, transform: `scale(${escala})` }}>
@@ -457,6 +459,17 @@ export default function MesaFoto({ escala, canales, sinEntrada2, general, onGene
               <button key={i} type="button" className="mf-zona-canal" style={enCaja(TIRAS[i])} aria-label={`Abrir los mandos de ${k.titulo} en grande`} onClick={() => alTocarCanal(i)} />
             ) : null,
           )}
+
+        {ajenos?.map((a) => (
+          <span
+            key={String(a.donde)}
+            className={`mf-ajeno${a.sale ? " sale" : ""}`}
+            style={{ left: a.donde === "general" ? 1534 : TIRAS[a.donde][0] + TIRAS[a.donde][2] / 2, top: 2, "--color": a.color } as CSSProperties}
+            aria-hidden="true"
+          >
+            {a.texto}
+          </span>
+        ))}
 
         {sinEntrada2 && (
           <div className="mf-tapado" style={enCaja(TIRA_2)}>

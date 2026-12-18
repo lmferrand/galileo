@@ -51,6 +51,7 @@ import DiscoGalileo, { EstucheMesa, type Caja } from "./DiscoGalileo";
 import { DISCO } from "@/lib/pistas/discoGalileo";
 import Equipo from "./Equipo";
 import type { EquipoId } from "@/lib/ampli/ajustes";
+import { EVENTO_AJENO, type Ajeno } from "@/lib/mesa/compartida";
 import BucleMesa from "./BucleMesa";
 import { guardarCuentaMesa, leerCuentaMesa, SEGUNDOS_CUENTA } from "@/lib/mesa/cuenta";
 import { conUnaEntrada, guardarEscucha, guardarModoGrabar, leerEscucha, leerModoGrabar, RETRASO_BLUETOOTH, RETRASO_QUE_SE_NOTA, type ModoGrabar } from "@/lib/mesa/escucha";
@@ -141,6 +142,11 @@ export interface PistasMesa {
   /** Ecualizador, efectos y panorama de una pista */
   aplicar: (i: number, a: AjustesCanal) => void;
   volumenGeneral: (v: number) => void;
+  /**
+   * Has movido los efectos de un canal de la canción (`i`, en el orden de PISTAS) o la sección general:
+   * en un proyecto, sale para los demás y se guarda en él (lib/mesa/compartida)
+   */
+  alCambiarMesa?: (que: number | "general") => void;
   /** Picos (0–1) de cada pista y de la salida (también por lado: izq y der) */
   niveles: () => { pistas: number[]; general: number; izq?: number; der?: number };
   /** Lo que baja ahora el compresor de cada pista (dB, 0 o negativo) */
@@ -515,11 +521,15 @@ export default function ConsolaMesa({
     setAjustesPistas(lista);
     guardarAjustesPistas(lista);
     pistas?.aplicar(i, conMaestros(lista[i], ajustes.maestros));
+    pistas?.alCambiarMesa?.(i);
   };
   // La sección general: el volumen y las ruedas mandan en las entradas (Mesa) y en la canción
   const cambiarGeneral = (nuevo: AjustesMesa) => {
     const reverbODelay = nuevo.maestros.reverb !== ajustes.maestros.reverb || nuevo.maestros.delay !== ajustes.maestros.delay;
+    // (MONITOR es lo que oye cada uno de lo que toca: no se comparte)
+    const deTodos = reverbODelay || nuevo.general !== ajustes.general || nuevo.maestros.cancion !== ajustes.maestros.cancion;
     cambiar(nuevo);
+    if (deTodos) pistas?.alCambiarMesa?.("general");
     if (!pistas) return;
     pistas.volumenGeneral(generalCancion(nuevo));
     if (reverbODelay) ajustesPistas.forEach((c, i) => pistas.aplicar(i, conMaestros(c, nuevo.maestros)));
@@ -538,6 +548,28 @@ export default function ConsolaMesa({
     const f = () => alCambiarFuera.current();
     window.addEventListener(EVENTO_AJUSTES, f);
     return () => window.removeEventListener(EVENTO_AJUSTES, f);
+  }, []);
+  // En un proyecto: la inicial de quien mueve algo de la Mesa, encima de ese canal, mientras lo mueve y
+  // un poco más (lib/mesa/compartida)
+  const [ajenos, setAjenos] = useState<(Ajeno & { sale: boolean })[]>([]);
+  useEffect(() => {
+    const tiempos = new Map<string, ReturnType<typeof setTimeout>[]>();
+    const f = (e: Event) => {
+      const a = (e as CustomEvent<Ajeno>).detail;
+      if (!a) return;
+      const k = String(a.donde);
+      setAjenos((l) => [...l.filter((x) => String(x.donde) !== k), { ...a, sale: false }]);
+      tiempos.get(k)?.forEach(clearTimeout);
+      tiempos.set(k, [
+        setTimeout(() => setAjenos((l) => l.map((x) => (String(x.donde) === k ? { ...x, sale: true } : x))), 1900),
+        setTimeout(() => setAjenos((l) => l.filter((x) => String(x.donde) !== k)), 2300),
+      ]);
+    };
+    window.addEventListener(EVENTO_AJENO, f);
+    return () => {
+      window.removeEventListener(EVENTO_AJENO, f);
+      tiempos.forEach((t) => t.forEach(clearTimeout));
+    };
   }, []);
   // La pantalla enseña el mando que se mueve y, al rato, vuelve a lo suyo
   const leer = (donde: string, texto: string) => {
@@ -1885,6 +1917,7 @@ export default function ConsolaMesa({
     conCancion: conPistas,
     entradas: { encendidas: encendida, ocupadas: estado === "abriendo", onPulsar: () => void encender() },
     leer,
+    ajenos,
   };
   // El canal de al lado (saltando los de la canción si no hay canción: están en reposo, tapados)
   const hayCanal = (i: number) => i < 2 || conPistas;

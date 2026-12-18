@@ -75,6 +75,10 @@ export async function POST(req: Request) {
         return await proponer(usuario.id, cuerpo);
       case "quitar":
         return await quitar(usuario.id, cuerpo);
+      case "mezcla":
+        return await mezcla(usuario.id, cuerpo);
+      case "guardarMezcla":
+        return await guardarMezcla(usuario.id, cuerpo);
       default:
         return respuesta({ error: "No entiendo qué quieres hacer." }, 400);
     }
@@ -388,5 +392,26 @@ async function quitar(uid: string, c: Cuerpo) {
   if (ficha.autor !== uid && m.proyecto.dueno !== uid) return respuesta({ error: "Solo puede quitarlo quien lo subió (o quien creó el proyecto)." }, 403);
   const archivo = tipo === "toma" ? "mp3" : tipo === "partitura" ? ficha.ext : undefined;
   await borrar([ruta.cosa(pid, tipo, c.id), ...(archivo ? [ruta.cosa(pid, tipo, c.id, archivo)] : [])]);
+  return respuesta({ ok: true });
+}
+
+/** La mezcla de la Mesa que dejó el último que la tocó (null si nadie la ha tocado aún) */
+async function mezcla(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  return respuesta({ mezcla: (await leerJson<Record<string, unknown>>(ruta.mezcla(m.proyecto.id))) ?? null });
+}
+
+/**
+ * Guarda la mezcla de la Mesa (la de quien la acaba de tocar: gana la última). Solo se mira que sea
+ * pequeña y tenga forma de mezcla: cada aparato la revisa al leerla (lib/mesa/compartida).
+ */
+async function guardarMezcla(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const x = c.mezcla as Record<string, unknown> | null;
+  const texto = JSON.stringify(x ?? null);
+  if (!x || typeof x !== "object" || Array.isArray(x) || !Array.isArray(x.pistas) || x.pistas.length > 12 || texto.length > 40000) return respuesta({ error: "Mezcla no válida." }, 400);
+  await escribirJson(ruta.mezcla(m.proyecto.id), { ...x, por: uid, porNombre: m.yo.nombre, cuando: Date.now() });
   return respuesta({ ok: true });
 }

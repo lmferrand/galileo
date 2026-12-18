@@ -90,14 +90,15 @@ import PracticaBucle, { type Practica } from "./PracticaBucle";
 import SelectorFormato from "./SelectorFormato";
 import { leerFormato, useFormato, type Formato } from "@/lib/pistas/formato";
 import { mantenerPantalla, type BloqueoPantalla } from "@/lib/pantalla";
-import { horaComun, useSala, type Compartido, type Mensaje, type Sala } from "@/lib/proyectos/sala";
+import { colorDe, horaComun, iniciales, useSala, type Compartido, type Mensaje, type Sala } from "@/lib/proyectos/sala";
+import { avisarAjeno, mezclaMesaAhora, ponerCanalMesa, ponerGeneralMesa, ponerMezclaMesa, sanearCanal, sanearGeneral, sanearMezcla } from "@/lib/mesa/compartida";
 import SalaProyecto, { type VistaSala } from "./SalaProyecto";
 import Llamada, { type VistaLlamada } from "./Llamada";
 import AudiosLlamada from "./AudiosLlamada";
 import RatonesLlamada from "./RatonesLlamada";
 import PanelProyecto, { type VistaProyecto } from "./PanelProyecto";
 import { useCosasProyecto } from "@/lib/proyectos/cosas";
-import { proponer, quitarDelProyecto, subirPartitura, type CosasProyecto, type TipoCosa } from "@/lib/proyectos/cliente";
+import { guardarMezclaProyecto, leerMezclaProyecto, proponer, quitarDelProyecto, subirPartitura, type CosasProyecto, type TipoCosa } from "@/lib/proyectos/cliente";
 import { bajarToma, compartirToma } from "@/lib/proyectos/tomas";
 import { useLlamada } from "@/lib/proyectos/llamada";
 
@@ -1722,19 +1723,90 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setHasta(c.hasta);
     setRepetir(c.repetir);
   };
+  // ---- La Mesa compartida (lib/mesa/compartida): sus efectos y su sección general son de todos ----
+  /** Ya se ha puesto una mezcla más nueva que la guardada en el proyecto (de otro o tuya) */
+  const mezclaTocada = useRef(false);
+  /** La inicial de quien ha movido algo de la Mesa, un momento junto a ello */
+  const ajenoEnMesa = (m: Mensaje, donde: number | "general") => {
+    const uid = sala.aparatos.find((a) => a.aparato === m.de)?.uid;
+    avisarAjeno({ donde, texto: iniciales(m.quien || "?"), color: colorDe(uid || m.de) });
+  };
+  /** Lo último para guardar la mezcla en el proyecto (se guarda un poco después del último cambio) */
+  const paraGuardar = useRef<{ t: ReturnType<typeof setTimeout> | null; pid: string | null; volumen: number[]; silencio: boolean[] }>({ t: null, pid: null, volumen: [], silencio: [] });
+  const ultimoCompartido = useRef(compartido);
+  useEffect(() => {
+    paraGuardar.current.volumen = volumen;
+    paraGuardar.current.silencio = silencio;
+    ultimoCompartido.current = compartido;
+  });
+  const guardarMezclaYa = () => {
+    const g = paraGuardar.current;
+    if (g.t) clearTimeout(g.t);
+    g.t = null;
+    if (g.pid) void guardarMezclaProyecto(g.pid, { ...mezclaMesaAhora(PISTAS.length), volumen: g.volumen, silencio: g.silencio }).catch(() => undefined);
+  };
+  const guardarMezclaPronto = () => {
+    if (!pidSala) return;
+    const g = paraGuardar.current;
+    g.pid = pidSala;
+    if (g.t) clearTimeout(g.t);
+    g.t = setTimeout(guardarMezclaYa, 1500);
+  };
+  // (si se sale de la canción con algo por guardar, se guarda ya)
+  useEffect(() => () => guardarMezclaYa(), []);
+  /** Has movido algo de la Mesa: sale para los demás y se guarda en el proyecto */
+  const compartirMesa = (que: number | "general") => {
+    if (!pidSala) return;
+    mezclaTocada.current = true;
+    guardarMezclaPronto();
+    if (sala.estado !== "directo") return;
+    if (que === "general") {
+      const a = leerAjustesMesa();
+      enviarSala({ tipo: "mesa-general", general: a.general, maestros: { cancion: a.maestros.cancion, reverb: a.maestros.reverb, delay: a.maestros.delay } }, "mesa-general");
+    } else enviarSala({ tipo: "mesa", canal: que, ajustes: leerAjustesPistas(PISTAS.length)[que] }, `mesa:${que}`);
+  };
+  // Al entrar en la canción del proyecto: la mezcla que dejó el último que la tocó (si nadie te cuenta
+  // otra antes: quien ya estaba manda)
+  useEffect(() => {
+    if (!pidSala) return;
+    let vivo = true;
+    mezclaTocada.current = false;
+    void leerMezclaProyecto(pidSala)
+      .then((x) => {
+        const mz = sanearMezcla(x, PISTAS.length);
+        if (!vivo || !mz || mezclaTocada.current) return;
+        ponerMezclaMesa(mz, PISTAS.length, rep.current);
+        if (mz.volumen && mz.silencio) {
+          // (sin volverlo a mandar: si hay alguien, lo suyo es más nuevo y te lo cuenta él)
+          claveSala.current = JSON.stringify(compartidoDe({ ...ultimoCompartido.current, volumen: mz.volumen, silencio: mz.silencio }));
+          setVolumen(mz.volumen);
+          setSilencio(mz.silencio);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, [pidSala]);
   const recibirDeSala = (m: Mensaje, s: Sala) => {
     if (!rep.current || cargando) return;
     const pasado = (hora: number) => Math.max(0, (horaComun() - hora) / 1000);
     switch (m.tipo) {
       case "hola":
         // Al que entra se lo cuenta el que más tiempo lleva (uno solo)
-        if (s.soyElPrimero()) s.enviar({ tipo: "todo", para: m.de, tocando: reloj.current.tocando, segundo: segundoAhora(), hora: horaComun(), ajustes: compartido });
+        if (s.soyElPrimero())
+          s.enviar({ tipo: "todo", para: m.de, tocando: reloj.current.tocando, segundo: segundoAhora(), hora: horaComun(), ajustes: compartido, mesa: mezclaMesaAhora(PISTAS.length) });
         return;
-      case "todo":
+      case "todo": {
         if (m.para !== s.aparato) return;
+        // (lo que cuenta quien ya estaba manda sobre la mezcla guardada en el proyecto)
+        mezclaTocada.current = true;
+        const mesa = m.mesa ? sanearMezcla(m.mesa, PISTAS.length) : null;
+        if (mesa) ponerMezclaMesa(mesa, PISTAS.length, rep.current);
         if (compartidoValido(m.ajustes, PISTAS.length)) ponerCompartido(m.ajustes);
         moverAqui(m.tocando, m.segundo, m.hora, compartidoValido(m.ajustes, PISTAS.length) ? m.ajustes.velocidad : velocidad);
         return;
+      }
       case "tocar":
         moverAqui(true, m.segundo, m.hora, velocidad);
         avisar(m, "ha dado al play");
@@ -1759,8 +1831,26 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         recargarCosas();
         if (typeof m.aviso === "string") avisar(m, m.aviso.slice(0, 80));
         return;
+      case "mesa": {
+        // Ha movido los efectos de un canal de la canción en la Mesa
+        const a = sanearCanal(m.ajustes);
+        if (!a || !Number.isInteger(m.canal) || m.canal < 0 || m.canal >= PISTAS.length) return;
+        mezclaTocada.current = true;
+        ponerCanalMesa(m.canal, a, PISTAS.length, rep.current);
+        ajenoEnMesa(m, 2 + PISTA_DE_CANAL.indexOf(m.canal));
+        return;
+      }
+      case "mesa-general": {
+        const g = sanearGeneral(m);
+        if (!g) return;
+        mezclaTocada.current = true;
+        ponerGeneralMesa(g, PISTAS.length, rep.current);
+        ajenoEnMesa(m, "general");
+        return;
+      }
       case "ajustes": {
         if (!compartidoValido(m.ajustes, PISTAS.length)) return;
+        mezclaTocada.current = true;
         const que = queHaCambiado(compartido, compartidoDe(m.ajustes));
         ponerCompartido(m.ajustes);
         if (que) avisar(m, que);
@@ -1838,8 +1928,12 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // Lo que cambias tú de lo compartido sale para los demás (lo que llega de ellos, no)
   useEffect(() => {
     if (claveSala.current === claveCompartido) return;
+    const antes = claveSala.current;
     claveSala.current = claveCompartido;
     if (enDirecto) enviarSala({ tipo: "ajustes", ajustes: JSON.parse(claveCompartido) as Compartido }, true);
+    // (el volumen y el silencio de las pistas van también en la mezcla guardada en el proyecto)
+    if (antes !== null && pidSala) guardarMezclaPronto();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [claveCompartido, enDirecto, enviarSala]);
 
   // Mientras suena, el que hace de reloj dice cada poco por dónde va (los demás se corrigen si hace falta)
@@ -2346,6 +2440,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     },
     aplicar: (i, a) => rep.current?.aplicarPista(i, a),
     volumenGeneral: (v) => rep.current?.volumenGeneral(v),
+    alCambiarMesa: conSala ? compartirMesa : undefined,
     niveles: () => rep.current?.niveles() ?? { pistas: [], general: 0 },
     reducciones: () => rep.current?.reducciones() ?? [],
     espectros: () => rep.current?.espectros() ?? null,
@@ -2483,12 +2578,14 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
             guardarAjustesPistas(lista);
             rep.current?.aplicarPista(i, conMaestros(a, leerAjustesMesa().maestros));
             window.dispatchEvent(new Event(EVENTO_AJUSTES));
+            compartirMesa(i);
           },
           onGeneral: (v: number) => {
             const a = { ...leerAjustesMesa(), general: v };
             guardarAjustesMesa(a);
             rep.current?.volumenGeneral(generalCancion(a));
             window.dispatchEvent(new Event(EVENTO_AJUSTES));
+            compartirMesa("general");
           },
           niveles: () => rep.current?.niveles() ?? null,
           reducciones: () => rep.current?.reducciones() ?? [],

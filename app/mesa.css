@@ -4224,3 +4224,41 @@ html.con-mesa body::before {
     animation: none;
   }
 }
+
+/* En un proyecto: la inicial de quien acaba de mover algo de la Mesa, encima de su canal (medidas de la foto) */
+.mf-ajeno {
+  position: absolute;
+  z-index: 30;
+  transform: translateX(-50%);
+  min-width: 52px;
+  padding: 3px 12px 4px;
+  border-radius: 20px;
+  background: var(--color);
+  color: #fbf6ea;
+  font:
+    700 26px/1.15 system-ui,
+    sans-serif;
+  letter-spacing: 0.04em;
+  text-align: center;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 3px #f3ead6,
+    0 4px 10px rgba(0, 0, 0, 0.5);
+  animation: mf-ajeno-entra 0.22s ease-out;
+  transition: opacity 0.35s ease;
+}
+.mf-ajeno.sale {
+  opacity: 0;
+}
+@keyframes mf-ajeno-entra {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.6);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mf-ajeno {
+    animation: none;
+    transition: none;
+  }
+}
