@@ -106,8 +106,9 @@ export interface Aparato {
 
 /** Las señales de la videollamada (lib/proyectos/llamada): van por el mismo canal, a un aparato */
 export type SenalLlamada =
-  | { tipo: "sdp"; para: string; sdp: RTCSessionDescriptionInit }
-  | { tipo: "ice"; para: string; ice: RTCIceCandidateInit[] }
+  /** `cx`: la conexión de quien la manda (cada vez que la rehace, otra): lo de una vieja no se mezcla con la nueva */
+  | { tipo: "sdp"; para: string; sdp: RTCSessionDescriptionInit; cx?: string }
+  | { tipo: "ice"; para: string; ice: RTCIceCandidateInit[]; cx?: string }
   /** Te llamo: que entren en la videollamada los aparatos `para` */
   | { tipo: "llamo"; para: string[] };
 export type MensajeLlamada = SenalLlamada & { de: string; quien: string };

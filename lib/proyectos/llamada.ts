@@ -15,6 +15,11 @@
 // enciende lo suyo si quiere. Las conexiones dejan sitio desde el principio para mandar sonido y vídeo,
 // así encenderlos luego no obliga a volver a conectar.
 //
+// Si una conexión no llega a conectar (o se corta y no vuelve), se rehace entera, cada vez esperando un
+// poco más; cada una lleva su número (`cx` en sus señales), así lo de una vieja no se mezcla con la
+// nueva. Mientras la sesión se reconecta (el iPhone al volver a la app), las conexiones siguen: el vídeo
+// va de aparato a aparato y no necesita la sesión para seguir.
+//
 // Cada conexión lleva además un canal de datos (sin esperas ni reenvíos: lo que se pierde, se pierde)
 // para lo que cambia muchas veces por segundo, como el ratón de cada uno (components/RatonesLlamada).
 // Va de aparato a aparato: no gasta mensajes del servidor de la sesión.
@@ -102,6 +107,11 @@ export interface Ventana {
 interface Conexion {
   pc: RTCPeerConnection;
   ofrezco: boolean;
+  /** Su número (va en sus señales) y el de la del otro lado, cuando se sabe */
+  id: string;
+  suyo: string | null;
+  /** Desde cuándo no está conectada (null: conectada) */
+  malDesde: number | null;
   /** Lo que llega del otro (sonido y vídeo, juntos en una sola pista para su ventanita) */
   llegan: MediaStreamTrack[];
   /** Candidatos del otro que llegan antes que su descripción */
@@ -131,6 +141,14 @@ export interface SalaLlamada {
   ponerLlamada: (l: EnLlamada | null) => void;
 }
 
+/** Lo que se espera a que conecte antes de rehacerla entera (luego, cada vez el doble, hasta 2 min) */
+const REHACER_MS = 15_000;
+const REHACER_TOPE_MS = 120_000;
+const nuevoCx = () => Math.random().toString(36).slice(2, 10);
+const ahora = () => Date.now();
+/** Lo que se espera a alguien que deja de verse en la sesión con la conexión aún viva (se le cortó la sesión un momento) */
+const AUSENTE_MS = 20_000;
+
 /** (se entra «callado», sin cámara ni micro: así sigue viva hasta salir) */
 const viva = (e: Entrada) => e.stream.getTracks().length === 0 || e.stream.getTracks().some((t) => t.readyState === "live");
 
@@ -151,6 +169,10 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
   const [avisoCam, setAvisoCam] = useState<string | null>(null);
   const musicaAhora = useRef(false);
   const conexiones = useRef(new Map<string, Conexion>());
+  /** Cuántas veces se ha rehecho la conexión con cada aparato sin llegar a conectar (para esperar más cada vez) */
+  const rehechas = useRef(new Map<string, number>());
+  /** Los que han dejado de verse en la sesión con la conexión aún viva, y desde cuándo */
+  const ausentes = useRef(new Map<string, number>());
   const oyenteDatos = useRef<OyenteDatos | null>(null);
   /** La entrada con la que se está de verdad en la llamada (null al salir o al dejar la pantalla) */
   const activa = useRef<Entrada | null>(null);
@@ -193,6 +215,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
   };
 
   const cerrar = (ap: string) => {
+    ausentes.current.delete(ap);
     const c = conexiones.current.get(ap);
     if (!c) return;
     if (c.t) clearTimeout(c.t);
@@ -201,9 +224,9 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     limitarTodas();
   };
 
-  const crear = (ap: string, ofrezco: boolean, e: Entrada): Conexion => {
+  const crear = (ap: string, ofrezco: boolean, e: Entrada, suyo: string | null = null): Conexion => {
     const pc = new RTCPeerConnection({ iceServers: e.ice });
-    const c: Conexion = { pc, ofrezco, llegan: [], esperando: [], salida: [], t: null, canal: null };
+    const c: Conexion = { pc, ofrezco, id: nuevoCx(), suyo, malDesde: ahora(), llegan: [], esperando: [], salida: [], t: null, canal: null };
     conexiones.current.set(ap, c);
     // El canal de datos: lo abre el que ofrece (antes de su oferta, para que vaya en ella)
     const unir = (canal: RTCDataChannel) => {
@@ -226,7 +249,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
       c.t ??= setTimeout(() => {
         c.t = null;
         const ice = c.salida.splice(0);
-        if (ice.length && conexiones.current.get(ap) === c) enviarLlamada({ tipo: "ice", para: ap, ice });
+        if (ice.length && conexiones.current.get(ap) === c) enviarLlamada({ tipo: "ice", para: ap, ice, cx: c.id });
       }, 150);
     };
     pc.ontrack = (ev) => {
@@ -239,9 +262,14 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
       if (conexiones.current.get(ap) !== c) return;
       const s = pc.connectionState;
       if (s === "connected") {
+        c.malDesde = null;
+        rehechas.current.delete(ap);
         ponerRemoto(ap, { estado: "bien" });
         limitarTodas();
-      } else if (s === "failed") {
+        return;
+      }
+      c.malDesde ??= ahora();
+      if (s === "failed") {
         // Se vuelve a buscar camino (solo al fallar: «disconnected» se arregla solo)
         ponerRemoto(ap, { estado: "fallo" });
         if (c.ofrezco) void ofrecer(ap, true);
@@ -269,9 +297,9 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     const pc = c.pc;
     try {
       await pc.setLocalDescription(await pc.createOffer(reinicio ? { iceRestart: true } : undefined));
-      if (conexiones.current.get(ap) === c && pc.localDescription) enviarLlamada({ tipo: "sdp", para: ap, sdp: pc.localDescription.toJSON() });
+      if (conexiones.current.get(ap) === c && pc.localDescription) enviarLlamada({ tipo: "sdp", para: ap, sdp: pc.localDescription.toJSON(), cx: c.id });
     } catch {
-      /* se vuelve a probar si cambia quién está */
+      /* se vuelve a probar si cambia quién está (o al rehacerla) */
     }
   };
 
@@ -285,7 +313,8 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     const ap = m.de;
     if (m.tipo === "ice") {
       const c = conexiones.current.get(ap);
-      if (!c) return;
+      // (de una conexión suya que ya no es la que tenemos: se tira)
+      if (!c || (m.cx && c.suyo && m.cx !== c.suyo)) return;
       if (c.pc.remoteDescription) for (const i of m.ice) await c.pc.addIceCandidate(i).catch(() => undefined);
       else c.esperando.push(...m.ice);
       return;
@@ -293,8 +322,14 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     let c = conexiones.current.get(ap);
     try {
       if (m.sdp.type === "offer") {
+        // El otro ha rehecho su conexión (otro número): la de aquí ya no vale, se empieza otra
+        if (c && m.cx && c.suyo && m.cx !== c.suyo) {
+          cerrar(ap);
+          c = undefined;
+        }
         const nueva = !c;
-        if (!c) c = crear(ap, false, e);
+        if (!c) c = crear(ap, false, e, m.cx ?? null);
+        c.suyo = m.cx ?? c.suyo;
         const pc = c.pc;
         await pc.setRemoteDescription(m.sdp);
         // (después de su oferta: así van por los mismos canales que abre él)
@@ -305,8 +340,9 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
         }
         await soltar(c);
         await pc.setLocalDescription(await pc.createAnswer());
-        if (conexiones.current.get(ap) === c && pc.localDescription) enviarLlamada({ tipo: "sdp", para: ap, sdp: pc.localDescription.toJSON() });
+        if (conexiones.current.get(ap) === c && pc.localDescription) enviarLlamada({ tipo: "sdp", para: ap, sdp: pc.localDescription.toJSON(), cx: c.id });
       } else if (c && c.pc.signalingState === "have-local-offer") {
+        c.suyo = m.cx ?? c.suyo;
         await c.pc.setRemoteDescription(m.sdp);
         await soltar(c);
       }
@@ -353,9 +389,19 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     .sort()
     .join(" ");
   useEffect(() => {
-    if (!activa.current || !miAparato) return;
+    // (mientras la sesión se reconecta no se sabe quién está: las conexiones siguen como estaban)
+    if (!activa.current || !miAparato || !enSala) return;
     const quedan = new Set(otros ? otros.split(" ") : []);
-    const idos = [...conexiones.current.keys()].filter((ap) => !quedan.has(ap));
+    for (const ap of quedan) ausentes.current.delete(ap);
+    // (con la conexión aún viva se le espera un poco: puede que solo se le haya cortado la sesión)
+    const idos = [...conexiones.current.entries()]
+      .filter(([ap, c]) => {
+        if (quedan.has(ap)) return false;
+        if (c.pc.connectionState !== "connected") return true;
+        if (!ausentes.current.has(ap)) ausentes.current.set(ap, ahora());
+        return false;
+      })
+      .map(([ap]) => ap);
     for (const ap of idos) cerrar(ap);
     for (const ap of quedan) if (!conexiones.current.has(ap) && miAparato < ap) void ofrecer(ap);
     if (!idos.length) return;
@@ -368,7 +414,41 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     );
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entrada, pid, miAparato, otros]);
+  }, [entrada, pid, miAparato, otros, enSala]);
+
+  // Una conexión que no conecta (o se cortó y no vuelve) se rehace entera: la del que ofrece, con otra
+  // oferta; la del otro, se suelta para recibir la nueva. Cada vez se espera el doble (hasta 2 min).
+  useEffect(() => {
+    if (!entrada) return;
+    const t = setInterval(() => {
+      if (!activa.current || !miAparato || document.visibilityState !== "visible") return;
+      const ya = ahora();
+      // (quien dejó de verse en la sesión y no ha vuelto: fuera)
+      for (const [ap, desde] of [...ausentes.current]) {
+        if (ya - desde < AUSENTE_MS && conexiones.current.get(ap)?.pc.connectionState === "connected") continue;
+        cerrar(ap);
+        setRemotos((r) => {
+          const n = { ...r };
+          delete n[ap];
+          return n;
+        });
+      }
+      for (const [ap, c] of [...conexiones.current]) {
+        if (ausentes.current.has(ap)) continue;
+        if (c.malDesde === null) continue;
+        const veces = rehechas.current.get(ap) ?? 0;
+        const espera = Math.min(REHACER_TOPE_MS, REHACER_MS * 2 ** veces) + (c.ofrezco ? 0 : REHACER_MS);
+        if (ya - c.malDesde < espera) continue;
+        rehechas.current.set(ap, veces + 1);
+        cerrar(ap);
+        ponerRemoto(ap, { stream: null, estado: "conectando" });
+        if (miAparato < ap) void ofrecer(ap);
+      }
+    }, 3000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entrada, miAparato]);
+
 
   // Quién habla: su ventanita se ilumina
   useEffect(() => {
@@ -593,6 +673,24 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     setAvisoCam(null);
     setCam(true);
   };
+  // Al volver a la app (el iPhone apaga la cámara y el micro al salir): lo que se apagó, se enciende otra vez
+  useEffect(() => {
+    if (!entrada) return;
+    const volver = () => {
+      const e = activa.current;
+      if (document.visibilityState !== "visible" || !e) return;
+      const audio = e.stream.getAudioTracks()[0];
+      if (audio && audio.readyState === "ended") void cambiarMicro(musicaAhora.current);
+      const video = e.stream.getVideoTracks()[0];
+      if (video && video.readyState === "ended") {
+        e.stream.removeTrack(video);
+        setCam(false);
+        void pedirCamara();
+      }
+    };
+    document.addEventListener("visibilitychange", volver);
+    return () => document.removeEventListener("visibilitychange", volver);
+  });
   const alternarCam = () => {
     if (!entrada) return;
     if (!entrada.stream.getVideoTracks().length) {
