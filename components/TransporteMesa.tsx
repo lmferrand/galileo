@@ -9,6 +9,9 @@ import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type 
 import { formatoTiempo } from "@/lib/pistas/tipos";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import type { Practica } from "./PracticaBucle";
+import LetraEnPantalla from "./LetraKaraoke";
+import { conMomentos, type LineaLetra } from "@/lib/pistas/letra";
+import { useVerLetraMesa } from "@/lib/pistas/verLetra";
 
 export interface Transporte {
   tocando: boolean;
@@ -45,6 +48,8 @@ export interface Transporte {
   onMarca?: () => number | null;
   /** Antes de grabar: la línea va a la marca (si la hay y manda) */
   alMarca?: () => void;
+  /** La letra con el momento de cada línea: se ve en la pantalla mientras suena (botón «Letra» de arriba) */
+  letra?: LineaLetra[];
 }
 
 /** Lo más corto que puede ser un trozo, en segundos */
@@ -205,6 +210,10 @@ export default function TransporteMesa({
     return `${arriba} L${onda.length},0${abajo} Z`;
   }, [onda]);
 
+  // La letra, si la canción la tiene marcada y no se ha escondido
+  const verLetra = useVerLetraMesa();
+  const conLetra = verLetra && !!t.letra && conMomentos(t.letra);
+
   return (
     <section className={`pantalla-cancion${conCinta ? " en-cinta" : ""}`} aria-label="Reproductor de la canción">
       <div
@@ -230,6 +239,8 @@ export default function TransporteMesa({
           </span>
           {aviso ? (
             <span className="pc-ayuda pc-aviso">{aviso}</span>
+          ) : conLetra ? (
+            <LetraEnPantalla letra={t.letra!} posicion={t.posicion} />
           ) : trozo ? (
             <span className={`pc-trozo-texto${t.repetir ? " on" : ""}`}>
               {formatoTiempo(trozo.desde)} – {formatoTiempo(trozo.hasta)}

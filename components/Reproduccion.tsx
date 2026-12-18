@@ -2770,6 +2770,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       inicio,
       onMarca: pulsarMarca,
       alMarca,
+      letra,
     },
     letra,
     retrasoSalida: () => rep.current?.retrasoSalida() ?? 0,

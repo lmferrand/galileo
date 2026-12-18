@@ -8171,55 +8171,11 @@ span.letra-frase {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 }
 
-/* La letra en la Mesa, como un karaoke: bajo los botones de arriba, sin tapar los toques */
+/* El botón «Letra» de arriba en la Mesa (la letra va en la pantalla de la grabadora: mesa.css) */
 .estudio-letra {
   margin-left: 8px;
 }
 .estudio-letra.on {
   border-color: rgba(232, 190, 120, 0.65);
   color: #ffd9a0;
-}
-.letra-karaoke.en-mesa {
-  position: fixed;
-  z-index: 5;
-  top: calc(max(12px, env(safe-area-inset-top)) + 50px);
-  left: 50%;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: min(680px, calc(100vw - 32px));
-  padding: 8px 18px 9px;
-  border-radius: 14px;
-  background: rgba(14, 8, 4, 0.72);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  color: #f6ecdc;
-  text-align: center;
-  pointer-events: none;
-}
-.letra-k-ahora {
-  margin: 0;
-  font-size: clamp(17px, 2.6vw, 24px);
-  font-weight: 700;
-  line-height: 1.25;
-  animation: letra-entra var(--dur-corta, 180ms) ease-out;
-}
-.letra-k-ahora.espera {
-  opacity: 0.55;
-}
-.letra-k-luego {
-  margin: 3px 0 0;
-  font-size: clamp(13px, 1.8vw, 16px);
-  line-height: 1.25;
-  opacity: 0.6;
-}
-@keyframes letra-entra {
-  from {
-    opacity: 0.3;
-    transform: translateY(5px);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .letra-k-ahora {
-    animation: none;
-  }
 }

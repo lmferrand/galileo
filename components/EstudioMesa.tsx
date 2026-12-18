@@ -19,8 +19,8 @@ import PantallasMesa from "./PantallasMesa";
 import PanelProyecto from "./PanelProyecto";
 import CancionesEquipo from "./CancionesEquipo";
 import Hoja from "./Hoja";
-import LetraKaraoke from "./LetraKaraoke";
 import { conMomentos } from "@/lib/pistas/letra";
+import { ponerVerLetraMesa, useVerLetraMesa } from "@/lib/pistas/verLetra";
 import { colorDe, iniciales } from "@/lib/proyectos/sala";
 import type { Cancion } from "@/lib/pistas/tipos";
 
@@ -98,17 +98,10 @@ export default function EstudioMesa({
   const tumbada = usePantallaTumbada(!enMarco);
   // La hoja del proyecto (quién está, propuestas y partituras), desde la pastilla de «en directo»
   const [verProyecto, setVerProyecto] = useState(false);
-  // La letra que avanza con la canción (si tiene líneas marcadas): se ve salvo que la escondas (lo recuerda el aparato)
+  // La letra en la pantalla de la grabadora (si tiene líneas marcadas): se ve salvo que la escondas (lo recuerda el aparato)
   const hayLetra = !!pistas?.letra && conMomentos(pistas.letra);
-  const [verLetra, setVerLetra] = useState(leerVerLetra);
-  const cambiarVerLetra = (v: boolean) => {
-    setVerLetra(v);
-    try {
-      localStorage.setItem(CLAVE_LETRA, v ? "1" : "0");
-    } catch {
-      /* sin almacenamiento: vale para esta vez */
-    }
-  };
+  const verLetra = useVerLetraMesa();
+  const cambiarVerLetra = ponerVerLetraMesa;
   const cerrarProyecto = useCallback(() => setVerProyecto(false), []);
   const sala = pistas?.sala;
 
@@ -257,7 +250,6 @@ export default function EstudioMesa({
             onAbrirSala={() => setVerProyecto(true)}
             letra={hayLetra ? { ver: verLetra, onCambiar: cambiarVerLetra } : undefined}
           />
-          {hayLetra && verLetra && pistas && <LetraKaraoke letra={pistas.letra!} posicion={pistas.transporte.posicion} className="en-mesa" />}
           <ConsolaMesa
             tumbada={tumbada}
             alVerTumbada={alVerTumbada}
@@ -303,15 +295,6 @@ export default function EstudioMesa({
       )}
     </div>
   );
-}
-
-const CLAVE_LETRA = "galileo:mesa:letra";
-function leerVerLetra(): boolean {
-  try {
-    return localStorage.getItem(CLAVE_LETRA) !== "0";
-  } catch {
-    return true;
-  }
 }
 
 function Arriba({
