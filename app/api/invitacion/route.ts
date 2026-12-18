@@ -1,10 +1,14 @@
 // Las invitaciones personales a un equipo: «ver» (sin cuenta: de quién es y para qué equipo)
 // y «aceptar» (con tu sesión, o creando tu cuenta con el propio enlace: nombre, correo y
-// contraseña, sin correos de confirmación). Cada enlace vale para una sola persona.
+// contraseña, sin correos de confirmación). Cada enlace vale para una sola persona. Para aceptar hay que
+// aceptar también las condiciones y la privacidad de ahora (`acepto`: su versión), y con ellas el permiso
+// de compartir con el equipo: queda apuntado en la cuenta (lib/cuenta/servidor).
 
 import { asegurarBucket, falloServidor, respuesta, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
 import { anadirMiembro, caducada, cancionesDelEquipo, escribirJson, leerJson, miembroDe, nombreDe, ruta, textoCorto, tokenValido, type Invitacion, type Proyecto } from "@/lib/proyectos/servidor";
 import type { User } from "@supabase/supabase-js";
+import { aceptarCondiciones, galileoNuevo } from "@/lib/cuenta/servidor";
+import { VERSION_CONDICIONES } from "@/lib/legal";
 
 const CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -31,6 +35,7 @@ export async function POST(req: Request) {
     }
     if (c.accion !== "aceptar") return respuesta({ error: "No entiendo qué quieres hacer." }, 400);
     if (caducada(inv)) return respuesta({ error: "Esta invitación ha caducado: pide otra a quien te invitó." }, 410);
+    if (c.acepto !== VERSION_CONDICIONES) return respuesta({ error: "Para entrar tienes que aceptar las condiciones de uso y la privacidad." }, 400);
 
     // Con sesión: es esa persona. Sin sesión: se crea su cuenta con el enlace.
     let usuario: User | null = await usuarioDe(req);
@@ -48,6 +53,7 @@ export async function POST(req: Request) {
         password: contrasena,
         email_confirm: true,
         user_metadata: { nombre },
+        app_metadata: { galileo: galileoNuevo(["equipo"]) },
       });
       if (error || !data.user) {
         if (/already|registered|exists/i.test(error?.message ?? "")) {
@@ -59,6 +65,7 @@ export async function POST(req: Request) {
       cuentaNueva = true;
     }
     if (inv.usada && inv.usada.uid !== usuario.id) return respuesta({ error: "Esta invitación ya la ha usado otra persona." }, 409);
+    if (!cuentaNueva) await aceptarCondiciones(usuario.id, ["equipo"]);
 
     if (!(await miembroDe(proyecto.id, usuario.id))) {
       await anadirMiembro(proyecto, { uid: usuario.id, nombre: nombre || nombreDe(usuario), rol: "musico", desde: Date.now() });

@@ -5,6 +5,7 @@ import type { Notacion } from "@/lib/notas";
 import { guardarEntrada, leerEntrada, listarEntradas, pedirAudio, type Entrada } from "@/lib/entrada";
 import { antesDelMicro } from "@/lib/sesionAudio";
 import { InterruptorLupa } from "./LupaMandos";
+import MisDatos from "./MisDatos";
 import { guardarMiInstrumento, leerMiInstrumento, MIS_INSTRUMENTOS, type MiInstrumento } from "@/lib/miInstrumento";
 
 interface Props {
@@ -136,6 +137,7 @@ export default function Ajustes({ la4, notacion, onLa4, onNotacion, onEntrada }:
         <h3>Tenerla a mano</h3>
         <p className="ajustes-ayuda">En el iPhone, abre esta página en Safari, toca el botón de compartir y elige «Añadir a pantalla de inicio». Así se abre como una app y funciona sin internet.</p>
       </section>
+      <MisDatos />
       {medidas && <p className="ajustes-medidas">Medidas de la pantalla: {medidas}</p>}
     </div>
   );

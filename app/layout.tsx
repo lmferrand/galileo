@@ -3,11 +3,13 @@ import { Bodoni_Moda, Manrope } from "next/font/google";
 import RegistroOffline from "@/components/RegistroOffline";
 import HuecoIphone from "@/components/HuecoIphone";
 import LupaMandos from "@/components/LupaMandos";
+import AvisosCuenta from "@/components/AvisosCuenta";
 import "./globals.css";
 import "./pistas.css";
 import "./aprender.css";
 import "./mesa.css";
 import "./equipo.css";
+import "./legal.css";
 
 const bodoni = Bodoni_Moda({
   subsets: ["latin", "symbols"],
@@ -57,6 +59,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <RegistroOffline />
         <HuecoIphone />
         <LupaMandos />
+        <AvisosCuenta />
       </body>
     </html>
   );

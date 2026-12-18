@@ -3,6 +3,7 @@
 // de un solo uso que da el servidor. Al final va el info.json.
 
 import { actualizarCancion, leerAudios, leerCancion } from "@/lib/pistas/almacen";
+import { asegurarPermiso } from "@/lib/cuenta/cliente";
 import { leerWav } from "@/lib/pistas/wav";
 import { PISTAS, type Cancion } from "@/lib/pistas/tipos";
 import { listarNube, nube, permisosSubida, type InfoNube } from "./cliente";
@@ -27,6 +28,8 @@ export function codificar(datos: Int16Array): Promise<ArrayBuffer> {
 }
 
 export async function subirCancion(cancion: Cancion, alProgreso: (fraccion: number) => void) {
+  // (la primera vez, tu permiso para guardar tus canciones en tu nube)
+  await asegurarPermiso("nube");
   const ids = PISTAS.map((p) => p.id);
   const { bucket, permisos } = await permisosSubida(cancion.id);
   const audios = await leerAudios(cancion.id, ids);

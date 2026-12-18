@@ -11,6 +11,7 @@ import {
   claveFuenteValida,
   fuenteDeNombre,
   borrar,
+  borrarEquipoEntero,
   borrarLaCancion,
   caducada,
   canalDeCancion,
@@ -18,7 +19,6 @@ import {
   cancionesDelEquipo,
   equipoDe,
   MAX_CANCIONES_EQUIPO,
-  CARPETA_COSA,
   enlaces,
   idCosaValido,
   nuevoId,
@@ -302,33 +302,7 @@ async function salir(uid: string, c: Cuerpo) {
 async function borrarProyecto(uid: string, c: Cuerpo) {
   const p = await deDueno(uid, c.pid);
   if (p instanceof Response) return p;
-  // Las canciones añadidas al equipo, con todo lo suyo
-  for (const s of await cancionesDelEquipo(p)) {
-    if (s.id === p.id) continue;
-    await borrarLaCancion(s.id);
-    await borrar([ruta.proyecto(s.id), ruta.cancion(p.id, s.id)]);
-  }
-  const fichas = await archivosDe(ruta.canciones(p.id));
-  if (fichas.length) await borrar(fichas.map((f) => `${ruta.canciones(p.id)}/${f.nombre}`));
-  const miembros = await listarJson<Miembro>(ruta.miembros(p.id));
-  const invitaciones = await listarJson<Invitacion>(ruta.invitacionesDe(p.id));
-  // Partituras, propuestas y tomas: todos sus archivos
-  for (const tipo of Object.keys(CARPETA_COSA) as TipoCosa[]) {
-    const carpeta = ruta.cosas(p.id, tipo);
-    const archivos = await archivosDe(carpeta);
-    for (let i = 0; i < archivos.length; i += 100) await borrar(archivos.slice(i, i + 100).map((a) => `${carpeta}/${a.nombre}`));
-  }
-  await borrar([
-    ...miembros.flatMap((m) => [ruta.indice(m.uid, p.id), ruta.miembro(p.id, m.uid)]),
-    ...invitaciones.flatMap((i) => [ruta.invitacion(i.token), ruta.invitacionDe(p.id, i.token)]),
-    ...PISTAS_NUBE.map((x) => ruta.base(p.id, x)),
-    ruta.mezcla(p.id),
-    ruta.edicion(p.id),
-    ruta.proyecto(p.id),
-  ]);
-  // Los sonidos de la edición
-  const sonidos = await archivosDe(ruta.fuentes(p.id));
-  for (let i = 0; i < sonidos.length; i += 100) await borrar(sonidos.slice(i, i + 100).map((a) => `${ruta.fuentes(p.id)}/${a.nombre}`));
+  await borrarEquipoEntero(p);
   return respuesta({ ok: true });
 }
 
@@ -606,6 +580,8 @@ async function subirFuente(uid: string, c: Cuerpo) {
   const hay = await archivosDe(ruta.fuentes(m.proyecto.id));
   if (hay.length >= SONIDOS_MAX) return respuesta({ error: "El proyecto ya tiene muchos sonidos: borrad tomas que no uséis." }, 400);
   const permiso = await permisoSubida(ruta.fuente(m.proyecto.id, c.clave, frames));
+  // (quién lo sube: si borra su cuenta, se borra con ella)
+  await escribirJson(ruta.sonidoDe(uid, m.proyecto.id, c.clave, frames), { pid: m.proyecto.id, clave: c.clave, frames });
   return respuesta({ bucket: BUCKET, ...permiso });
 }
 

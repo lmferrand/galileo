@@ -20,6 +20,7 @@
 // Va de aparato a aparato: no gasta mensajes del servidor de la sesión.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { asegurarPermiso } from "@/lib/cuenta/cliente";
 import { sesionActual } from "@/lib/nube/cliente";
 import type { Aparato, EnLlamada, EstadoSala, MensajeLlamada, SenalLlamada } from "./sala";
 
@@ -363,6 +364,15 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     return () => clearTimeout(t);
   }, [invitacion]);
 
+  /** Tu permiso para que tu imagen y tu voz lleguen al equipo (la primera vez se pregunta) */
+  const conPermiso = () =>
+    asegurarPermiso("camara").then(
+      () => true,
+      (e: unknown) => {
+        setError((e as Error).message);
+        return false;
+      },
+    );
   /** `callado`: sin pedir cámara ni micro (en la Mesa): ves y oyes, y enciendes lo tuyo si quieres */
   const entrar = async (callado = false) => {
     if (entrando || entrada || !pid) return;
@@ -385,6 +395,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
       setError("Este navegador no deja usar la cámara ni el micro.");
       return;
     }
+    if (!(await conPermiso())) return;
     setEntrando(true);
     // Con cámara si se puede; si no (no hay, o no la deja), solo con el micro
     let falloCam: unknown = null;
@@ -490,6 +501,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
       setError("Este navegador no deja usar el micro.");
       return;
     }
+    if (!(await conPermiso())) return;
     setPidiendoMic(true);
     let fallo: unknown = null;
     const nuevo = await navigator.mediaDevices
@@ -526,6 +538,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
   const pedirCamara = async () => {
     const e = activa.current;
     if (!e || pidiendoCam) return;
+    if (!(await conPermiso())) return;
     setPidiendoCam(true);
     let fallo: unknown = null;
     const pedir = (video: MediaTrackConstraints | boolean) =>

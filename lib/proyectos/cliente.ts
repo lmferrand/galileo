@@ -4,6 +4,8 @@
 // proyectos con `equipo` (ver lib/proyectos/servidor).
 
 import { esCaratula } from "@/lib/pistas/caratula";
+import { asegurarPermiso } from "@/lib/cuenta/cliente";
+import { VERSION_CONDICIONES } from "@/lib/legal";
 import { llamar, nube, sesionActual } from "@/lib/nube/cliente";
 import { importarPistas } from "@/lib/pistas/importar";
 import { listarCanciones } from "@/lib/pistas/almacen";
@@ -69,9 +71,11 @@ export interface InfoInvitacion {
 // canciones): las que llegan seguidas comparten una sola llamada
 const vistos = new Map<string, { t: number; p: Promise<VistaDeProyecto> }>();
 const VISTO_MS = 4000;
-const proyectos = <T>(accion: string, datos: Record<string, unknown> = {}) => {
+const proyectos = async <T>(accion: string, datos: Record<string, unknown> = {}) => {
   // (lo que cambia algo deja sin valor lo último que se vio)
   if (accion !== "ver" && accion !== "lista") vistos.clear();
+  // Ver tus equipos no comparte nada; entrar en uno o crearlo, sí: la primera vez, tu permiso
+  if (accion !== "lista") await asegurarPermiso("equipo");
   return llamar<T>("/api/proyectos", { accion, ...datos });
 };
 
@@ -233,8 +237,9 @@ async function invitacion<T>(datos: Record<string, unknown>): Promise<T> {
   return r;
 }
 export const verInvitacion = (token: string) => invitacion<InfoInvitacion>({ accion: "ver", token });
+/** Aceptar la invitación es aceptar también las condiciones y la privacidad de ahora */
 export const aceptarInvitacion = (token: string, cuenta?: { nombre: string; correo: string; contrasena: string }) =>
-  invitacion<{ pid: string; cuentaNueva: boolean }>({ accion: "aceptar", token, ...cuenta });
+  invitacion<{ pid: string; cuentaNueva: boolean }>({ accion: "aceptar", token, acepto: VERSION_CONDICIONES, ...cuenta });
 
 // ---------- La canción base en el aparato ----------
 export const idLocal = (pid: string) => `p-${pid}`;

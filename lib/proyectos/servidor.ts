@@ -15,6 +15,7 @@
 //   proyectos/<pid>/invitaciones/<token>.json las invitaciones (para listarlas)
 //   invitaciones/<token>.json                 la misma invitación (para buscarla por su enlace)
 //   usuarios/<uid>/proyectos/<pid>.json       los proyectos de cada uno (para su lista)
+//   usuarios/<uid>/sonidos/<pid>.<clave>.<n>.json  los sonidos de la edición que subió (para borrarlos con su cuenta)
 //   proyectos/<pid>/partituras/<id>.json|.pdf|.jpg…  las partituras (su ficha y el archivo)
 //   proyectos/<pid>/propuestas/<id>.json      lo que propone cada uno en un punto de la canción
 //   proyectos/<pid>/tomas/<id>.json|.mp3      las tomas que comparte cada uno (su ficha y el sonido)
@@ -154,6 +155,9 @@ export const ruta = {
   /** Las canciones añadidas a un equipo (una ficha por canción) */
   canciones: (equipo: string) => `proyectos/${equipo}/canciones`,
   cancion: (equipo: string, pid: string) => `proyectos/${equipo}/canciones/${pid}.json`,
+  /** Los sonidos de la edición que subió cada uno (lib/cuenta/servidor los borra con su cuenta) */
+  sonidosDe: (uid: string) => `usuarios/${uid}/sonidos`,
+  sonidoDe: (uid: string, pid: string, clave: string, frames: number) => `usuarios/${uid}/sonidos/${pid}.${clave}.${frames}.json`,
 };
 
 /** La clave de un sonido de la edición (la de su audio en el aparato) */
@@ -265,6 +269,27 @@ export async function borrarLaCancion(pid: string) {
     for (let i = 0; i < archivos.length; i += 100) await borrar(archivos.slice(i, i + 100).map((a) => `${carpeta}/${a.nombre}`));
   }
   await borrar([...PISTAS_NUBE.map((x) => ruta.base(pid, x)), ruta.mezcla(pid), ruta.edicion(pid)]);
+}
+
+/** Borra un equipo entero: sus canciones con todo lo suyo, sus músicos, sus invitaciones y la lista de cada uno */
+export async function borrarEquipoEntero(p: Proyecto) {
+  // Las canciones añadidas al equipo, con todo lo suyo
+  for (const s of await cancionesDelEquipo(p)) {
+    if (s.id === p.id) continue;
+    await borrarLaCancion(s.id);
+    await borrar([ruta.proyecto(s.id), ruta.cancion(p.id, s.id)]);
+  }
+  const fichas = await archivosDe(ruta.canciones(p.id));
+  if (fichas.length) await borrar(fichas.map((f) => `${ruta.canciones(p.id)}/${f.nombre}`));
+  const miembros = await listarJson<Miembro>(ruta.miembros(p.id));
+  const invitaciones = await listarJson<Invitacion>(ruta.invitacionesDe(p.id));
+  // La primera canción: base, partituras, propuestas, tomas, mezcla, edición y sus sonidos
+  await borrarLaCancion(p.id);
+  await borrar([
+    ...miembros.flatMap((m) => [ruta.indice(m.uid, p.id), ruta.miembro(p.id, m.uid)]),
+    ...invitaciones.flatMap((i) => [ruta.invitacion(i.token), ruta.invitacionDe(p.id, i.token)]),
+    ruta.proyecto(p.id),
+  ]);
 }
 
 /** Mete a alguien en un proyecto (y en su lista de proyectos) */

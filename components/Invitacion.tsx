@@ -2,10 +2,11 @@
 
 // Lo que ve quien abre su enlace de invitación (/invitacion?t=…): quién le invita y a qué equipo.
 // Si no tiene cuenta, la crea aquí mismo (nombre, correo y contraseña); si ya la tiene, entra.
+// Para entrar hay que aceptar las condiciones y la privacidad (la casilla): queda apuntado en la cuenta.
 // Después va al Estudio con el equipo abierto.
 
 import { useEffect, useState } from "react";
-import { entrar, sesionActual } from "@/lib/nube/cliente";
+import { entrar, nube, sesionActual } from "@/lib/nube/cliente";
 import { aceptarInvitacion, verInvitacion, type InfoInvitacion } from "@/lib/proyectos/cliente";
 
 type Modo = "nueva" | "entrar";
@@ -18,6 +19,7 @@ export default function Invitacion() {
   const [nombre, setNombre] = useState("");
   const [correo, setCorreo] = useState("");
   const [clave, setClave] = useState("");
+  const [acepto, setAcepto] = useState(false);
   const [haciendo, setHaciendo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fallo, setFallo] = useState<string | null>(null);
@@ -39,7 +41,11 @@ export default function Invitacion() {
     sesionActual().then((s) => setCorreoSesion(s?.user.email ?? null));
   }, []);
 
-  const irAlProyecto = (pid: string) => {
+  const irAlProyecto = async (pid: string) => {
+    // (la cuenta ya dice que aceptaste: que lo sepa también la sesión de este aparato)
+    await nube()
+      .auth.refreshSession()
+      .catch(() => undefined);
     location.href = `/estudio?proyecto=${pid}`;
   };
 
@@ -49,14 +55,14 @@ export default function Invitacion() {
     setError(null);
     try {
       if (correoSesion) {
-        irAlProyecto((await aceptarInvitacion(token)).pid);
+        await irAlProyecto((await aceptarInvitacion(token)).pid);
       } else if (modo === "entrar") {
         await entrar(correo, clave);
-        irAlProyecto((await aceptarInvitacion(token)).pid);
+        await irAlProyecto((await aceptarInvitacion(token)).pid);
       } else {
         const r = await aceptarInvitacion(token, { nombre, correo, contrasena: clave });
         await entrar(correo, clave);
-        irAlProyecto(r.pid);
+        await irAlProyecto(r.pid);
       }
     } catch (e) {
       const err = e as Error & { existe?: boolean };
@@ -134,7 +140,22 @@ export default function Invitacion() {
                   </label>
                 </>
               )}
-              <button type="submit" className="boton-principal ancho" disabled={haciendo}>
+              <label className="aceptar-casilla">
+                <input type="checkbox" checked={acepto} onChange={(e) => setAcepto(e.target.checked)} required />
+                <span>
+                  He leído y acepto las{" "}
+                  <a href="/condiciones" target="_blank" rel="noopener">
+                    condiciones de uso
+                  </a>{" "}
+                  y la{" "}
+                  <a href="/privacidad" target="_blank" rel="noopener">
+                    privacidad
+                  </a>
+                  . Lo que grabe o suba en el equipo lo
+                  verán sus músicos, y lo que vea del equipo no saldrá de él.
+                </span>
+              </label>
+              <button type="submit" className="boton-principal ancho" disabled={haciendo || !acepto}>
                 {haciendo ? "Entrando en el equipo…" : correoSesion ? "Entrar en el equipo" : modo === "nueva" ? "Crear mi cuenta y entrar" : "Entrar en el equipo"}
               </button>
               {error && <p className="nube-error">{error}</p>}

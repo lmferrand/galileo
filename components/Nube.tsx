@@ -10,6 +10,8 @@ import { importarPistas } from "@/lib/pistas/importar";
 import { formatoMB, formatoTiempo, type Cancion } from "@/lib/pistas/tipos";
 import { ID_EJEMPLO } from "@/lib/pistas/ejemplo";
 import { esCaratula } from "@/lib/pistas/caratula";
+import Hoja from "./Hoja";
+import MisDatos from "./MisDatos";
 
 interface Props {
   canciones: Cancion[];
@@ -23,6 +25,7 @@ export default function Nube({ canciones, esMovil, onCambio, onAbrir }: Props) {
   const [correo, setCorreo] = useState("");
   const [clave, setClave] = useState("");
   const [entrando, setEntrando] = useState(false);
+  const [verDatos, setVerDatos] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [remotas, setRemotas] = useState<InfoNube[] | null>(null);
   const [progreso, setProgreso] = useState<Record<string, { tipo: "subir" | "bajar"; f: number }>>({});
@@ -147,10 +150,18 @@ export default function Nube({ canciones, esMovil, onCambio, onAbrir }: Props) {
     <section className="tarjeta nube" aria-label="Tus canciones en la nube">
       <div className="nube-cabeza">
         <p className="nube-titulo">En la nube</p>
+        <button type="button" className="boton-texto suave" onClick={() => setVerDatos(true)}>
+          Tus datos
+        </button>
         <button type="button" className="boton-texto suave" onClick={() => salir()}>
           Salir
         </button>
       </div>
+      <Hoja abierta={verDatos} titulo="Tu cuenta y tus datos" onCerrar={() => setVerDatos(false)}>
+        <div className="ajustes">
+          <MisDatos conTitulo={false} />
+        </div>
+      </Hoja>
       <p className="nube-texto">
         Has entrado como {sesion.correo}. {esMovil ? "Lo que separes aquí se sube solo, y lo del ordenador lo bajas desde esta lista." : "Lo que separes aquí se sube solo para tenerlo en el móvil."}
       </p>
