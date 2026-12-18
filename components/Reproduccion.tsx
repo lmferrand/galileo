@@ -2445,6 +2445,18 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const vistaSala: VistaSala = {
     proyecto: vistaProyecto,
     llamada: vistaLlamada,
+    // El chat del equipo (components/ChatEquipo): llega al momento por el canal del equipo
+    chat:
+      proyectoCancion && pidEquipo && cosasProyecto
+        ? {
+            pid: proyectoCancion,
+            eid: pidEquipo,
+            yo: cosasProyecto.yo,
+            dueno: cosasProyecto.dueno,
+            soloLeer: terminado ? "Equipo terminado: el chat ya solo se lee." : undefined,
+            enviarDirecto: (o) => salaEquipo.enviar(o),
+          }
+        : undefined,
     gente: sala.gente.map((p) => ({ ...p, llamada: enLaLlamada.has(p.uid) })),
     equipo:
       equipoCancion && pidEquipo

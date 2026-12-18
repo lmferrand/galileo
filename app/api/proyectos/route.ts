@@ -10,6 +10,8 @@ import {
   bloqueoDe,
   faltaDonacion,
   archivosDe,
+  horaDeMensaje,
+  ultimosDe,
   claveFuenteValida,
   fuenteDeNombre,
   borrar,
@@ -27,6 +29,7 @@ import {
   permisoSubida,
   type Partitura,
   type Propuesta,
+  type MensajeChat,
   type Respuesta,
   type VersionMezcla,
   type TipoCosa,
@@ -99,6 +102,14 @@ export async function POST(req: Request) {
         return await resolver(usuario.id, cuerpo);
       case "guardarVersion":
         return await guardarVersion(usuario.id, cuerpo);
+      case "chat":
+        return await leerChat(usuario.id, cuerpo);
+      case "chatNuevos":
+        return await chatNuevos(usuario.id, cuerpo);
+      case "escribir":
+        return await escribir(usuario.id, cuerpo);
+      case "quitarMensaje":
+        return await quitarMensaje(usuario.id, cuerpo);
       case "quitar":
         return await quitar(usuario.id, cuerpo);
       case "mezcla":
@@ -413,14 +424,74 @@ const MIME: Record<string, string> = { pdf: "application/pdf", jpg: "image/jpeg"
  * Es del proyecto: el proyecto y cómo le llaman en él. Sin aceptar la donación de un equipo de obra
  * voluntaria, nada; si `cambia` y el equipo está terminado, tampoco (solo se ve y se oye).
  */
-async function deMiembro(uid: string, pid: unknown, cambia = false): Promise<{ proyecto: Proyecto; yo: Miembro } | Response> {
+async function deMiembro(uid: string, pid: unknown, cambia = false): Promise<{ proyecto: Proyecto; yo: Miembro; equipo: Proyecto } | Response> {
   if (!pidValido(pid)) return respuesta({ error: "Proyecto no válido." }, 400);
   const [proyecto, yo] = await Promise.all([leerJson<Proyecto>(ruta.proyecto(pid)), miembroDe(pid, uid)]);
   const equipo = proyecto ? await equipoDe(proyecto) : null;
   if (!proyecto || !yo || !equipo) return respuesta({ error: "Este equipo no existe o ya no estás en él." }, 404);
   const b = bloqueoDe(equipo, yo, cambia);
   if (b) return respuesta({ error: b.error, motivo: b.motivo }, b.estado);
-  return { proyecto, yo };
+  return { proyecto, yo, equipo };
+}
+
+// ---------- El chat del equipo (lib/proyectos/chat): un archivo por mensaje, en el equipo ----------
+/** Cuántos mensajes se leen al abrirlo (los últimos) */
+const CHAT_LEER = 80;
+
+/** Los últimos mensajes del chat del equipo, del más antiguo al último */
+async function leerChat(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const carpeta = ruta.chat(m.equipo.id);
+  const nombres = (await ultimosDe(carpeta, CHAT_LEER)).filter((n) => horaDeMensaje(n) !== null);
+  const mensajes = (await Promise.all(nombres.map((n) => leerJson<MensajeChat>(`${carpeta}/${n}`)))).filter((x): x is MensajeChat => !!x);
+  return respuesta({ mensajes: mensajes.sort((a, b) => a.creada - b.creada) });
+}
+
+/** Cuántos mensajes hay desde `desde` (para los no leídos; como mucho 99) */
+async function chatNuevos(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const desde = typeof c.desde === "number" && Number.isFinite(c.desde) ? c.desde : 0;
+  let nuevos = 0;
+  for (const n of await ultimosDe(ruta.chat(m.equipo.id), 100)) {
+    const h = horaDeMensaje(n);
+    if (h === null) continue;
+    if (h <= desde) break;
+    nuevos++;
+  }
+  return respuesta({ nuevos });
+}
+
+async function escribir(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid, true);
+  if (m instanceof Response) return m;
+  const texto =
+    typeof c.texto === "string"
+      ? c.texto
+          .replace(/[ \t]+/g, " ")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim()
+          .slice(0, 1000)
+      : "";
+  if (!texto) return respuesta({ error: "Escribe tu mensaje." }, 400);
+  const mensaje: MensajeChat = { id: nuevoId(), equipo: m.equipo.id, texto, autor: uid, autorNombre: m.yo.nombre, creada: Date.now() };
+  await escribirJson(ruta.mensaje(m.equipo.id, mensaje), mensaje);
+  return respuesta({ mensaje });
+}
+
+/** Quitar un mensaje (quien lo escribió o quien creó el equipo) */
+async function quitarMensaje(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid, true);
+  if (m instanceof Response) return m;
+  if (!idCosaValido(c.id)) return respuesta({ error: "No se sabe qué mensaje." }, 400);
+  const carpeta = ruta.chat(m.equipo.id);
+  const nombre = (await archivosDe(carpeta)).map((a) => a.nombre).find((n) => n.endsWith(`-${c.id}.json`) && horaDeMensaje(n) !== null);
+  const mensaje = nombre ? await leerJson<MensajeChat>(`${carpeta}/${nombre}`) : null;
+  if (!nombre || !mensaje) return respuesta({ error: "Ese mensaje ya no está." }, 404);
+  if (mensaje.autor !== uid && m.equipo.dueno !== uid) return respuesta({ error: "Solo puede quitarlo quien lo escribió o quien creó el equipo." }, 403);
+  await borrar([`${carpeta}/${nombre}`]);
+  return respuesta({ ok: true });
 }
 
 /** Las partituras, las propuestas y las tomas del proyecto (con enlaces de una hora a sus archivos) */

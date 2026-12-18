@@ -146,6 +146,18 @@ export interface TomaProyecto extends DeAlguien {
   frames: number;
   bytes: number;
 }
+/** Un mensaje del chat del equipo */
+export interface MensajeChat extends DeAlguien {
+  /** El equipo (para que cada aparato sepa de cuál es al llegarle) */
+  equipo: string;
+  texto: string;
+}
+/** La hora de un mensaje por el nombre de su archivo (null si no es de un mensaje) */
+export const horaDeMensaje = (nombre: string): number | null => {
+  const h = /^(\d{13})-[\w-]+\.json$/.exec(nombre);
+  return h ? Number(h[1]) : null;
+};
+
 /** Una versión guardada de la mezcla de la Mesa («Mezcla 1», «Más voz»…), para compararlas (A/B) */
 export interface VersionMezcla extends DeAlguien {
   nombre: string;
@@ -172,6 +184,9 @@ export const ruta = {
   cosa: (pid: string, tipo: TipoCosa, id: string, ext = "json") => `proyectos/${pid}/${CARPETA_COSA[tipo]}/${id}.${ext}`,
   /** La mezcla de la Mesa del proyecto (la última que alguien dejó: ver lib/mesa/compartida) */
   mezcla: (pid: string) => `proyectos/${pid}/mezcla.json`,
+  /** El chat del equipo: un archivo por mensaje, con la hora delante (se ordenan por nombre) */
+  chat: (eid: string) => `proyectos/${eid}/chat`,
+  mensaje: (eid: string, m: { id: string; creada: number }) => `proyectos/${eid}/chat/${String(m.creada).padStart(13, "0")}-${m.id}.json`,
   /** La edición de la canción del proyecto (las piezas de la vista de pistas: ver lib/proyectos/edicion) */
   edicion: (pid: string) => `proyectos/${pid}/edicion.json`,
   /** Los sonidos de las tomas y de lo editado (cada uno con su clave y su largo en el nombre) */
@@ -327,6 +342,8 @@ export async function borrarEquipoEntero(p: Proyecto) {
   const invitaciones = await listarJson<Invitacion>(ruta.invitacionesDe(p.id));
   // La primera canción: base, partituras, propuestas, tomas, mezcla, edición y sus sonidos
   await borrarLaCancion(p.id);
+  // El chat
+  for (let mensajes = await archivosDe(ruta.chat(p.id)); mensajes.length; mensajes = await archivosDe(ruta.chat(p.id))) await borrar(mensajes.slice(0, 1000).map((a) => `${ruta.chat(p.id)}/${a.nombre}`));
   await borrar([
     ...miembros.flatMap((m) => [ruta.indice(m.uid, p.id), ruta.miembro(p.id, m.uid)]),
     ...invitaciones.flatMap((i) => [ruta.invitacion(i.token), ruta.invitacionDe(p.id, i.token)]),
@@ -353,6 +370,13 @@ export async function enlacesBase(pid: string): Promise<Record<string, string>> 
 }
 
 export const caducada = (i: Invitacion) => Date.now() > i.caduca;
+
+/** Los últimos `cuantos` archivos de una carpeta por nombre (de último a primero) */
+export async function ultimosDe(carpeta: string, cuantos: number): Promise<string[]> {
+  const { data, error } = await almacen().list(carpeta, { limit: cuantos, sortBy: { column: "name", order: "desc" } });
+  if (error) throw error;
+  return (data ?? []).filter((f) => f.id).map((f) => f.name);
+}
 
 /** Los nombres de los archivos de una carpeta (sin subcarpetas) */
 export async function archivosDe(carpeta: string): Promise<{ nombre: string; bytes: number }[]> {

@@ -228,6 +228,15 @@ export const quitarDelProyecto = (pid: string, tipo: TipoCosa, id: string) => pr
 export const responderComentario = async (pid: string, propuesta: string, texto: string) =>
   (await proyectos<{ respuesta: Respuesta }>("responder", { pid, propuesta, texto })).respuesta;
 export const resolverComentario = (pid: string, id: string, si: boolean) => proyectos("resolver", { pid, id, si });
+/** Un mensaje del chat del equipo */
+export interface MensajeChat extends DeAlguien {
+  equipo: string;
+  texto: string;
+}
+export const leerChat = async (pid: string) => (await proyectos<{ mensajes: MensajeChat[] }>("chat", { pid })).mensajes;
+export const chatNuevos = async (pid: string, desde: number) => (await proyectos<{ nuevos: number }>("chatNuevos", { pid, desde })).nuevos;
+export const escribirChat = async (pid: string, texto: string) => (await proyectos<{ mensaje: MensajeChat }>("escribir", { pid, texto })).mensaje;
+export const quitarMensajeChat = (pid: string, id: string) => proyectos("quitarMensaje", { pid, id });
 export const guardarVersionMezcla = async (pid: string, nombre: string, mezcla: object) =>
   (await proyectos<{ version: VersionMezclaEquipo }>("guardarVersion", { pid, nombre, mezcla })).version;
 

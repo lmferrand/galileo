@@ -21,6 +21,8 @@ import { nube, sesionActual } from "@/lib/nube/cliente";
 import { verProyecto } from "./cliente";
 import type { AjustesCanal } from "@/lib/mesa/ajustes";
 import type { MaestrosCompartidos, MezclaMesa } from "@/lib/mesa/compartida";
+import type { MensajeChat } from "./cliente";
+import { avisarChat } from "./chat";
 import type { Piezas } from "./edicionPiezas";
 
 /** Lo que comparten todos: lo que se oye y cómo */
@@ -51,6 +53,9 @@ export type Orden =
   | { tipo: "mesa"; canal: number; ajustes: AjustesCanal }
   /** La sección general de la Mesa (sin MONITOR: eso es de cada uno) */
   | { tipo: "mesa-general"; general: number; maestros: MaestrosCompartidos }
+  /** Un mensaje del chat del equipo (por el canal del equipo), o que se ha quitado uno */
+  | { tipo: "chat"; mensaje: MensajeChat }
+  | { tipo: "chat-fuera"; equipo: string; id: string }
   /** Ha puesto una versión guardada de la mezcla entera (`nombre`: la versión) */
   | { tipo: "mesa-entera"; mesa: MezclaMesa; nombre: string }
   /** Alguien ha subido o quitado una partitura, una propuesta o una toma (`aviso`: «ha subido una partitura») */
@@ -351,7 +356,10 @@ export function useSala(pid: string | null, { equipo = false, cancion = null }: 
       });
       ch.on("broadcast", { event: "orden" }, ({ payload }) => {
         const m = payload as Mensaje;
-        if (m && m.de !== aparato) receptor.current?.(m, sala);
+        if (!m || m.de === aparato) return;
+        // (el chat del equipo va a quien lo esté mirando: lib/proyectos/chat)
+        if (pasarChat(m)) return;
+        receptor.current?.(m, sala);
       });
       ch.on("broadcast", { event: "llamada" }, ({ payload }) => {
         const m = payload as MensajeLlamada;
@@ -407,22 +415,44 @@ export function useSala(pid: string | null, { equipo = false, cancion = null }: 
  * Quién está ahora en el equipo y en qué canción, sin entrar uno mismo (la pantalla del equipo, en
  * «Equipos»): se escucha la presencia del canal del equipo (`canal`: su secreto, de «ver»).
  */
-export function useGenteEquipo(canal: string | null): Aparato[] {
+export function useGenteEquipo(canal: string | null): { aparatos: Aparato[]; enviar: (o: Orden, quien: string) => void } {
   const [aparatos, setAparatos] = useState<{ canal: string; lista: Aparato[] } | null>(null);
+  const abierto = useRef<{ ch: RealtimeChannel; clave: string } | null>(null);
   useEffect(() => {
     if (!canal) return;
     let vivo = true;
-    const ch = nube().channel(`equipo:${canal}`, { config: { presence: { key: `mira-${crypto.randomUUID()}` } } });
+    const clave = `mira-${crypto.randomUUID()}`;
+    const ch = nube().channel(`equipo:${canal}`, { config: { presence: { key: clave } } });
     ch.on("presence", { event: "sync" }, () => {
       if (vivo) setAparatos({ canal, lista: aparatosDe(ch.presenceState<Presente>(), "") });
     });
-    ch.subscribe();
+    // (el chat del equipo también llega aquí)
+    ch.on("broadcast", { event: "orden" }, ({ payload }) => {
+      const m = payload as Mensaje;
+      if (m && m.de !== clave) pasarChat(m);
+    });
+    ch.subscribe((s) => {
+      if (vivo && s === "SUBSCRIBED") abierto.current = { ch, clave };
+    });
     return () => {
       vivo = false;
+      abierto.current = null;
       void nube().removeChannel(ch);
     };
   }, [canal]);
-  return canal && aparatos?.canal === canal ? aparatos.lista : NINGUNO;
+  const enviar = useCallback((o: Orden, quien: string) => {
+    const a = abierto.current;
+    if (a) void a.ch.send({ type: "broadcast", event: "orden", payload: { ...o, de: a.clave, quien } }).catch(() => undefined);
+  }, []);
+  return { aparatos: canal && aparatos?.canal === canal ? aparatos.lista : NINGUNO, enviar };
+}
+
+/** Si es del chat del equipo, a quien lo esté mirando (true: era del chat) */
+function pasarChat(m: Mensaje): boolean {
+  if (m.tipo === "chat") avisarChat({ tipo: "nuevo", mensaje: m.mensaje });
+  else if (m.tipo === "chat-fuera") avisarChat({ tipo: "fuera", equipo: String(m.equipo), id: String(m.id) });
+  else return false;
+  return true;
 }
 
 /** Las iniciales de un nombre («Marta López» → «ML») */

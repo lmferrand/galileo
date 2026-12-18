@@ -6,6 +6,7 @@
 // En la Mesa va pequeña, arriba a la derecha (`compacta`); en el reproductor, bajo el título.
 
 import { colorDe, iniciales, type Aparato, type EstadoSala, type Persona } from "@/lib/proyectos/sala";
+import { BotonChat, type VistaChat } from "./ChatEquipo";
 import type { Proyecto } from "@/lib/proyectos/cliente";
 import type { VistaProyecto } from "./PanelProyecto";
 import type { VistaLlamada } from "./Llamada";
@@ -36,6 +37,8 @@ export interface VistaSala {
   /** La videollamada (components/Llamada), que es del equipo */
   llamada: VistaLlamada;
   equipo?: VistaEquipo;
+  /** El chat del equipo */
+  chat?: VistaChat;
 }
 
 const enLista = (nombres: string[]) => (nombres.length < 2 ? nombres.join("") : `${nombres.slice(0, -1).join(", ")} y ${nombres[nombres.length - 1]}`);
@@ -96,6 +99,7 @@ export default function SalaProyecto({ sala, compacta = false, onAbrir }: { sala
             )}
           </button>
         )}
+        {sala.chat && <BotonChat chat={sala.chat} compacto={compacta} />}
       </div>
       {/* Mientras otro graba con REC: que se sepa (y no se toque la canción sin querer) */}
       {grabandoOtros.length > 0 && (

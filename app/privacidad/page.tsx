@@ -34,7 +34,7 @@ export default function Privacidad() {
           <strong>Lo que subes a tu nube:</strong> tus canciones, sus pistas, sus nombres y sus carátulas.
         </li>
         <li>
-          <strong>Lo que haces en un equipo:</strong> las canciones del equipo, las tomas que grabas, las partituras, los comentarios y sus respuestas, la mezcla y la edición. En un equipo
+          <strong>Lo que haces en un equipo:</strong> las canciones del equipo, las tomas que grabas, las partituras, los comentarios y sus respuestas, los mensajes del chat, la mezcla y la edición. En un equipo
           de obra voluntaria, también cuándo aceptaste la donación.
         </li>
         <li>
@@ -110,8 +110,8 @@ export default function Privacidad() {
       <ul>
         <li>Mientras tengas la cuenta. Lo que borras se borra en el momento.</li>
         <li>
-          Si borras tu cuenta se borra todo lo tuyo a la vez: la cuenta, tu nube, los equipos que creaste (con todo lo de dentro) y lo que subiste o grabaste en equipos de
-          otros.
+          Si borras tu cuenta se borra todo lo tuyo a la vez: la cuenta, tu nube, los equipos que creaste (con todo lo de dentro) y lo que subiste, grabaste o escribiste en
+          equipos de otros, también tus mensajes del chat.
         </li>
         <li>
           La excepción: lo grabado en una obra voluntaria ya terminada está cedido. Se queda en el equipo sin tu nombre, y lo ya entregado a la entidad lo guarda ella. Para

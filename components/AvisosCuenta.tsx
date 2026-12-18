@@ -29,7 +29,7 @@ const TEXTO: Record<Permiso, { titulo: string; cuerpo: string[]; casilla?: strin
   equipo: {
     titulo: "Trabajar en equipo",
     cuerpo: [
-      "En un equipo, lo que grabas, subes o escribes (tomas, partituras, comentarios, la mezcla y la edición) lo ven y lo oyen sus músicos. Ellos ven también cuándo estás conectado y en qué canción.",
+      "En un equipo, lo que grabas, subes o escribes (tomas, partituras, comentarios, mensajes del chat, la mezcla y la edición) lo ven y lo oyen sus músicos. Ellos ven también cuándo estás conectado y en qué canción.",
       "Nadie de fuera del equipo puede verlo.",
     ],
     casilla: "Lo que suba es mío o tengo permiso para usarlo, y lo que vea u oiga del equipo no saldrá de él.",

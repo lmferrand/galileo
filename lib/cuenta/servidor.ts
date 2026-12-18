@@ -19,6 +19,7 @@ import {
   type Miembro,
   type Proyecto,
   type TipoCosa,
+  type MensajeChat,
 } from "@/lib/proyectos/servidor";
 import { randomUUID } from "node:crypto";
 
@@ -122,6 +123,10 @@ export async function datosDe(u: User) {
         return { cancion: cancion.cancion.nombre, tipo, ...resto };
       }),
       invitacionesQueHiciste: invitaciones.map((i) => ({ para: i.para, creada: new Date(i.creada).toISOString(), usada: !!i.usada })),
+      tusMensajesEnElChat: (await listarJson<MensajeChat>(ruta.chat(p.id)))
+        .filter((x) => x.autor === uid)
+        .sort((a, b) => a.creada - b.creada)
+        .map((x) => ({ texto: x.texto, cuando: new Date(x.creada).toISOString() })),
     });
   }
 
@@ -181,6 +186,8 @@ export async function borrarCuenta(uid: string) {
       const ext = archivoDeCosa(tipo, ficha);
       await borrar([ruta.cosa(cancion.id, tipo, ficha.id), ...(ext ? [ruta.cosa(cancion.id, tipo, ficha.id, ext)] : [])]);
     }
+    // Sus mensajes del chat (también en una obra terminada: no son parte de lo cedido)
+    await borrar((await listarJson<MensajeChat>(ruta.chat(p.id))).filter((x) => x.autor === uid).map((x) => ruta.mensaje(p.id, x)));
     await borrar([ruta.miembro(p.id, uid), ruta.indice(uid, p.id)]);
     // La invitación que usó sigue usada, pero sin decir quién
     for (const i of await listarJson<Invitacion>(ruta.invitacionesDe(p.id))) {

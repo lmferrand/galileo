@@ -6,6 +6,7 @@
 // quiere trabajar a su aparato y la abre como una canción más.
 
 import { useCallback, useEffect, useState } from "react";
+import { BotonChat } from "./ChatEquipo";
 import { entrar, nube, salir, sesionActual } from "@/lib/nube/cliente";
 import { subirCancion } from "@/lib/nube/subir";
 import { ID_EJEMPLO } from "@/lib/pistas/ejemplo";
@@ -328,7 +329,7 @@ function DeProyecto({
     void cargar();
   }, [cargar]);
   // Quién está ahora en el equipo y en qué canción (se escucha su canal, sin entrar uno mismo)
-  const conectados = useGenteEquipo(d?.canalEquipo ?? null);
+  const { aparatos: conectados, enviar: enviarAlEquipo } = useGenteEquipo(d?.canalEquipo ?? null);
 
   if (!d) {
     return (
@@ -395,7 +396,19 @@ function DeProyecto({
       <button type="button" className="boton-texto suave proyecto-volver" onClick={onVolver}>
         ‹ Tus equipos
       </button>
-      <p className="proyectos-titulo">{p.nombre}</p>
+      <div className="equipo-titulo">
+        <p className="proyectos-titulo">{p.nombre}</p>
+        <BotonChat
+          chat={{
+            pid: p.id,
+            eid: p.id,
+            yo,
+            dueno: p.dueno,
+            soloLeer: cerrado ? "Equipo terminado: el chat ya solo se lee." : undefined,
+            enviarDirecto: (o) => enviarAlEquipo(o, miembros.find((m) => m.uid === yo)?.nombre || "Alguien"),
+          }}
+        />
+      </div>
       {(p.obra || cerrado) && (
         <div className={`equipo-estado${cerrado ? " cerrado" : ""}`}>
           {p.obra && (
