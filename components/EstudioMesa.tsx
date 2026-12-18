@@ -19,6 +19,8 @@ import PantallasMesa from "./PantallasMesa";
 import PanelProyecto from "./PanelProyecto";
 import CancionesEquipo from "./CancionesEquipo";
 import Hoja from "./Hoja";
+import LetraKaraoke from "./LetraKaraoke";
+import { conMomentos } from "@/lib/pistas/letra";
 import { colorDe, iniciales } from "@/lib/proyectos/sala";
 import type { Cancion } from "@/lib/pistas/tipos";
 
@@ -96,6 +98,17 @@ export default function EstudioMesa({
   const tumbada = usePantallaTumbada(!enMarco);
   // La hoja del proyecto (quién está, propuestas y partituras), desde la pastilla de «en directo»
   const [verProyecto, setVerProyecto] = useState(false);
+  // La letra que avanza con la canción (si tiene líneas marcadas): se ve salvo que la escondas (lo recuerda el aparato)
+  const hayLetra = !!pistas?.letra && conMomentos(pistas.letra);
+  const [verLetra, setVerLetra] = useState(leerVerLetra);
+  const cambiarVerLetra = (v: boolean) => {
+    setVerLetra(v);
+    try {
+      localStorage.setItem(CLAVE_LETRA, v ? "1" : "0");
+    } catch {
+      /* sin almacenamiento: vale para esta vez */
+    }
+  };
   const cerrarProyecto = useCallback(() => setVerProyecto(false), []);
   const sala = pistas?.sala;
 
@@ -238,7 +251,13 @@ export default function EstudioMesa({
         // La barra va dentro de la consola: así la hoja de efectos la tapa
         <div className="estudio-consola">
           {/* Dentro de la consola no hay ✕: se sale hacia atrás (canal → mesa → las dos) y «Salir del estudio» */}
-          <Arriba onEstudio={() => (enMarco ? enMarco.alSalir() : setFase("volviendo"))} sala={sala} onAbrirSala={() => setVerProyecto(true)} />
+          <Arriba
+            onEstudio={() => (enMarco ? enMarco.alSalir() : setFase("volviendo"))}
+            sala={sala}
+            onAbrirSala={() => setVerProyecto(true)}
+            letra={hayLetra ? { ver: verLetra, onCambiar: cambiarVerLetra } : undefined}
+          />
+          {hayLetra && verLetra && pistas && <LetraKaraoke letra={pistas.letra!} posicion={pistas.transporte.posicion} className="en-mesa" />}
           <ConsolaMesa
             tumbada={tumbada}
             alVerTumbada={alVerTumbada}
@@ -286,7 +305,29 @@ export default function EstudioMesa({
   );
 }
 
-function Arriba({ onCerrar, onEstudio, sala, onAbrirSala }: { onCerrar?: () => void; onEstudio?: () => void; sala?: VistaSala; onAbrirSala?: () => void }) {
+const CLAVE_LETRA = "galileo:mesa:letra";
+function leerVerLetra(): boolean {
+  try {
+    return localStorage.getItem(CLAVE_LETRA) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function Arriba({
+  onCerrar,
+  onEstudio,
+  sala,
+  onAbrirSala,
+  letra,
+}: {
+  onCerrar?: () => void;
+  onEstudio?: () => void;
+  sala?: VistaSala;
+  onAbrirSala?: () => void;
+  /** La canción tiene letra marcada: enseñarla o no */
+  letra?: { ver: boolean; onCambiar: (v: boolean) => void };
+}) {
   return (
     <div className="estudio-arriba">
       {onEstudio && (
@@ -295,6 +336,14 @@ function Arriba({ onCerrar, onEstudio, sala, onAbrirSala }: { onCerrar?: () => v
             <path d="M15 5l-7 7 7 7" />
           </svg>
           Salir del estudio
+        </button>
+      )}
+      {letra && (
+        <button type="button" className={`estudio-boton estudio-letra${letra.ver ? " on" : ""}`} onClick={() => letra.onCambiar(!letra.ver)} aria-pressed={letra.ver} title={letra.ver ? "Esconder la letra" : "Ver la letra mientras suena"}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 6h16M4 11h12M4 16h9" />
+          </svg>
+          Letra
         </button>
       )}
       {/* Las canciones del equipo (cambiar de canción sin salir del estudio) y la sesión en directo:

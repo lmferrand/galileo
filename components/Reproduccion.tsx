@@ -102,6 +102,8 @@ import Llamada, { type VistaLlamada } from "./Llamada";
 import AudiosLlamada from "./AudiosLlamada";
 import RatonesLlamada from "./RatonesLlamada";
 import PanelProyecto, { type VistaProyecto } from "./PanelProyecto";
+import EditorLetra from "./EditorLetra";
+import { conMomentos, type LineaLetra } from "@/lib/pistas/letra";
 import { useCosasProyecto } from "@/lib/proyectos/cosas";
 import {
   bajarBase,
@@ -286,6 +288,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const [velocidad, setVelocidad] = useState(inicial.velocidad);
   const [tono, setTono] = useState(inicial.tono);
   const [marcas, setMarcas] = useState<Marca[]>(inicial.marcas);
+  /** La letra, con el momento de cada línea (lib/pistas/letra) */
+  const [letra, setLetra] = useState<LineaLetra[]>(inicial.letra);
+  const [editandoLetra, setEditandoLetra] = useState(false);
   /** La marca de inicio (⚑): el espacio toca desde ella y, al parar, la línea vuelve a ella */
   const [inicio, setInicio] = useState<number | null>(inicial.inicio);
   /** Las voces (Voz 1 a 4): cada una con sus tomas y sus carpetas; REC graba en `vozRec` */
@@ -395,6 +400,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setVelocidad(a.velocidad);
     setTono(a.tono);
     setMarcas(a.marcas);
+    setLetra(a.letra);
     setInicio(a.inicio);
     setVoces(a.voces);
     setVozRec(a.vozRec);
@@ -634,8 +640,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
 
   // Se guarda lo de esta canción (para la próxima vez y para el repertorio)
   useEffect(() => {
-    guardarAjustesCancion(cancion.id, { volumen, silencio, velocidad, tono, marcas, click, inicio, voces, vozRec });
-  }, [cancion.id, volumen, silencio, velocidad, tono, marcas, click, inicio, voces, vozRec]);
+    guardarAjustesCancion(cancion.id, { volumen, silencio, velocidad, tono, marcas, click, inicio, voces, vozRec, letra });
+  }, [cancion.id, volumen, silencio, velocidad, tono, marcas, click, inicio, voces, vozRec, letra]);
 
   // Las voces de la canción: las apuntadas y las de sus tomas (aunque este aparato no las tuviera)
   const nVoces = Math.min(MAX_VOCES, Math.max(voces.length, ...tomasCancion.map((t) => vozDe(t) + 1)));
@@ -1949,8 +1955,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
 
   // ---- La edición compartida de la vista de pistas (lib/proyectos/useEdicion) ----
   // Lo que no tiene una referencia propia (para leerlo al momento, también justo después de poner lo que llega)
-  const editAhora = useRef({ bloqueadas, quitadas, juntos, voces, marcas, inicio });
-  const editPrevio = useRef({ bloqueadas, quitadas, juntos, voces, marcas, inicio });
+  const editAhora = useRef({ bloqueadas, quitadas, juntos, voces, marcas, inicio, letra });
+  const editPrevio = useRef({ bloqueadas, quitadas, juntos, voces, marcas, inicio, letra });
   /** Los sonidos unidos que usan los clips: al reproductor y a la vista, si están en el aparato y no estaban ya */
   const cargarUnidas = async (clips: ClipPista[], lista: (string | null)[]) => {
     const r = rep.current;
@@ -2034,6 +2040,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       editAhora.current = { ...editAhora.current, inicio: i };
       setInicio(i);
     },
+    letra: (l) => {
+      editAhora.current = { ...editAhora.current, letra: l };
+      setLetra(l);
+    },
     sonido: async (clave, tipo) => {
       const id = cancion.id;
       if (tipo === "toma") {
@@ -2082,7 +2092,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // Cada cambio de la canción en este aparato: a la edición compartida (lo que llega de otros ya está apuntado y no vuelve a salir)
   const avisarCambio = edicion.cambio;
   useEffect(() => {
-    const ahora = { bloqueadas, quitadas, juntos, voces, marcas, inicio };
+    const ahora = { bloqueadas, quitadas, juntos, voces, marcas, inicio, letra };
     const antes = editPrevio.current;
     const e = { ...editAhora.current };
     for (const k of Object.keys(ahora) as (keyof typeof ahora)[]) {
@@ -2092,7 +2102,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     editAhora.current = e;
     editPrevio.current = ahora;
     avisarCambio();
-  }, [tomasCancion, clipsPistas, auto, bloqueadas, quitadas, juntos, voces, marcas, inicio, avisarCambio]);
+  }, [tomasCancion, clipsPistas, auto, bloqueadas, quitadas, juntos, voces, marcas, inicio, letra, avisarCambio]);
   // La videollamada: es del equipo (va por su canal)
   const llamada = useLlamada({
     pid: pidEquipo,
@@ -2761,6 +2771,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       onMarca: pulsarMarca,
       alMarca,
     },
+    letra,
     retrasoSalida: () => rep.current?.retrasoSalida() ?? 0,
     escucharToma: async (toma: Toma) => {
       const r = rep.current;
@@ -2914,6 +2925,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         )}
         tomas={tomasCancion}
         partes={marcas}
+        letra={letra}
+        onLetra={terminado ? undefined : setLetra}
         audiosNuevos={audiosNuevos}
         ondaToma={async (t) => {
           // (la de su archivo entero: la toma enseña su ventana, y al sacar un borde se ve lo que vuelve)
@@ -3091,6 +3104,18 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
             setCaratula(c);
             onRenombrada();
           }}
+        />
+        <EditorLetra
+          abierta={editandoLetra}
+          letra={letra}
+          onCambiar={setLetra}
+          onCerrar={() => setEditandoLetra(false)}
+          posicion={posicion}
+          tocando={tocando}
+          cargando={cargando}
+          onAlternar={alternar}
+          onIr={ir}
+          soloLeer={terminado}
         />
 
         {conSala && <SalaProyecto sala={vistaSala} />}
@@ -3357,6 +3382,25 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               </div>
               <p className="practica-ayuda">
                 Pon la canción donde empieza cada parte y toca su nombre. Luego, tocar la parte va a ella y ↻ la repite. Esta canción lo recuerda, igual que su mezcla y su velocidad.
+              </p>
+
+              <div className="practica-fila letra-fila">
+                <span className="practica-titulo">Letra</span>
+                <span className="practica-ayuda">
+                  {letra.length === 0
+                    ? "Sin letra todavía"
+                    : `${letra.length} ${letra.length === 1 ? "línea" : "líneas"}, ${letra.filter((x) => x.segundo !== null).length} con su momento`}
+                </span>
+                {(!terminado || letra.length > 0) && (
+                  <button type="button" className="chip" onClick={() => setEditandoLetra(true)}>
+                    {terminado ? "Ver la letra" : letra.length ? (conMomentos(letra) ? "Editar la letra" : "Marcar la letra") : "Poner la letra"}
+                  </button>
+                )}
+              </div>
+              <p className="practica-ayuda">
+                {proyectoCancion
+                  ? "La letra avanza con la canción en la Mesa mientras grabas, como un karaoke. La ven todos los del equipo."
+                  : "La letra avanza con la canción en la Mesa mientras grabas, como un karaoke."}
               </p>
 
               <div className="practica-fila click-cancion">

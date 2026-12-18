@@ -42,6 +42,7 @@ import { CRUZADO_CORTO, cruzar, curva, vueltasDe, type Curva, type Fundidos } fr
 import { borrarCerrando, correrDesde, juntarTramos, MODOS_ARRASTRE, resolverSolapes, type Ambito, type ModoArrastre } from "@/lib/pistas/modos";
 import type { ClickCancion, Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
+import { conMomentos, finDe, lineaEn, type LineaLetra } from "@/lib/pistas/letra";
 import { usePasoAtras } from "@/lib/atras";
 import { conCorte, piezasDe, trozoMovido, type Edicion } from "@/lib/pistas/editar";
 import { ONDA_DETALLE_POR_SEGUNDO, ONDA_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
@@ -117,6 +118,10 @@ interface Props {
   /** Tus tomas: las que suenan y las apartadas en su grupo */
   tomas: TomaCancion[];
   partes: Marca[];
+  /** La letra con el momento de cada línea: su fila «Letra» bajo la regla (las líneas se arrastran) */
+  letra?: LineaLetra[];
+  /** Cambiar la letra (sin él, solo se ve: equipo terminado) */
+  onLetra?: (l: LineaLetra[]) => void;
   /** La onda de una toma (se lee al abrir la vista) */
   ondaToma: (t: TomaCancion) => Promise<Ondas | null>;
   /** Cambia cuando llega al aparato el sonido de alguna toma (de otro músico del proyecto): las ondas que faltaban se vuelven a pedir */
@@ -850,6 +855,8 @@ export default function VistaPistas({
   pistas,
   tomas,
   partes,
+  letra,
+  onLetra,
   ondaToma,
   audiosNuevos = 0,
   onSitio: onSitioFuera,
@@ -4820,6 +4827,14 @@ export default function VistaPistas({
                 </span>
               )}
             </div>
+            {letra && conMomentos(letra) && (
+              <div className="vp-cab vp-cab-letra">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 6h16M4 11h12M4 16h9" />
+                </svg>
+                Letra
+              </div>
+            )}
             {pistas.map((p, i) => {
               const tipo = tipoDePista(p.id, p.nombre);
               return (
@@ -5093,6 +5108,7 @@ export default function VistaPistas({
                   </button>
                 ))}
               </div>
+              {letra && conMomentos(letra) && <CarrilLetra letra={letra} pxs={pxs} duracion={duracion} posicion={posicion} onIr={onIr} onLetra={onLetra} />}
               {pistas.map((p) => {
                 const i = PISTAS.findIndex((x) => x.id === p.id);
                 return (
@@ -6115,5 +6131,86 @@ function IconoComentario() {
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" />
     </svg>
+  );
+}
+
+/**
+ * La fila «Letra»: cada línea marcada como un trozo desde su momento hasta la siguiente. Un toque va a
+ * ella; arrastrarla cambia su momento. La que suena se ilumina (se repinta solo al cambiar de línea).
+ */
+function CarrilLetra({
+  letra,
+  pxs,
+  duracion,
+  posicion,
+  onIr,
+  onLetra,
+}: {
+  letra: LineaLetra[];
+  pxs: number;
+  duracion: number;
+  posicion: Posicion;
+  onIr: (s: number) => void;
+  onLetra?: (l: LineaLetra[]) => void;
+}) {
+  const sonando = usePosicion(posicion, (s) => lineaEn(letra, s));
+  const gesto = useRef<{ i: number; x0: number; s0: number; movido: boolean } | null>(null);
+  const [vivo, setVivo] = useState<{ i: number; s: number } | null>(null);
+  const momento = (i: number) => (vivo?.i === i ? vivo.s : letra[i].segundo);
+  const vista = vivo ? letra.map((x, i) => (i === vivo.i ? { ...x, segundo: vivo.s } : x)) : letra;
+  return (
+    <div className="vp-carril vp-carril-letra" aria-label="Letra">
+      {letra.map((x, i) => {
+        const s = momento(i);
+        if (s === null) return null;
+        // (hasta la siguiente línea, sin pisarla: con poco zoom, las líneas seguidas quedan estrechas)
+        const ancho = Math.max(4, (finDe(vista, i, duracion) - s) * pxs - 2);
+        return (
+          <button
+            key={i}
+            type="button"
+            className={`vp-letra${i === sonando ? " sonando" : ""}${vivo?.i === i ? " moviendo" : ""}${ancho < 30 ? " estrecha" : ""}`}
+            style={{ left: s * pxs, width: ancho }}
+            title={`${formatoTiempo(s)} · ${x.texto}${onLetra ? " (arrástrala para cambiar su momento)" : ""}`}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              if (e.button !== 0) return;
+              gesto.current = { i, x0: e.clientX, s0: s, movido: false };
+              if (onLetra) e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const g = gesto.current;
+              if (!g || !onLetra || pxs <= 0) return;
+              const dx = e.clientX - g.x0;
+              if (!g.movido && Math.abs(dx) < 4) return;
+              g.movido = true;
+              setVivo({ i: g.i, s: Math.max(0, Math.min(duracion, Math.round((g.s0 + dx / pxs) * 100) / 100)) });
+            }}
+            onPointerUp={() => {
+              const g = gesto.current;
+              gesto.current = null;
+              if (!g) return;
+              if (!g.movido) {
+                onIr(g.s0);
+                return;
+              }
+              const v = vivo;
+              setVivo(null);
+              if (v && onLetra) onLetra(letra.map((y, j) => (j === v.i ? { ...y, segundo: v.s } : y)));
+            }}
+            onPointerCancel={() => {
+              gesto.current = null;
+              setVivo(null);
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") onIr(s);
+            }}
+          >
+            {x.texto}
+          </button>
+        );
+      })}
+    </div>
   );
 }

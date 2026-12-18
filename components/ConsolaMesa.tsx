@@ -162,6 +162,8 @@ export interface PistasMesa {
   espectros: () => { datos: Float32Array<ArrayBuffer>[]; hz: number } | null;
   /** El metrónomo con el ritmo de la canción (y la cuenta antes de grabar en ese ritmo) */
   metronomo: MetronomoCancion;
+  /** La letra con el momento de cada línea: avanza con la canción en el estudio (components/LetraKaraoke) */
+  letra?: import("@/lib/pistas/letra").LineaLetra[];
 }
 
 type Abierta = { tipo: "entrada" | "pista"; i: number };

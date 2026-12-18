@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import type { Automatizacion } from "@/lib/pistas/automatizacion";
+import type { LineaLetra } from "@/lib/pistas/letra";
 import type { ClipPista, Pista, TomaCancion } from "@/lib/pistas/tipos";
 import {
   autoAComun,
@@ -24,6 +25,8 @@ import {
   idValidoEdicion,
   inicioAComun,
   inicioALocal,
+  letraAComun,
+  letraALocal,
   limpiarPiezas,
   marcasAComun,
   marcasALocal,
@@ -53,6 +56,7 @@ export interface EstadoEdicion {
   voces: VozCancion[];
   marcas: Marca[];
   inicio: number | null;
+  letra: LineaLetra[];
 }
 
 /** Lo que ha cambiado otro (ya puesto en la canción): para que el deshacer de aquí no lo pise */
@@ -77,6 +81,7 @@ export interface AplicarEdicion {
   voces: (v: VozCancion[]) => void;
   marcas: (m: Marca[]) => void;
   inicio: (i: number | null) => void;
+  letra: (l: LineaLetra[]) => void;
   /** Ha llegado al aparato el sonido de esa clave: que suene lo que lo usa */
   sonido: (clave: string, tipo: TipoFuente) => Promise<void>;
   ajenos: (c: CambiosAjenos) => void;
@@ -186,6 +191,7 @@ export function useEdicion(o: Opciones) {
     m.set("voces", vocesAComun(e.voces));
     m.set("marcas", marcasAComun(e.marcas, d));
     m.set("inicio", inicioAComun(e.inicio, d));
+    m.set("letra", letraAComun(e.letra, d));
     return m;
   }, []);
 
@@ -462,6 +468,7 @@ export function useEdicion(o: Opciones) {
     pon("marcas", marcasALocal(lote.get("marcas")?.v, s.d), a.marcas);
     const ini = lote.has("inicio") ? inicioALocal(lote.get("inicio")!.v, s.d) : null;
     pon("inicio", ini, (x) => a.inicio(x.v));
+    pon("letra", letraALocal(lote.get("letra")?.v, s.d), a.letra);
     // Lo que queda aquí, tal como sale ahora del aparato: así no se vuelve a mandar como un cambio
     const ahora = await piezasAhora(s.d);
     for (const [k, e] of lote) {

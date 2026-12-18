@@ -7965,3 +7965,261 @@ button.vp-cab-elige:focus-visible {
 .formato .volumen-opciones button {
   white-space: nowrap;
 }
+
+/* ---------- La letra (components/EditorLetra, LetraKaraoke y su fila en la vista de pistas) ---------- */
+.letra-fila .practica-ayuda {
+  flex: 1;
+  min-width: 0;
+}
+.letra-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.letra-editor .practica-ayuda {
+  margin: 0;
+}
+.letra-texto {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 220px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--linea);
+  background: var(--superficie-2);
+  color: var(--texto);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.letra-botones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.letra-transporte {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.letra-transporte svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.letra-tocar svg path {
+  fill: currentColor;
+}
+.letra-ahora {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.letra-cuenta {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--texto-3);
+}
+.letra-marcar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 64px;
+  padding: 10px 16px;
+  text-align: left;
+}
+.letra-marcar span {
+  font-size: 12.5px;
+  font-weight: 700;
+  opacity: 0.75;
+}
+.letra-marcar strong {
+  font-size: 17px;
+  line-height: 1.3;
+}
+.letra-hecho {
+  margin: 0;
+  font-weight: 700;
+  color: var(--texto-2);
+}
+.letra-lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: min(46vh, 420px);
+  overflow-y: auto;
+  border-top: 1px solid var(--linea);
+}
+.letra-linea {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px;
+  border-bottom: 1px solid var(--linea);
+  border-radius: 8px;
+}
+.letra-linea.toca {
+  background: color-mix(in oklab, var(--laton) 16%, transparent);
+}
+.letra-linea.sonando .letra-frase {
+  color: var(--laton-claro, var(--laton));
+  font-weight: 700;
+}
+.letra-momento {
+  min-width: 54px;
+  padding: 6px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--superficie-2);
+  color: var(--texto-2);
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.letra-momento:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.letra-frase {
+  padding: 6px 2px;
+  border: 0;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+span.letra-frase {
+  cursor: default;
+}
+.letra-acciones {
+  display: flex;
+  gap: 2px;
+}
+
+/* La fila «Letra» de la vista de pistas: más baja que las de sonido */
+.vp-cab.vp-cab-letra {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: var(--vp-letra);
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--texto-2);
+}
+.vp-cab-letra svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.vp-carril.vp-carril-letra {
+  position: relative;
+  height: var(--vp-letra);
+  background: #17110c;
+}
+.vp-cuerpo {
+  --vp-letra: 30px;
+}
+.vp-letra {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid rgba(236, 222, 194, 0.22);
+  border-radius: 6px;
+  background: rgba(236, 222, 194, 0.08);
+  color: var(--texto-2);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 20px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: grab;
+  touch-action: none;
+}
+.vp-letra.estrecha {
+  padding: 0;
+  color: transparent;
+}
+.vp-letra.sonando {
+  border-color: var(--laton);
+  background: color-mix(in oklab, var(--laton) 28%, transparent);
+  color: var(--texto);
+}
+.vp-letra.moviendo {
+  cursor: grabbing;
+  z-index: 2;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+
+/* La letra en la Mesa, como un karaoke: bajo los botones de arriba, sin tapar los toques */
+.estudio-letra {
+  margin-left: 8px;
+}
+.estudio-letra.on {
+  border-color: rgba(232, 190, 120, 0.65);
+  color: #ffd9a0;
+}
+.letra-karaoke.en-mesa {
+  position: fixed;
+  z-index: 5;
+  top: calc(max(12px, env(safe-area-inset-top)) + 50px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(680px, calc(100vw - 32px));
+  padding: 8px 18px 9px;
+  border-radius: 14px;
+  background: rgba(14, 8, 4, 0.72);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: #f6ecdc;
+  text-align: center;
+  pointer-events: none;
+}
+.letra-k-ahora {
+  margin: 0;
+  font-size: clamp(17px, 2.6vw, 24px);
+  font-weight: 700;
+  line-height: 1.25;
+  animation: letra-entra var(--dur-corta, 180ms) ease-out;
+}
+.letra-k-ahora.espera {
+  opacity: 0.55;
+}
+.letra-k-luego {
+  margin: 3px 0 0;
+  font-size: clamp(13px, 1.8vw, 16px);
+  line-height: 1.25;
+  opacity: 0.6;
+}
+@keyframes letra-entra {
+  from {
+    opacity: 0.3;
+    transform: translateY(5px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .letra-k-ahora {
+    animation: none;
+  }
+}

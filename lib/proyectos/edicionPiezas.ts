@@ -4,7 +4,7 @@
 // - los clips de las pistas con sus sonidos unidos («clips»),
 // - la automatización de volumen («auto»), los candados («bloq»), las pistas borradas («quit»),
 // - si suenan juntos los trozos que se pisan («juntos»),
-// - las voces («voces»), las partes («marcas») y la marca de inicio («inicio»).
+// - las voces («voces»), las partes («marcas»), la marca de inicio («inicio») y la letra («letra»).
 // De cada pieza gana siempre el cambio más nuevo: si dos tocan la misma a la vez, se queda el último.
 // Por la sala viajan solo las piezas que cambian, y el proyecto guarda la última de cada una
 // (proyectos/<pid>/edicion.json). Aquí no hay nada del navegador: el servidor también lo usa.
@@ -15,6 +15,7 @@
 
 import { limpiarAutomatizacion, type Automatizacion } from "@/lib/pistas/automatizacion";
 import type { Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
+import { limpiarLetra, type LineaLetra } from "@/lib/pistas/letra";
 import { FRECUENCIA, MAX_VOCES, PISTAS, type ClipPista, type Pista, type RecetaAfinar, type TomaCancion } from "@/lib/pistas/tipos";
 
 /** Una pieza como viaja y se guarda: su valor (null: borrada), su hora y de qué aparato salió */
@@ -25,7 +26,7 @@ export interface Entrada {
 }
 export type Piezas = Record<string, Entrada>;
 
-export const PIEZAS_FIJAS = ["clips", "auto", "bloq", "quit", "juntos", "voces", "marcas", "inicio"] as const;
+export const PIEZAS_FIJAS = ["clips", "auto", "bloq", "quit", "juntos", "voces", "marcas", "inicio", "letra"] as const;
 export type PiezaFija = (typeof PIEZAS_FIJAS)[number];
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -344,6 +345,19 @@ export function inicioALocal(x: unknown, d: number): { v: number | null } | null
   if (x === null) return { v: null };
   const s = numero(x, -60, 6 * 3600);
   return s === undefined ? null : { v: Math.max(0, segundos(s + d / FRECUENCIA)) };
+}
+
+export const letraAComun = (l: LineaLetra[], d: number) => l.map((x) => ({ texto: x.texto, segundo: x.segundo === null ? null : segundos(x.segundo - d / FRECUENCIA) }));
+export function letraALocal(x: unknown, d: number): LineaLetra[] | null {
+  if (!Array.isArray(x)) return null;
+  return limpiarLetra(
+    x.map((y) => {
+      if (!y || typeof y !== "object") return y;
+      const o = y as Record<string, unknown>;
+      const s = numero(o.segundo, -60, 6 * 3600);
+      return { texto: o.texto, segundo: s === undefined ? null : Math.max(0, segundos(s + d / FRECUENCIA)) };
+    }),
+  );
 }
 
 export const bloqALocal = (x: unknown): string[] | null =>

@@ -2,6 +2,7 @@
 // velocidad, el tono, las marcas de sus partes (intro, estrofa…) y su tempo para el click. Así, al
 // volver a abrirla (o en el repertorio de un concierto), suena como la dejaste.
 
+import { limpiarLetra, type LineaLetra } from "./letra";
 import { MAX_VOCES } from "./tipos";
 
 export interface Marca {
@@ -54,6 +55,8 @@ export interface AjustesCancion {
   /** Las voces de la canción (al menos una): REC graba en `vozRec` */
   voces: VozCancion[];
   vozRec: number;
+  /** La letra, con el momento de cada línea (lib/pistas/letra) */
+  letra: LineaLetra[];
 }
 
 export const NOMBRES_PARTES = ["Intro", "Estrofa", "Estribillo", "Puente", "Solo", "Final"];
@@ -71,6 +74,7 @@ export function ajustesPorDefecto(n: number): AjustesCancion {
     inicio: null,
     voces: [vozNueva(0)],
     vozRec: 0,
+    letra: [],
   };
 }
 
@@ -94,6 +98,7 @@ export function leerAjustesCancion(id: string, n: number): AjustesCancion {
       click: leerClick(p.click),
       inicio: typeof p.inicio === "number" && Number.isFinite(p.inicio) && p.inicio >= 0 ? p.inicio : null,
       ...leerVoces(p.voces, p.vozRec),
+      letra: limpiarLetra(p.letra),
     };
   } catch {
     return base;
