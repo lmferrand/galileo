@@ -10,7 +10,7 @@ export const RESPONSABLE = {
   nombre: "Leonardo Ferrand",
   documento: "NIE X4434005L",
   /** Para pedir los datos, corregirlos, borrarlos o quejarse (vacío: solo «Mis datos» de la app) */
-  correo: "",
+  correo: "ferrandleonardo@gmail.com",
 };
 
 export const VERSION_CONDICIONES = "2026-12-18";
