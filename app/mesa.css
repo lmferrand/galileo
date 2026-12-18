@@ -3823,3 +3823,404 @@ html.con-mesa body::before {
   color: #d8ccb8;
   line-height: 1.4;
 }
+
+/* ---------------- Las cámaras del proyecto en la Mesa (PantallasMesa) ---------------- */
+/* Una columna de monitores sobre la madera, a la derecha de la consola: el marco de baquelita, la
+   pantalla con su cristal y, debajo, el nombre en una placa crema como las de la consola. */
+.pm {
+  position: fixed;
+  z-index: 5;
+  top: calc(max(12px, env(safe-area-inset-top)) + 52px);
+  right: max(10px, env(safe-area-inset-right));
+  width: var(--pm-ancho, 112px);
+  max-height: var(--pm-alto, 320px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.pm > * {
+  pointer-events: auto;
+}
+/* Mientras una hoja de la consola (efectos, ayuda…) está abierta, las cámaras no la tapan (se siguen oyendo) */
+.estudio-mesa:has(.estudio-consola .hoja-fondo) .pm,
+.estudio-mesa:has(.hoja-fondo) .pm-grande {
+  visibility: hidden;
+}
+.pm-pantallas {
+  list-style: none;
+  margin: 0;
+  padding: 2px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  min-height: 0;
+}
+.pm-pantallas::-webkit-scrollbar {
+  display: none;
+}
+.pm-pantalla {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  overflow: hidden;
+  border: 5px solid #1b1410;
+  border-radius: 12px;
+  background: radial-gradient(ellipse at 50% 40%, #2c2620 0%, #0d0a08 100%);
+  box-shadow:
+    0 0 0 1px rgba(243, 232, 214, 0.16),
+    0 6px 14px rgba(0, 0, 0, 0.55),
+    inset 0 0 18px rgba(0, 0, 0, 0.8);
+  color: #f3e8d6;
+  font: inherit;
+  cursor: pointer;
+  transition: box-shadow 160ms ease;
+}
+/* El cristal: un brillo arriba, como el de un monitor de tubo */
+.pm-pantalla::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0) 38%);
+  pointer-events: none;
+}
+.pm-pantalla video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: 7px;
+}
+.pm-pantalla.yo video {
+  transform: scaleX(-1);
+}
+.pm-pantalla:focus-visible {
+  outline: 2px solid #f2b544;
+  outline-offset: 2px;
+}
+/* Quien habla: el marco se enciende en ámbar, como la aguja de un VU */
+.pm-pantalla.hablando {
+  box-shadow:
+    0 0 0 2px #f2b544,
+    0 0 16px rgba(242, 181, 68, 0.55),
+    inset 0 0 18px rgba(0, 0, 0, 0.8);
+}
+.pm-pantalla.grabando {
+  box-shadow:
+    0 0 0 2px #e0412f,
+    0 0 16px rgba(224, 65, 47, 0.5),
+    inset 0 0 18px rgba(0, 0, 0, 0.8);
+}
+.pm-pantalla.fuera {
+  cursor: default;
+  opacity: 0.55;
+}
+.pm-cara {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: grid;
+  place-items: center;
+  width: 42%;
+  aspect-ratio: 1;
+  height: auto;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+.pm-nombre {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #efe3c8;
+  color: #2a1a10;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+.pm-nombre .llamada-icono-pequeno {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  color: #b3321f;
+}
+.pm-nombre .llamada-icono-pequeno.musica {
+  color: #2a1a10;
+}
+.pm-rec {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #e0412f;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+.pm-estado {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: rgba(243, 232, 214, 0.8);
+  font-size: 10px;
+  font-weight: 700;
+}
+/* Los mandos de abajo: dos teclas como las de la consola (encendidas, en ámbar) y tres pequeños */
+.pm-mandos {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+}
+.pm-tecla {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 4px 8px;
+  border: 1px solid rgba(0, 0, 0, 0.6);
+  border-radius: 7px;
+  background: linear-gradient(#3a2c22, #241912);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 2px 4px rgba(0, 0, 0, 0.5);
+  color: #f3e8d6;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.pm-tecla svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.pm-tecla.encendida {
+  background: linear-gradient(#ffd27a, #e9a93a);
+  color: #2a1a10;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    0 0 12px rgba(242, 181, 68, 0.45),
+    0 2px 4px rgba(0, 0, 0, 0.5);
+}
+.pm-tecla.entrar {
+  background: linear-gradient(#efe3c8, #d9c7a4);
+  color: #2a1a10;
+}
+.pm-tecla:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.pm-tecla:focus-visible,
+.pm-mando:focus-visible {
+  outline: 2px solid #f2b544;
+  outline-offset: 2px;
+}
+.pm-pequenos {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.pm-mando {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  height: 32px;
+  padding: 0;
+  border: 1px solid rgba(243, 232, 214, 0.2);
+  border-radius: 7px;
+  background: rgba(18, 10, 6, 0.75);
+  color: #f3e8d6;
+  cursor: pointer;
+}
+.pm-mando svg {
+  width: 17px;
+  height: 17px;
+}
+.pm-mando[aria-pressed="true"] {
+  color: #f2b544;
+  border-color: rgba(242, 181, 68, 0.55);
+}
+.pm-mando.colgar {
+  background: #9c2a1c;
+  border-color: rgba(0, 0, 0, 0.5);
+}
+.pm-mando:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* En fila encima de la grabadora (la tableta de pie): las pantallas a lo ancho, los mandos a la derecha */
+.pm.fila {
+  left: max(10px, env(safe-area-inset-left));
+  width: auto;
+  height: var(--pm-alto);
+  max-height: none;
+  flex-direction: row;
+  align-items: stretch;
+}
+.pm.fila .pm-pantallas {
+  flex: 1;
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: calc((var(--pm-alto) - 4px) * 4 / 3);
+  overflow-x: auto;
+  overflow-y: hidden;
+  justify-content: end;
+}
+.pm.fila .pm-mandos {
+  width: 128px;
+  justify-content: center;
+}
+.pm.fila .pm-aviso,
+.pm.fila .pm-nota {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(320px, 80vw);
+}
+/* Poca altura (el móvil tumbado): las teclas, solo con su dibujo y en fila; las pantallas, de dos en dos */
+.pm.baja .pm-mandos {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+}
+.pm.baja .pm-tecla {
+  grid-column: span 3;
+  min-height: 32px;
+  padding: 2px;
+}
+.pm.baja .pm-tecla span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.pm.baja .pm-tecla.entrar {
+  grid-column: span 6;
+}
+.pm.baja .pm-tecla.entrar span {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  font-size: 12px;
+}
+.pm.baja .pm-pequenos {
+  grid-column: span 6;
+}
+.pm.baja .pm-mando {
+  height: 28px;
+}
+.pm.baja .pm-pantallas {
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 6px;
+}
+.pm.baja .pm-pantalla {
+  border-width: 4px;
+  border-radius: 9px;
+}
+.pm.baja .pm-nombre {
+  font-size: 10px;
+  line-height: 13px;
+}
+.pm.baja .pm-cara {
+  font-size: 12px;
+}
+.pm-aviso,
+.pm-nota {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(18, 10, 6, 0.92);
+  border: 1px solid rgba(243, 232, 214, 0.2);
+  color: #f3e8d6;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.pm-aviso p {
+  margin: 0 0 4px;
+}
+.pm-nota {
+  animation: pm-nota 4.5s ease forwards;
+}
+@keyframes pm-nota {
+  0%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+/* Una pantalla en grande, encima de la Mesa */
+.pm-grande {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  background: rgba(10, 5, 3, 0.78);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  animation: estudio-aparece 200ms ease both;
+}
+.pm-grande .pm-pantalla {
+  width: min(86vw, calc(72vh * 4 / 3), 720px);
+  border-width: 10px;
+  border-radius: 18px;
+}
+.pm-grande .pm-cara {
+  font-size: 40px;
+}
+.pm-grande .pm-nombre {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  bottom: 10px;
+  font-size: 15px;
+  line-height: 22px;
+  padding: 1px 12px;
+}
+.pm-grande-pie {
+  margin: 0;
+  color: rgba(243, 232, 214, 0.7);
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pm-grande,
+  .pm-nota {
+    animation: none;
+  }
+}

@@ -93,6 +93,7 @@ import { mantenerPantalla, type BloqueoPantalla } from "@/lib/pantalla";
 import { horaComun, useSala, type Compartido, type Mensaje, type Sala } from "@/lib/proyectos/sala";
 import SalaProyecto, { type VistaSala } from "./SalaProyecto";
 import Llamada, { type VistaLlamada } from "./Llamada";
+import AudiosLlamada from "./AudiosLlamada";
 import PanelProyecto, { type VistaProyecto } from "./PanelProyecto";
 import { useCosasProyecto } from "@/lib/proyectos/cosas";
 import { proponer, quitarDelProyecto, subirPartitura, type CosasProyecto, type TipoCosa } from "@/lib/proyectos/cliente";
@@ -1794,12 +1795,37 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     },
     [ponerGrabando, revisarMicro],
   );
+  // La Mesa en pantalla (la de aquí o la pestaña «Mesa»): allí se entra solo en la llamada, sin cámara
+  // ni micro, salvo que hayas colgado en ella (hasta que salgas de la Mesa)
+  const enLaMesa = soloMesa || verMesa;
+  const colgasteEnMesa = useRef(false);
   const vistaLlamada: VistaLlamada = {
     ...llamada,
     enLlamada: sala.gente.filter((p) => p.llamada && !p.yo).map((p) => p.nombre),
     entrar: () => void llamada.entrar(),
+    entrarCallado: () => {
+      colgasteEnMesa.current = false;
+      void llamada.entrar(true);
+    },
+    salir: () => {
+      if (enLaMesa) colgasteEnMesa.current = true;
+      llamada.salir();
+    },
   };
   const enDirecto = pidSala !== null && sala.estado === "directo";
+  const entrarLlamada = llamada.entrar;
+  useEffect(() => {
+    if (!enLaMesa) {
+      colgasteEnMesa.current = false;
+      return;
+    }
+    if (!enDirecto || llamada.dentro || llamada.entrando || colgasteEnMesa.current) return;
+    void entrarLlamada(true);
+  }, [enLaMesa, enDirecto, llamada.dentro, llamada.entrando, entrarLlamada]);
+  // El sonido de la llamada (siempre el mismo, vayas donde vayas) y, fuera de la Mesa (o con la vista
+  // de pistas encima de ella), las ventanitas
+  const sonidoLlamada = conSala && llamada.dentro ? <AudiosLlamada ventanas={llamada.ventanas} /> : null;
+  const ventanitas = conSala && (!enLaMesa || verFilas) && (llamada.dentro || llamada.invitacion) ? <Llamada llamada={vistaLlamada} /> : null;
 
   // Lo que cambias tú de lo compartido sale para los demás (lo que llega de ellos, no)
   useEffect(() => {
@@ -2481,7 +2507,14 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     ) : null;
 
   // (en la pantalla «Mesa», la Mesa la pinta ella: aquí solo la vista de pistas, si se abre)
-  if (soloMesa && alMesa) return vistaPistas;
+  if (soloMesa && alMesa)
+    return (
+      <>
+        {vistaPistas}
+        {sonidoLlamada}
+        {ventanitas}
+      </>
+    );
   if (soloMesa) {
     return (
       <>
@@ -2493,6 +2526,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
           selector={canciones && onAbrirOtra ? { canciones, actual: cancion.id, onElegir: onAbrirOtra, onCambiadas: onCambiadas ?? (() => undefined) } : undefined}
         />
         {vistaPistas}
+        {sonidoLlamada}
+        {ventanitas}
       </>
     );
   }
@@ -2649,13 +2684,14 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               <section aria-label="Mezclas rápidas">
                 <div className="mezclas">
                   {/* (tus pistas: «Sin» cada una de las que hay, con su nombre) */}
-                  {(cancion.nombres ? [MEZCLAS[0], ...PISTAS.filter((p) => !pistaVacia(cancion, p.id) && !quitadas.includes(p.id)).map((p) => ({ nombre: `Sin ${nombreDePista(cancion, p.id)}`, sin: p.id }))] : MEZCLAS).map(
-                    (m) => (
-                      <button key={m.sin ?? "todo"} type="button" className="chip" aria-pressed={mezclaActiva(m.sin)} onClick={() => aplicarMezcla(m.sin)}>
-                        {m.nombre}
-                      </button>
-                    ),
-                  )}
+                  {(cancion.nombres
+                    ? [MEZCLAS[0], ...PISTAS.filter((p) => !pistaVacia(cancion, p.id) && !quitadas.includes(p.id)).map((p) => ({ nombre: `Sin ${nombreDePista(cancion, p.id)}`, sin: p.id }))]
+                    : MEZCLAS
+                  ).map((m) => (
+                    <button key={m.sin ?? "todo"} type="button" className="chip" aria-pressed={mezclaActiva(m.sin)} onClick={() => aplicarMezcla(m.sin)}>
+                      {m.nombre}
+                    </button>
+                  ))}
                 </div>
               </section>
             )}
@@ -2949,8 +2985,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
 
       {vistaPistas}
 
-      {/* Las ventanitas de la videollamada (encima de todo, también de la Mesa) */}
-      {conSala && (llamada.dentro || llamada.invitacion) && <Llamada llamada={vistaLlamada} />}
+      {/* La videollamada: su sonido y, fuera de la Mesa, sus ventanitas (en la Mesa, sus pantallas) */}
+      {sonidoLlamada}
+      {ventanitas}
     </main>
   );
 }

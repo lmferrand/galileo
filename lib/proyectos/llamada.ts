@@ -9,6 +9,10 @@
 // (con auriculares, o se acopla). El vídeo es pequeño (320×240, 15 imágenes por segundo): son
 // ventanitas. Al dejar la pantalla (otra pestaña, otra canción) se sale de la llamada y se apagan
 // cámara y micro.
+//
+// En la Mesa se entra solo y «callado» (sin pedir cámara ni micro): ves y oyes a los demás, y cada uno
+// enciende lo suyo si quiere. Las conexiones dejan sitio desde el principio para mandar sonido y vídeo,
+// así encenderlos luego no obliga a volver a conectar.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { sesionActual } from "@/lib/nube/cliente";
@@ -50,6 +54,19 @@ function avisoDeCamara(e: unknown): string {
   if (n === "NotReadableError" || n === "AbortError") return "La cámara la está usando otra app (una llamada, WhatsApp…). Ciérrala y vuelve a tocar la cámara.";
   return "No se encuentra la cámara de este aparato: se te oye, pero no se te ve.";
 }
+
+/** Por qué no hay micro, dicho para arreglarlo */
+function avisoDeMicro(e: unknown): string {
+  const n = nombreDe(e);
+  if (n === "NotReadableError" || n === "AbortError") return "El micro lo está usando otra app (una llamada, WhatsApp…). Ciérrala y vuelve a tocar «Micro».";
+  if (n === "NotFoundError") return "No se encuentra el micro de este aparato: se te ve, pero no se te oye.";
+  return esIphone()
+    ? "El micro no tiene permiso. Cierra Galileo del todo y ábrela otra vez: al tocar «Micro», elige «Permitir». Si no te lo pregunta: Ajustes → Apps → Safari → Micrófono → «Preguntar»."
+    : "El micro no tiene permiso. Dáselo en los ajustes del navegador (el candado junto a la dirección) y vuelve a tocar «Micro».";
+}
+
+/** Por dónde va (o irá) lo tuyo de cada clase a otro aparato */
+const transceptor = (pc: RTCPeerConnection, clase: "audio" | "video") => pc.getTransceivers().find((t) => t.receiver.track.kind === clase && t.currentDirection !== "stopped");
 
 /** Una ventanita: tú o cada uno de los demás aparatos de la llamada */
 export interface Ventana {
@@ -94,7 +111,8 @@ export interface SalaLlamada {
   ponerLlamada: (l: EnLlamada | null) => void;
 }
 
-const viva = (e: Entrada) => e.stream.getTracks().some((t) => t.readyState === "live");
+/** (se entra «callado», sin cámara ni micro: así sigue viva hasta salir) */
+const viva = (e: Entrada) => e.stream.getTracks().length === 0 || e.stream.getTracks().some((t) => t.readyState === "live");
 
 export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlamada, ponerLlamada }: SalaLlamada) {
   const [entrada, setEntrada] = useState<Entrada | null>(null);
@@ -108,6 +126,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
   const [musica, setMusica] = useState(false);
   const [cambiandoMicro, setCambiandoMicro] = useState(false);
   const [pidiendoCam, setPidiendoCam] = useState(false);
+  const [pidiendoMic, setPidiendoMic] = useState(false);
   /** Por qué no hay cámara (hasta que la haya o lo cierres) */
   const [avisoCam, setAvisoCam] = useState<string | null>(null);
   const musicaAhora = useRef(false);
@@ -187,9 +206,9 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     if (!c) {
       c = crear(ap, true, e);
       for (const t of e.stream.getTracks()) c.pc.addTrack(t, e.stream);
-      // Sin cámara (o sin micro), igualmente se recibe la de los demás. El vídeo queda abierto también
-      // para mandar: si luego enciendes la cámara, va por ahí sin volver a conectar
-      if (!e.stream.getAudioTracks().length) c.pc.addTransceiver("audio", { direction: "recvonly" });
+      // Sin cámara (o sin micro), igualmente se recibe la de los demás. Los dos quedan abiertos también
+      // para mandar: si luego los enciendes, van por ahí sin volver a conectar
+      if (!e.stream.getAudioTracks().length) c.pc.addTransceiver("audio", { direction: "sendrecv", streams: [e.stream] });
       if (!e.stream.getVideoTracks().length) c.pc.addTransceiver("video", { direction: "sendrecv", streams: [e.stream] });
     }
     const pc = c.pc;
@@ -226,8 +245,8 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
         // (después de su oferta: así van por los mismos canales que abre él)
         if (nueva) {
           for (const t of e.stream.getTracks()) pc.addTrack(t, e.stream);
-          // Sin cámara: el vídeo, abierto también para mandar (por si luego la enciendes)
-          if (!e.stream.getVideoTracks().length) for (const x of pc.getTransceivers()) if (x.receiver.track.kind === "video" && !x.sender.track) x.direction = "sendrecv";
+          // Sin cámara o sin micro: abiertos también para mandar (por si luego los enciendes)
+          for (const x of pc.getTransceivers()) if (!x.sender.track && (x.direction === "recvonly" || x.direction === "inactive")) x.direction = "sendrecv";
         }
         await soltar(c);
         await pc.setLocalDescription(await pc.createAnswer());
@@ -318,10 +337,24 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     return () => clearTimeout(t);
   }, [invitacion]);
 
-  const entrar = async () => {
+  /** `callado`: sin pedir cámara ni micro (en la Mesa): ves y oyes, y enciendes lo tuyo si quieres */
+  const entrar = async (callado = false) => {
     if (entrando || entrada || !pid) return;
     setError(null);
     setInvitacion(null);
+    if (callado) {
+      setEntrando(true);
+      const ice = await servidoresIce();
+      setEntrando(false);
+      setRemotos({});
+      setMusica(false);
+      musicaAhora.current = false;
+      setMic(false);
+      setCam(false);
+      setAvisoCam(null);
+      setEntrada({ stream: new MediaStream(), ice });
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       setError("Este navegador no deja usar la cámara ni el micro.");
       return;
@@ -373,7 +406,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     nuevo.enabled = viejo ? viejo.enabled : true;
     musicaAhora.current = enMusica;
     for (const c of conexiones.current.values()) {
-      const s = c.pc.getSenders().find((x) => x.track === viejo || (!x.track && viejo === null));
+      const s = c.pc.getSenders().find((x) => x.track === viejo) ?? transceptor(c.pc, "audio")?.sender;
       if (s) await s.replaceTrack(nuevo).catch(() => undefined);
       limitar(c.pc);
     }
@@ -394,16 +427,72 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
    */
   const revisarMicro = useCallback(() => {
     const t = activa.current?.stream.getAudioTracks()[0];
-    if (activa.current && (!t || t.readyState === "ended" || t.muted)) void cambiarMicroAhora.current(musicaAhora.current);
+    // (sin micro, porque no lo has encendido, no se pide)
+    if (activa.current && t && (t.readyState === "ended" || t.muted)) void cambiarMicroAhora.current(musicaAhora.current);
   }, []);
   const alternarMusica = async () => {
     if (!entrada || cambiandoMicro) return;
+    // Sin micro todavía: solo se apunta (al encenderlo, ya irá en modo música o voz)
+    if (!entrada.stream.getAudioTracks().length) {
+      musicaAhora.current = !musica;
+      setMusica(!musica);
+      return;
+    }
     setCambiandoMicro(true);
     if (await cambiarMicro(!musica)) setMusica(!musica);
     setCambiandoMicro(false);
   };
+  /** Lo tuyo nuevo (micro o cámara) sale por su sitio en cada conexión, sin cortar a nadie */
+  const mandar = async (clase: "audio" | "video", pista: MediaStreamTrack) => {
+    for (const [ap, c] of conexiones.current) {
+      const x = transceptor(c.pc, clase);
+      if (!x) continue;
+      await x.sender.replaceTrack(pista).catch(() => undefined);
+      // (con quien se conectó sin dejar sitio para mandarlo: se vuelve a acordar la conexión)
+      if (x.direction !== "sendrecv" && x.direction !== "sendonly") {
+        x.direction = "sendrecv";
+        if (c.ofrezco) void ofrecer(ap);
+      }
+      limitar(c.pc);
+    }
+  };
+  /** Encender el micro cuando se entró sin él (callado, o sin permiso): se pide */
+  const pedirMicro = async () => {
+    const e = activa.current;
+    if (!e || pidiendoMic) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("Este navegador no deja usar el micro.");
+      return;
+    }
+    setPidiendoMic(true);
+    let fallo: unknown = null;
+    const nuevo = await navigator.mediaDevices
+      .getUserMedia({ audio: musicaAhora.current ? MUSICA : AUDIO })
+      .then((s) => s.getAudioTracks()[0] ?? null)
+      .catch((err: unknown) => {
+        fallo = err;
+        return null;
+      });
+    setPidiendoMic(false);
+    if (!nuevo) {
+      setError(avisoDeMicro(fallo));
+      return;
+    }
+    if (activa.current !== e) {
+      nuevo.stop();
+      return;
+    }
+    e.stream.addTrack(nuevo);
+    await mandar("audio", nuevo);
+    setError(null);
+    setMic(true);
+  };
   const alternarMic = () => {
     if (!entrada) return;
+    if (!entrada.stream.getAudioTracks().length) {
+      void pedirMicro();
+      return;
+    }
     for (const t of entrada.stream.getAudioTracks()) t.enabled = !mic;
     setMic(!mic);
   };
@@ -433,17 +522,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
       return;
     }
     e.stream.addTrack(v);
-    for (const [ap, c] of conexiones.current) {
-      const x = c.pc.getTransceivers().find((t) => t.receiver.track.kind === "video" && t.currentDirection !== "stopped");
-      if (!x) continue;
-      await x.sender.replaceTrack(v).catch(() => undefined);
-      // (con quien se conectó sin dejar sitio para mandar vídeo: se vuelve a acordar la conexión)
-      if (x.direction !== "sendrecv" && x.direction !== "sendonly") {
-        x.direction = "sendrecv";
-        if (c.ofrezco) void ofrecer(ap);
-      }
-      limitar(c.pc);
-    }
+    await mandar("video", v);
     setAvisoCam(null);
     setCam(true);
   };
@@ -494,7 +573,9 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     alternarMusica: () => void alternarMusica(),
     revisarMicro,
     tieneCam: !!entrada && entrada.stream.getVideoTracks().length > 0,
+    tieneMic: !!entrada && entrada.stream.getAudioTracks().length > 0,
     pidiendoCam,
+    pidiendoMic,
     avisoCam: entrada ? avisoCam : null,
     cerrarAvisoCam: () => setAvisoCam(null),
     /** Los que están en la sesión pero no en la llamada (para llamarles) */

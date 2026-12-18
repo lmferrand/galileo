@@ -103,7 +103,7 @@ export default function PaginaMesa({ enMarco = false }: { enMarco?: boolean }) {
           className="mesa-tumbada"
           src={`/mesa/tumbada${tumbada.cancion ? `?cancion=${encodeURIComponent(tumbada.cancion)}` : ""}`}
           title="La Mesa, tumbada"
-          allow="microphone; autoplay; screen-wake-lock"
+          allow="microphone; camera; autoplay; screen-wake-lock"
         />
       </main>
     );

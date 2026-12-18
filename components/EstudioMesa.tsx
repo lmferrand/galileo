@@ -15,6 +15,7 @@ import { usePantallaTumbada } from "@/lib/mesa/tumbada";
 import { usePasoAtras } from "@/lib/atras";
 import Navegacion from "./Navegacion";
 import SalaProyecto, { type VistaSala } from "./SalaProyecto";
+import PantallasMesa from "./PantallasMesa";
 import PanelProyecto from "./PanelProyecto";
 import Hoja from "./Hoja";
 import { colorDe, iniciales } from "@/lib/proyectos/sala";
@@ -160,9 +161,7 @@ export default function EstudioMesa({
   let borde = "";
   if (tam && horizontal !== null) {
     const m = FOTO.mesa;
-    const e = horizontal
-      ? Math.min(tam.h / FOTO.alto, Math.max(tam.w / FOTO.ancho, tam.w / (m.w * 1.08)))
-      : Math.min(Math.max(tam.h / FOTO.alto, tam.w / FOTO.ancho), tam.w / (m.w * 1.04));
+    const e = horizontal ? Math.min(tam.h / FOTO.alto, Math.max(tam.w / FOTO.ancho, tam.w / (m.w * 1.08))) : Math.min(Math.max(tam.h / FOTO.alto, tam.w / FOTO.ancho), tam.w / (m.w * 1.04));
     const W = FOTO.ancho * e;
     const H = FOTO.alto * e;
     const left = W <= tam.w ? (tam.w - W) / 2 : Math.min(0, Math.max(tam.w - W, tam.w / 2 - (m.x + m.w / 2) * e));
@@ -206,14 +205,7 @@ export default function EstudioMesa({
                   <stop offset="100%" stopColor="#ffe2ad" stopOpacity="0" />
                 </radialGradient>
               </defs>
-              <ellipse
-                className="estudio-halo"
-                cx={FOTO.mesa.x + FOTO.mesa.w / 2}
-                cy={FOTO.mesa.y + FOTO.mesa.h / 2}
-                rx={FOTO.mesa.w * 0.62}
-                ry={FOTO.mesa.h * 0.66}
-                fill="url(#estudio-halo)"
-              />
+              <ellipse className="estudio-halo" cx={FOTO.mesa.x + FOTO.mesa.w / 2} cy={FOTO.mesa.y + FOTO.mesa.h / 2} rx={FOTO.mesa.w * 0.62} ry={FOTO.mesa.h * 0.66} fill="url(#estudio-halo)" />
               <rect
                 className="estudio-toque"
                 x={FOTO.mesa.x}
@@ -241,12 +233,17 @@ export default function EstudioMesa({
         Toca la mesa de mezclas
       </p>
 
-      {(fase === "consola" || fase === "volviendo") ? (
+      {fase === "consola" || fase === "volviendo" ? (
         // La barra va dentro de la consola: así la hoja de efectos la tapa
         <div className="estudio-consola">
           {/* Dentro de la consola no hay ✕: se sale hacia atrás (canal → mesa → las dos) y «Salir del estudio» */}
           <Arriba onEstudio={() => (enMarco ? enMarco.alSalir() : setFase("volviendo"))} sala={sala} onAbrirSala={() => setVerProyecto(true)} />
-          <ConsolaMesa tumbada={tumbada} alVerTumbada={alVerTumbada} pistas={pistas} canciones={selector ? { lista: selector.canciones, actual: selector.actual, onElegir: selector.onElegir, onCambiadas: selector.onCambiadas } : undefined} />
+          <ConsolaMesa
+            tumbada={tumbada}
+            alVerTumbada={alVerTumbada}
+            pistas={pistas}
+            canciones={selector ? { lista: selector.canciones, actual: selector.actual, onElegir: selector.onElegir, onCambiadas: selector.onCambiadas } : undefined}
+          />
         </div>
       ) : pagina ? (
         // La pestaña «Mesa»: la cabecera de la app, y la ✕ si hay canción (la quita)
@@ -263,6 +260,9 @@ export default function EstudioMesa({
       ) : (
         <Arriba onCerrar={onCerrar} sala={sala} onAbrirSala={() => setVerProyecto(true)} />
       )}
+
+      {/* Las cámaras del proyecto, a la derecha (en el estudio y en la consola) */}
+      {sala && <PantallasMesa sala={sala} />}
 
       {sala && (
         <Hoja abierta={verProyecto} titulo="El proyecto" onCerrar={cerrarProyecto}>

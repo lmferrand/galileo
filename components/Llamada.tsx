@@ -22,8 +22,11 @@ export interface VistaLlamada {
   musica: boolean;
   cambiandoMicro: boolean;
   tieneCam: boolean;
+  tieneMic: boolean;
   /** Pidiendo la cámara otra vez (se entró sin ella) */
   pidiendoCam: boolean;
+  /** Pidiendo el micro (se entró sin él) */
+  pidiendoMic: boolean;
   /** Por qué no hay cámara y cómo arreglarlo */
   avisoCam: string | null;
   cerrarAvisoCam: () => void;
@@ -32,6 +35,8 @@ export interface VistaLlamada {
   /** Los que están ya en la llamada (cuando tú no) */
   enLlamada: string[];
   entrar: () => void;
+  /** Entrar sin pedir cámara ni micro (en la Mesa) */
+  entrarCallado: () => void;
   salir: () => void;
   alternarMic: () => void;
   alternarCam: () => void;
@@ -168,7 +173,13 @@ export default function Llamada({ llamada }: { llamada: VistaLlamada }) {
             >
               <IconoMusica />
             </button>
-            <button type="button" className="llamada-mando" aria-pressed={oculta} onClick={() => setOculta((o) => !o)} aria-label={oculta ? "Ver las ventanitas" : "Ocultar las ventanitas (se sigue oyendo)"}>
+            <button
+              type="button"
+              className="llamada-mando"
+              aria-pressed={oculta}
+              onClick={() => setOculta((o) => !o)}
+              aria-label={oculta ? "Ver las ventanitas" : "Ocultar las ventanitas (se sigue oyendo)"}
+            >
               <IconoVentanas oculta={oculta} />
             </button>
             <button type="button" className="llamada-mando colgar" onClick={llamada.salir} aria-label="Salir de la videollamada">
@@ -205,8 +216,8 @@ function VentanaVideo({ v, grande, onToque }: { v: Ventana; grande: boolean; onT
       onClick={onToque}
       aria-label={`${nombre}${v.grabando ? ", grabando" : ""}${v.mic ? "" : ", con el micro apagado"}${v.musica ? ", en modo música" : ""}. ${grande ? "Hacerla pequeña" : "Verla más grande"}`}
     >
-      {/* (el vídeo también suena: si no hay imagen, se queda escondido pero sigue sonando) */}
-      {/* (otra vez al llegar la cámara: un vídeo que empezó solo con sonido no siempre la enseña) */}
+      {/* (callado: el sonido de la llamada lo pone AudiosLlamada, siempre el mismo) */}
+      {/* (otra vez al llegar la cámara: un vídeo que empezó sin imagen no siempre la enseña) */}
       <video
         key={v.stream?.getVideoTracks().length ?? 0}
         ref={(el) => {
@@ -215,7 +226,7 @@ function VentanaVideo({ v, grande, onToque }: { v: Ventana; grande: boolean; onT
         className={conVideo ? undefined : "sin-imagen"}
         autoPlay
         playsInline
-        muted={v.yo}
+        muted
       />
       {!conVideo && (
         <span className="llamada-cara" style={{ background: colorDe(v.uid || v.aparato) }} aria-hidden="true">
@@ -241,7 +252,7 @@ function VentanaVideo({ v, grande, onToque }: { v: Ventana; grande: boolean; onT
   );
 }
 
-function IconoMicro({ apagado = false, pequeno = false }: { apagado?: boolean; pequeno?: boolean }) {
+export function IconoMicro({ apagado = false, pequeno = false }: { apagado?: boolean; pequeno?: boolean }) {
   return (
     <svg className={pequeno ? "llamada-icono-pequeno" : undefined} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
       <rect x="9" y="3" width="6" height="11" rx="3" />
@@ -251,7 +262,7 @@ function IconoMicro({ apagado = false, pequeno = false }: { apagado?: boolean; p
   );
 }
 
-function IconoCamara({ apagada = false }: { apagada?: boolean }) {
+export function IconoCamara({ apagada = false }: { apagada?: boolean }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="3" y="7" width="13" height="10" rx="2" />
@@ -261,9 +272,18 @@ function IconoCamara({ apagada = false }: { apagada?: boolean }) {
   );
 }
 
-function IconoMusica({ pequeno = false }: { pequeno?: boolean }) {
+export function IconoMusica({ pequeno = false }: { pequeno?: boolean }) {
   return (
-    <svg className={pequeno ? "llamada-icono-pequeno musica" : undefined} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      className={pequeno ? "llamada-icono-pequeno musica" : undefined}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M9 18V5l11-2v13" />
       <circle cx="6.5" cy="18" r="2.5" />
       <circle cx="17.5" cy="16" r="2.5" />
@@ -280,7 +300,7 @@ function IconoLlamar() {
   );
 }
 
-function IconoVentanas({ oculta }: { oculta: boolean }) {
+export function IconoVentanas({ oculta }: { oculta: boolean }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {oculta ? <path d="M6 9l6 6 6-6" /> : <path d="M6 15l6-6 6 6" />}
@@ -288,7 +308,7 @@ function IconoVentanas({ oculta }: { oculta: boolean }) {
   );
 }
 
-function IconoColgar() {
+export function IconoColgar() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M3.5 14.5c4.7-4.2 12.3-4.2 17 0l-2.2 2.6-3.3-1.6V13c-2-.6-4-.6-6 0v2.5l-3.3 1.6z" />

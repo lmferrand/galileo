@@ -88,7 +88,8 @@ export default function SalaProyecto({ sala, compacta = false, onAbrir }: { sala
           {enLista(grabandoOtros)} {grabandoOtros.length > 1 ? "están" : "está"} grabando
         </p>
       )}
-      {sala.llamada.error && (
+      {/* (en la Mesa, los fallos de la llamada salen en sus pantallas) */}
+      {sala.llamada.error && !compacta && (
         <p className="sala-aviso" role="alert">
           {sala.llamada.error}
         </p>
