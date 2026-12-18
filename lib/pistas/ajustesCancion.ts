@@ -113,7 +113,8 @@ export function musicoLimpio(x: unknown): MusicoToma | undefined {
   if (!x || typeof x !== "object") return undefined;
   const o = x as Record<string, unknown>;
   if (typeof o.uid !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(o.uid) || typeof o.instrumento !== "string" || !INSTRUMENTOS.includes(o.instrumento)) return undefined;
-  return { uid: o.uid, nombre: typeof o.nombre === "string" ? o.nombre.slice(0, 60) : "", instrumento: o.instrumento as MusicoToma["instrumento"] };
+  const n = typeof o.n === "number" && Number.isInteger(o.n) && o.n > 1 && o.n < 100 ? o.n : undefined;
+  return { uid: o.uid, nombre: typeof o.nombre === "string" ? o.nombre.slice(0, 60) : "", instrumento: o.instrumento as MusicoToma["instrumento"], ...(n ? { n } : {}) };
 }
 
 function leerVoces(v: unknown, rec: unknown): { voces: VozCancion[]; vozRec: number } {

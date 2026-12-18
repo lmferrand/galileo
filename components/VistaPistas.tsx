@@ -41,6 +41,7 @@ import { aislarClips, aislarTomas, copiaDeToma, cortesIguales, juntarClips, MIN_
 import { CRUZADO_CORTO, cruzar, curva, vueltasDe, type Curva, type Fundidos } from "@/lib/pistas/fundidos";
 import { borrarCerrando, correrDesde, juntarTramos, MODOS_ARRASTRE, resolverSolapes, type Ambito, type ModoArrastre } from "@/lib/pistas/modos";
 import type { ClickCancion, Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
+import { colorDe, iniciales } from "@/lib/proyectos/sala";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { conMomentos, finDe, lineaEn, type LineaLetra } from "@/lib/pistas/letra";
 import { usePasoAtras } from "@/lib/atras";
@@ -258,6 +259,15 @@ function tipoDePista(id: string, nombre: string): TipoPista {
   const propio = PISTAS.find((p) => p.id === id);
   if (propio && propio.nombre === nombre) return id as TipoPista;
   return "cinta";
+}
+
+/** Las iniciales de quien grabó, en su color (el de su ratón y su cara en la llamada) */
+function Iniciales({ nombre, uid }: { nombre: string; uid: string }) {
+  return (
+    <b className="vp-ini" style={{ "--color-m": colorDe(uid) } as CSSProperties} title={`Grabado por ${nombre}`}>
+      {iniciales(nombre || "?")}
+    </b>
+  );
 }
 
 /** El icono de una voz: en un equipo, el del instrumento de su músico (lib/pistas/musicos) */
@@ -3147,7 +3157,10 @@ export default function VistaPistas({
               k={altoOnda * (t.silencio ? 1 : t.volumen)}
             />
           )}
-          <span className="vp-bloque-nombre">{o.rotulo}</span>
+          <span className="vp-bloque-nombre">
+            {t.musico && <Iniciales nombre={t.musico.nombre} uid={t.musico.uid} />}
+            {o.rotulo}
+          </span>
           {o.cuenta && <span className="vp-cuenta">{o.cuenta}</span>}
           {grupo?.clave === clave && <span className="vp-desplazado">{textoDesplazado(grupo)}</span>}
           {al && (
@@ -4899,7 +4912,9 @@ export default function VistaPistas({
                   className={`vp-voz-hueco vp-cab vp-cab-voz${vozSel === f.voz ? " elegida" : ""}${voces[f.voz].silencio ? " apagada" : ""}${vozRec === f.voz ? " rec" : ""}${esSel({ k: "voz", v: f.voz }) ? " sel" : ""}`}
                   style={{ "--color": colorVoz(f.voz) } as CSSProperties}
                 >
-                  <span className="vp-cab-num">{pistas.length + f.voz + 1}</span>
+                  <span className="vp-cab-num">
+                    {voces[f.voz].musico ? <Iniciales nombre={voces[f.voz].musico!.nombre} uid={voces[f.voz].musico!.uid} /> : pistas.length + f.voz + 1}
+                  </span>
                   <span className="vp-cab-icono">
                     <IconoPista tipo={iconoDeVoz(voces[f.voz])} />
                   </span>

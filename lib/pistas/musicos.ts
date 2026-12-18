@@ -29,20 +29,29 @@ export function deMiInstrumento(mi: MiInstrumento | null): InstrumentoPista {
   return instrumentoValido(mi) ? mi : "voz";
 }
 
-export const claveMusico = (m: Pick<MusicoToma, "uid" | "instrumento">) => `${m.uid}:${m.instrumento}`;
+export const claveMusico = (m: Pick<MusicoToma, "uid" | "instrumento" | "n">) => `${m.uid}:${m.instrumento}:${m.n ?? 1}`;
 
 /** «Marta · Bajo» (el nombre de pila); sin instrumento sabido, solo el nombre */
 export function nombrePistaMusico(m: MusicoToma): string {
   const pila = m.nombre.trim().split(/\s+/)[0] || "Músico";
   const i = datosInstrumento(m.instrumento).nombre;
-  return (i ? `${pila} · ${i}` : pila).slice(0, 30);
+  const n = (m.n ?? 1) > 1 ? ` ${m.n}` : "";
+  return (i ? `${pila} · ${i}${n}` : `${pila}${n}`).slice(0, 30);
 }
 
 export const vozDeMusico = (m: MusicoToma): VozCancion => ({ nombre: nombrePistaMusico(m), volumen: 1, pan: 0, silencio: false, musico: { ...m } });
 
-/** La pista de ese músico con ese instrumento (su número de voz), o −1 */
-export const pistaDe = (voces: VozCancion[], uid: string, instrumento: InstrumentoPista) =>
-  voces.findIndex((v) => v.musico && v.musico.uid === uid && v.musico.instrumento === instrumento);
+/** La pista de ese músico con ese instrumento (la `n`-ésima: su número de voz), o −1 */
+export const pistaDe = (voces: VozCancion[], uid: string, instrumento: InstrumentoPista, n = 1) =>
+  voces.findIndex((v) => v.musico && v.musico.uid === uid && v.musico.instrumento === instrumento && (v.musico.n ?? 1) === n);
+
+/** Las pistas de un músico (su número de voz y de quién es cada una), por orden */
+export const pistasDe = (voces: VozCancion[], uid: string) =>
+  voces.flatMap((v, i) => (v.musico && v.musico.uid === uid ? [{ voz: i, musico: v.musico }] : []));
+
+/** El número de su siguiente pista con ese instrumento (1 si aún no tiene ninguna) */
+export const siguienteNumero = (voces: VozCancion[], uid: string, instrumento: InstrumentoPista) =>
+  1 + voces.reduce((m, v) => (v.musico && v.musico.uid === uid && v.musico.instrumento === instrumento ? Math.max(m, v.musico.n ?? 1) : m), 0);
 
 /**
  * Pone cada toma de un músico en su pista: añade las pistas que falten (si dos se crearon a la vez y

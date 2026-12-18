@@ -43,7 +43,7 @@ import { describirMezcla, guardarArchivo, mezclarCancion, nombreArchivo } from "
 import { textoMedida, useVolumenFinal, type VolumenFinal } from "@/lib/pistas/volumenFinal";
 import { sesionActual } from "@/lib/nube/cliente";
 import { leerMiInstrumento } from "@/lib/miInstrumento";
-import { claveMusico, deMiInstrumento, instrumentoValido, nombrePistaMusico, pistaDe, repartirPistas, vozDeMusico } from "@/lib/pistas/musicos";
+import { claveMusico, datosInstrumento, deMiInstrumento, instrumentoValido, nombrePistaMusico, pistaDe, pistasDe, repartirPistas, siguienteNumero, vozDeMusico } from "@/lib/pistas/musicos";
 import SelectorVolumen from "./SelectorVolumen";
 import {
   conArticuloDePista,
@@ -315,6 +315,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     }
     return deMiInstrumento(leerMiInstrumento());
   });
+  /** …y en cuál de tus pistas con ese instrumento (la 2.ª: «Marta · Bajo 2») */
+  const [numeroRec, setNumeroRec] = useState(1);
   const [click, setClick] = useState<ClickCancion | null>(inicial.click);
   const [oirClick, setOirClick] = useState(false);
   const [buscandoPulso, setBuscandoPulso] = useState<"no" | "buscando" | "sin">("no");
@@ -823,7 +825,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       // En un equipo, a tu pista: si aún no la tienes con este instrumento, sale ahora
       let voz = vozRec;
       if (miMusico) {
-        voz = pistaDe(vocesTodas, miMusico.uid, miMusico.instrumento);
+        voz = pistaDe(vocesTodas, miMusico.uid, miMusico.instrumento, miMusico.n ?? 1);
         if (voz < 0) {
           if (vocesTodas.length >= MAX_VOCES) return { error: `Ya hay ${MAX_VOCES} pistas en la canción: graba en una tuya (en la Mesa, la tecla de REC «¿Qué grabas?»).` };
           voz = vocesTodas.length;
@@ -1994,15 +1996,16 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // En una canción de equipo, lo que grabas va a TU pista («Marta · Bajo»): la primera vez que grabas
   // con un instrumento, sale sola. Solo grabas en las tuyas.
   const yoEnEquipo = proyectoCancion && equipoCancion?.yo ? equipoCancion.yo : null;
-  const miMusico: MusicoToma | null = yoEnEquipo ? { uid: yoEnEquipo.uid, nombre: yoEnEquipo.nombre || "Yo", instrumento: instrumentoRec } : null;
-  /** Tu pista con ese instrumento (su número de voz), o −1 si aún no la tienes */
-  const miPistaCon = (i: InstrumentoPista) => (miMusico ? pistaDe(vocesTodas, miMusico.uid, i) : -1);
-  const miPista = miMusico ? miPistaCon(miMusico.instrumento) : -1;
+  const miMusico: MusicoToma | null = yoEnEquipo
+    ? { uid: yoEnEquipo.uid, nombre: yoEnEquipo.nombre || "Yo", instrumento: instrumentoRec, ...(numeroRec > 1 ? { n: numeroRec } : {}) }
+    : null;
+  const miPista = miMusico ? pistaDe(vocesTodas, miMusico.uid, miMusico.instrumento, miMusico.n ?? 1) : -1;
   /** Dónde graba REC: en un equipo, tu pista (o la que se va a crear, la siguiente a la última) */
   const vozRecAhora = miMusico ? (miPista >= 0 ? miPista : vocesTodas.length) : vozRec;
   const vozMia = (v: number) => !!miMusico && vocesTodas[v]?.musico?.uid === miMusico.uid;
-  const elegirInstrumentoRec = (i: InstrumentoPista) => {
+  const elegirInstrumentoRec = (i: InstrumentoPista, n = 1) => {
     setInstrumentoRec(i);
+    setNumeroRec(n);
     if (i === "otro") return;
     try {
       localStorage.setItem(CLAVE_INSTRUMENTO_EQUIPO, i);
@@ -2014,16 +2017,27 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const elegirVozRecAqui = (v: number) => {
     if (!miMusico) return elegirVozRec(v);
     const m = vocesTodas[v]?.musico;
-    if (m && m.uid === miMusico.uid) setInstrumentoRec(m.instrumento);
+    if (m && m.uid === miMusico.uid) {
+      setInstrumentoRec(m.instrumento);
+      setNumeroRec(m.n ?? 1);
+    }
   };
   const musicoMesa = miMusico
     ? {
-        instrumento: miMusico.instrumento,
-        onInstrumento: elegirInstrumentoRec,
-        pista: (i: InstrumentoPista) => {
-          const v = miPistaCon(i);
-          return { nombre: v >= 0 ? vocesTodas[v].nombre : nombrePistaMusico({ ...miMusico, instrumento: i }), tomas: v >= 0 ? tomasCancion.filter((t) => vozDe(t) === v).length : -1 };
-        },
+        corto: datosInstrumento(miMusico.instrumento).corto,
+        /** Donde graba REC ahora: una tuya, o la que sale al grabar */
+        nombre: miPista >= 0 ? vocesTodas[miPista].nombre : nombrePistaMusico(miMusico),
+        nueva: miPista < 0,
+        mias: pistasDe(vocesTodas, miMusico.uid).map(({ voz, musico }) => ({
+          voz,
+          nombre: vocesTodas[voz].nombre,
+          tomas: tomasCancion.filter((t) => vozDe(t) === voz).length,
+          rec: voz === miPista,
+          onElegir: () => elegirInstrumentoRec(musico.instrumento, musico.n ?? 1),
+        })),
+        /** El nombre de tu siguiente pista con ese instrumento («Marta · Bajo 2») */
+        otra: (i: InstrumentoPista) => nombrePistaMusico({ ...miMusico, instrumento: i, n: siguienteNumero(vocesTodas, miMusico.uid, i) }),
+        onOtra: (i: InstrumentoPista) => elegirInstrumentoRec(i, siguienteNumero(vocesTodas, miMusico.uid, i)),
         llena: vocesTodas.length >= MAX_VOCES,
       }
     : undefined;

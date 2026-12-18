@@ -157,8 +157,8 @@ export interface Trozo {
 export const MAX_TOMAS_GUARDADAS = 40;
 /** Las tomas de la misma parte van juntas: el grupo de una (las de antes no tenían, cada una el suyo) */
 export const grupoDeToma = (t: TomaCancion) => t.grupo ?? t.id;
-/** Cuántas voces puede tener una canción (Voz 1 a Voz 8): cada una con sus tomas, como varias pistas de voz (en un equipo, la de cada músico) */
-export const MAX_VOCES = 8;
+/** Cuántas voces puede tener una canción (Voz 1 a Voz 16): cada una con sus tomas, como varias pistas de voz (en un equipo, las de cada músico) */
+export const MAX_VOCES = 16;
 
 /** El instrumento de la pista de un músico («otro»: no se sabe, una toma de antes compartida a mano) */
 export type InstrumentoPista = "voz" | "acustica" | "electrica" | "bajo" | "piano" | "bateria" | "otro";
@@ -167,6 +167,8 @@ export interface MusicoToma {
   uid: string;
   nombre: string;
   instrumento: InstrumentoPista;
+  /** Su 2.ª, 3.ª… pista con ese instrumento («Marta · Bajo 2»); sin el dato, la 1.ª */
+  n?: number;
 }
 /** La voz de una toma (0 = Voz 1) */
 export const vozDe = (t: Pick<TomaCancion, "voz">) => (typeof t.voz === "number" && t.voz >= 0 && t.voz < MAX_VOCES ? Math.floor(t.voz) : 0);

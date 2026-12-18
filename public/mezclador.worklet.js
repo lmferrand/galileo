@@ -144,7 +144,7 @@ function conBucle(c, largo) {
 const MASCARA = FIFO - 1;
 
 /** Cuántas voces (lib/pistas/tipos, MAX_VOCES): en un equipo, la pista de cada músico */
-const VOCES = 8;
+const VOCES = 16;
 const UNA_POR_VOZ = Array.from({ length: VOCES }, (_, i) => i);
 /** La voz de una toma (0 a VOCES − 1; sin dato, la 1.ª) */
 const voz = (v) => (typeof v === "number" && v >= 0 && v < VOCES ? v | 0 : 0);
@@ -165,7 +165,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
     this.salidaTomas = conTomas && NS > 1 ? NS - 1 : -1;
     this.tomas = []; // { id, datos, frames, desde, g, gObjetivo, v, inicio, largo, fe, fs, ce, cs, encima }
     this.juntos = false; // donde dos trozos de una fila se pisan: false, suena el de encima; true, se suman
-    // Las voces (Voz 1 a 8): cada toma suena con el volumen y el lado de la suya
+    // Las voces (Voz 1 a 16): cada toma suena con el volumen y el lado de la suya
     this.voces = UNA_POR_VOZ.map(() => ({ l: 1, r: 1, lObjetivo: 1, rObjetivo: 1 }));
     // El canal (la salida de una pista libre) por el que va cada voz, con sus efectos; −1: con las demás tomas
     this.canalVoz = UNA_POR_VOZ.map(() => -1);

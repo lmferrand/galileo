@@ -20,7 +20,7 @@ import GrabadoraMesa, { ALTO_CINTA, anguloVu, VU_REPOSO, VUS, ZONA_CINTA, ZONA_S
 import type { CancionesPlaca } from "./PlacaCanciones";
 import VersionesMezcla, { type MezclasMesa, type ParAB } from "./VersionesMezcla";
 import type { Cancion, InstrumentoPista, TomaCancion } from "@/lib/pistas/tipos";
-import { datosInstrumento, INSTRUMENTOS_PISTA } from "@/lib/pistas/musicos";
+import { INSTRUMENTOS_PISTA } from "@/lib/pistas/musicos";
 import { type Transporte } from "./TransporteMesa";
 import {
   AJUSTES_INICIALES,
@@ -82,11 +82,17 @@ export interface TomasDeCancion {
    * sale sola la primera vez que graba con ese instrumento. Aquí se elige con qué grabas.
    */
   musico?: {
-    instrumento: InstrumentoPista;
-    onInstrumento: (i: InstrumentoPista) => void;
-    /** El nombre de tu pista con ese instrumento («Marta · Bajo») y cuántas tomas tiene (−1: aún no existe) */
-    pista: (i: InstrumentoPista) => { nombre: string; tomas: number };
-    /** No caben más pistas (8): con un instrumento nuevo no se puede grabar */
+    /** El instrumento de donde graba REC, corto («BAJO»), y el nombre de esa pista */
+    corto: string;
+    nombre: string;
+    /** Aún no existe: sale al grabar */
+    nueva: boolean;
+    /** Tus pistas en esta canción */
+    mias: { voz: number; nombre: string; tomas: number; rec: boolean; onElegir: () => void }[];
+    /** El nombre de tu siguiente pista con ese instrumento, y elegirla (sale al grabar) */
+    otra: (i: InstrumentoPista) => string;
+    onOtra: (i: InstrumentoPista) => void;
+    /** No caben más pistas en la canción */
     llena: boolean;
   };
   /** Las partes marcadas de la canción (para nombrar los grupos de tomas) */
@@ -1935,10 +1941,8 @@ export default function ConsolaMesa({
       : null,
     voz: pistas
       ? {
-          texto: pistas.tomas.musico ? datosInstrumento(pistas.tomas.musico.instrumento).corto : `V${pistas.tomas.vozRec + 1}`,
-          nombre: pistas.tomas.musico
-            ? pistas.tomas.musico.pista(pistas.tomas.musico.instrumento).nombre
-            : pistas.tomas.voces[pistas.tomas.vozRec]?.nombre || `Voz ${pistas.tomas.vozRec + 1}`,
+          texto: pistas.tomas.musico ? pistas.tomas.musico.corto : `V${pistas.tomas.vozRec + 1}`,
+          nombre: pistas.tomas.musico ? pistas.tomas.musico.nombre : pistas.tomas.voces[pistas.tomas.vozRec]?.nombre || `Voz ${pistas.tomas.vozRec + 1}`,
           libre: !grabando && cuenta === null,
           onAbrir: () => setVerVoces(true),
         }
@@ -2362,38 +2366,60 @@ export default function ConsolaMesa({
               </button>
             </header>
             <div className="hoja-cuerpo modo-hoja">
-              {INSTRUMENTOS_PISTA.map((ins) => {
-                const m = pistas.tomas.musico!;
-                const tuya = m.pista(ins.id);
-                const elegido = m.instrumento === ins.id;
-                const nueva = tuya.tomas < 0;
-                return (
-                  <button
-                    key={ins.id}
-                    type="button"
-                    className="modo-opcion voz-opcion"
-                    aria-pressed={elegido}
-                    disabled={nueva && m.llena}
-                    onClick={() => {
-                      m.onInstrumento(ins.id);
-                      setVerVoces(false);
-                      leer("REC", `Grabas en ${tuya.nombre}`);
-                    }}
-                  >
-                    <strong>
-                      <span className="voz-punto" aria-hidden="true" />
-                      {ins.nombre}
-                    </strong>
-                    <span>
-                      {nueva ? (m.llena ? "Ya hay 8 pistas en la canción" : `Se crea «${tuya.nombre}» al grabar`) : `«${tuya.nombre}» · ${tuya.tomas === 1 ? "1 toma" : `${tuya.tomas} tomas`}`}
-                      {elegido ? " · REC graba aquí" : ""}
-                    </span>
-                  </button>
-                );
-              })}
+              {pistas.tomas.musico.mias.length > 0 && <h3 className="voz-seccion">Tus pistas</h3>}
+              {pistas.tomas.musico.mias.map((m) => (
+                <button
+                  key={m.voz}
+                  type="button"
+                  className="modo-opcion voz-opcion"
+                  aria-pressed={m.rec}
+                  onClick={() => {
+                    m.onElegir();
+                    setVerVoces(false);
+                    leer("REC", `Grabas en ${m.nombre}`);
+                  }}
+                >
+                  <strong>
+                    <span className="voz-punto" aria-hidden="true" />
+                    {m.nombre}
+                  </strong>
+                  <span>
+                    {m.tomas === 0 ? "Sin tomas" : m.tomas === 1 ? "1 toma" : `${m.tomas} tomas`}
+                    {m.rec ? " · REC graba aquí" : ""}
+                  </span>
+                </button>
+              ))}
+              {pistas.tomas.musico.nueva && (
+                <p className="toma-ayuda">
+                  REC graba en <b>«{pistas.tomas.musico.nombre}»</b>: sale al grabar.
+                </p>
+              )}
+              <h3 className="voz-seccion">Pista nueva</h3>
+              {pistas.tomas.musico.llena ? (
+                <p className="toma-ayuda">La canción ya tiene {MAX_VOCES} pistas: graba en una tuya, o borra alguna que no uses en la vista de pistas.</p>
+              ) : (
+                <div className="voz-nuevas">
+                  {INSTRUMENTOS_PISTA.map((ins) => (
+                    <button
+                      key={ins.id}
+                      type="button"
+                      className="boton-secundario voz-nueva"
+                      onClick={() => {
+                        const m = pistas.tomas.musico!;
+                        const nombre = m.otra(ins.id);
+                        m.onOtra(ins.id);
+                        setVerVoces(false);
+                        leer("REC", `Grabas en ${nombre}: sale al grabar`);
+                      }}
+                    >
+                      ＋ {ins.nombre}
+                    </button>
+                  ))}
+                </div>
+              )}
               <p className="toma-ayuda">
-                En un equipo, cada uno graba en su pista, con su nombre y su instrumento: lo tuyo nunca se mezcla con lo de los demás. Cada pista tiene sus tomas, sus carpetas y su «Lo mejor», y la ven
-                y la oyen todos.
+                En un equipo, cada uno graba en sus pistas, con su nombre y su instrumento, desde su aparato y su interfaz: lo tuyo nunca se mezcla con lo de los demás. Cada pista tiene sus
+                tomas, sus carpetas y su «Lo mejor», y la ven y la oyen todos.
               </p>
             </div>
           </div>

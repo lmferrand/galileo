@@ -3559,6 +3559,21 @@ html.con-mesa body::before {
   border-color: #e5484d;
   box-shadow: 0 0 6px rgba(229, 72, 77, 0.7);
 }
+/* En un equipo: tus pistas y «Pista nueva» (un botón por instrumento) */
+.voz-seccion {
+  margin: 6px 0 2px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--texto-2);
+}
+.voz-nuevas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+}
+.voz-nueva {
+  justify-content: center;
+}
 
 /* La lupa de los mandos (LupaMandos): el mando en grande, encima del dedo. Madera oscura, filo de
    latón y el valor en la pantalla ámbar. Mientras el dedo arrastra el mando no se puede tocar; con
