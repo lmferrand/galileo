@@ -205,7 +205,12 @@ export interface TomaProyecto extends DeAlguien {
   bytes: number;
   url: string | null;
 }
-export type TipoCosa = "partitura" | "propuesta" | "toma" | "respuesta";
+/** Una versión guardada de la mezcla de la Mesa (la mezcla sin revisar: ver sanearMezcla en lib/mesa/compartida) */
+export interface VersionMezclaEquipo extends DeAlguien {
+  nombre: string;
+  mezcla: unknown;
+}
+export type TipoCosa = "partitura" | "propuesta" | "toma" | "respuesta" | "mezcla";
 export interface CosasProyecto {
   /** Mi cuenta y la de quien creó el proyecto (pueden quitar: el autor y el dueño) */
   yo: string;
@@ -213,6 +218,8 @@ export interface CosasProyecto {
   partituras: Partitura[];
   propuestas: Propuesta[];
   tomas: TomaProyecto[];
+  /** Las versiones guardadas de la mezcla (falta si el servidor aún no las conoce) */
+  mezclas?: VersionMezclaEquipo[];
 }
 
 export const cosasDelProyecto = (pid: string) => proyectos<CosasProyecto>("cosas", { pid });
@@ -221,6 +228,8 @@ export const quitarDelProyecto = (pid: string, tipo: TipoCosa, id: string) => pr
 export const responderComentario = async (pid: string, propuesta: string, texto: string) =>
   (await proyectos<{ respuesta: Respuesta }>("responder", { pid, propuesta, texto })).respuesta;
 export const resolverComentario = (pid: string, id: string, si: boolean) => proyectos("resolver", { pid, id, si });
+export const guardarVersionMezcla = async (pid: string, nombre: string, mezcla: object) =>
+  (await proyectos<{ version: VersionMezclaEquipo }>("guardarVersion", { pid, nombre, mezcla })).version;
 
 /** Sube un archivo con el permiso que da el servidor (directo al almacén, sin pasar por él) */
 async function subirArchivo(pid: string, tipo: "partitura" | "toma", ext: string, blob: Blob, mime: string): Promise<string> {

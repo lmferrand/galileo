@@ -146,8 +146,14 @@ export interface TomaProyecto extends DeAlguien {
   frames: number;
   bytes: number;
 }
-export type TipoCosa = "partitura" | "propuesta" | "toma" | "respuesta";
-export const CARPETA_COSA: Record<TipoCosa, string> = { partitura: "partituras", propuesta: "propuestas", toma: "tomas", respuesta: "respuestas" };
+/** Una versión guardada de la mezcla de la Mesa («Mezcla 1», «Más voz»…), para compararlas (A/B) */
+export interface VersionMezcla extends DeAlguien {
+  nombre: string;
+  /** La mezcla tal cual (cada aparato la revisa al ponerla: lib/mesa/compartida) */
+  mezcla: Record<string, unknown>;
+}
+export type TipoCosa = "partitura" | "propuesta" | "toma" | "respuesta" | "mezcla";
+export const CARPETA_COSA: Record<TipoCosa, string> = { partitura: "partituras", propuesta: "propuestas", toma: "tomas", respuesta: "respuestas", mezcla: "mezclas" };
 
 /** Las invitaciones valen dos semanas */
 export const DURA_INVITACION = 14 * 24 * 3600 * 1000;

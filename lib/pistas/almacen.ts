@@ -7,6 +7,7 @@
 // siempre encuentra lo de antes.
 
 import { fuenteDeToma, MAX_TOMAS_GUARDADAS, PISTAS, type Cancion, type Pista, type TomaCancion } from "./tipos";
+import { olvidarVersiones } from "@/lib/mesa/versiones";
 
 const BD = "clavija-pistas";
 const VERSION = 1;
@@ -327,6 +328,8 @@ export async function borrarCancion(id: string, pistas: Pista[]) {
   tx.objectStore("audios").delete(IDBKeyRange.bound(`${id}:toma:`, `${id}:toma:\uffff`));
   tx.objectStore("audios").delete(claveCaratula(id));
   await hecho(tx);
+  // (y sus versiones de la mezcla guardadas en este aparato)
+  olvidarVersiones(id);
 }
 
 /** Pide al navegador que no borre la biblioteca cuando ande justo de espacio. */

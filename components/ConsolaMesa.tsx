@@ -18,6 +18,7 @@ import CanalGrande from "./CanalGrande";
 import AyudaMesa from "./AyudaMesa";
 import GrabadoraMesa, { ALTO_CINTA, anguloVu, VU_REPOSO, VUS, ZONA_CINTA, ZONA_SELECTOR } from "./GrabadoraMesa";
 import type { CancionesPlaca } from "./PlacaCanciones";
+import VersionesMezcla, { type MezclasMesa, type ParAB } from "./VersionesMezcla";
 import type { Cancion, TomaCancion } from "@/lib/pistas/tipos";
 import { type Transporte } from "./TransporteMesa";
 import {
@@ -151,6 +152,8 @@ export interface PistasMesa {
    * en un proyecto, sale para los demás y se guarda en él (lib/mesa/compartida)
    */
   alCambiarMesa?: (que: number | "general") => void;
+  /** Las versiones guardadas de la mezcla (guardar, poner y comparar A/B: components/VersionesMezcla) */
+  mezclas?: MezclasMesa;
   /** Picos (0–1) de cada pista y de la salida (también por lado: izq y der) */
   niveles: () => { pistas: number[]; general: number; izq?: number; der?: number };
   /** Lo que baja ahora el compresor de cada pista (dB, 0 o negativo) */
@@ -698,6 +701,9 @@ export default function ConsolaMesa({
   const [transcurrido] = useState(() => new Posicion());
   const [tomas, setTomas] = useState<TomaGuardada[]>([]);
   const [verTomas, setVerTomas] = useState(false);
+  const [verMezclas, setVerMezclas] = useState(false);
+  /** Las dos versiones de la mezcla que se comparan (de esta canción) */
+  const [parAB, setParAB] = useState<ParAB & { cancion: string | null }>({ cancion: null, a: null, b: null });
   // «¿En qué voz grabas?» (Voz 1 a 4)
   const [verVoces, setVerVoces] = useState(false);
   const [preparada, setPreparada] = useState<{ id: number | string; blob: Blob; nombre: string } | null>(null);
@@ -1885,6 +1891,8 @@ export default function ConsolaMesa({
     };
   };
 
+  // (al cambiar de canción, la comparación A/B empieza de cero)
+  const ab: ParAB = pistas && parAB.cancion === pistas.id ? parAB : { a: null, b: null };
   const propsCinta = {
     t: pistas?.transporte ?? null,
     aviso,
@@ -1892,6 +1900,16 @@ export default function ConsolaMesa({
     rec: { grabando: !!grabando || cuenta !== null, ocupado: estado === "abriendo" || !!pistas?.transporte.cargando, onPulsar: () => void pulsarRec() },
     toma: (tomas.length > 0 || anadidas.length > 0) && !grabando && cuenta === null ? () => setVerTomas(true) : null,
     filas: pistas?.tomas.filas && !grabando && cuenta === null ? pistas.tomas.filas : null,
+    mezclas: pistas?.mezclas
+      ? {
+          texto: (() => {
+            if (!ab.a && !ab.b) return null;
+            const suena = pistas.mezclas.queSuena();
+            return suena && suena === ab.a ? "A" : suena && suena === ab.b ? "B" : null;
+          })(),
+          onAbrir: () => setVerMezclas(true),
+        }
+      : null,
     voz: pistas
       ? {
           texto: `V${pistas.tomas.vozRec + 1}`,
@@ -2366,6 +2384,8 @@ export default function ConsolaMesa({
           </div>
         </div>
       )}
+
+      {verMezclas && pistas?.mezclas && <VersionesMezcla mezclas={pistas.mezclas} ab={ab} onAB={(x) => setParAB({ ...x, cancion: pistas.id })} onCerrar={() => setVerMezclas(false)} />}
 
       {verTomas && (tomas.length > 0 || anadidas.length > 0) && (
         <div className="hoja-fondo" onClick={() => setVerTomas(false)}>

@@ -206,6 +206,8 @@ interface Props {
   filas?: (() => void) | null;
   /** En qué voz graba REC (Voz 1 a 4): la tecla la dice y abre la lista de voces */
   voz?: { texto: string; nombre: string; libre: boolean; onAbrir: () => void } | null;
+  /** Las versiones guardadas de la mezcla (A/B): la tecla dice si suena la A o la B y abre su hoja */
+  mezclas?: { texto: string | null; onAbrir: () => void } | null;
   /** Las canciones para el selector de la placa (sin ellas, mientras se leen: «Sin cinta») */
   canciones?: CancionesPlaca;
   /** La lente de la rueda dentada de la placa: organizar las carpetas */
@@ -226,7 +228,7 @@ interface Props {
   quieta?: boolean;
 }
 
-export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, toma, filas, voz, canciones, metronomo, onOrganizar, alLeer, onBucle, alAcercarPlaca, quieta = false }: Props) {
+export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, toma, filas, voz, mezclas, canciones, metronomo, onOrganizar, alLeer, onBucle, alAcercarPlaca, quieta = false }: Props) {
   // (quieta: todo lo que sigue a la canción mira una posición que no cambia)
   const t = quieta && tVivo ? { ...tVivo, posicion: PARADA } : tVivo;
   // Al ir atrás o adelante, las bobinas corren un momento
@@ -259,6 +261,23 @@ export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, 
         <rect x="8.5" y="9.9" width="13" height="4.2" rx="1.2" />
         <rect x="4.5" y="15.8" width="9" height="4.2" rx="1.2" />
       </svg>
+    </button>
+  ) : null;
+  // Las versiones de la mezcla: tres faders, y debajo A o B si suena una de las que comparas
+  const teclaMezclas: ReactNode = mezclas ? (
+    <button
+      type="button"
+      className={`tecla pc-tecla gm-tecla-mezclas${mezclas.texto ? " con-letra" : ""}`}
+      onClick={mezclas.onAbrir}
+      aria-label={`Versiones de la mezcla: guardarla y comparar${mezclas.texto ? `; suena la ${mezclas.texto}` : ""}`}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M6 3v18M12 3v18M18 3v18" />
+        <rect x="3.6" y="13" width="4.8" height="3.4" rx="1" />
+        <rect x="9.6" y="6" width="4.8" height="3.4" rx="1" />
+        <rect x="15.6" y="10.5" width="4.8" height="3.4" rx="1" />
+      </svg>
+      {mezclas.texto && <span className="gm-metro-bpm">{mezclas.texto}</span>}
     </button>
   ) : null;
   // La voz en que graba REC: un micro con su número debajo (V1 a V4)
@@ -385,6 +404,7 @@ export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, 
                   {teclaVoz}
                   {teclaToma}
                   {teclaFilas}
+                  {teclaMezclas}
                 </>
               }
             />

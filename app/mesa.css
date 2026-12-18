@@ -4279,3 +4279,163 @@ html.con-mesa body::before {
     transition: none;
   }
 }
+
+/* Versiones de la mezcla (components/VersionesMezcla): la tecla de la pantalla y su hoja */
+.en-cinta .gm-tecla-mezclas.con-letra {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+}
+.en-cinta .gm-tecla-mezclas.con-letra svg {
+  width: 30px;
+  height: 30px;
+  stroke-width: 2.4;
+}
+.vm {
+  display: grid;
+  gap: 14px;
+}
+.vm-ab {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.vm-ab-boton {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-height: 76px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(0, 0, 0, 0.6);
+  background: linear-gradient(#3a2d22, #261c14);
+  color: #f3e2c0;
+  font: inherit;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+.vm-ab-boton b {
+  font-size: 30px;
+  line-height: 1;
+}
+.vm-ab-boton span {
+  font-size: 14px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vm-ab-boton.on {
+  background: linear-gradient(#ffe0a0, #f2a23a);
+  color: #2b1909;
+  box-shadow:
+    0 0 18px rgba(255, 170, 50, 0.5),
+    inset 0 2px 0 rgba(255, 255, 255, 0.5);
+}
+.vm-ab-boton:focus-visible,
+.vm-letra:focus-visible {
+  outline: 2px solid var(--laton, #d6a85a);
+  outline-offset: 2px;
+}
+.vm-guardar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vm-guardar input {
+  flex: 1 1 160px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--linea);
+  background: color-mix(in oklab, var(--bg, #1a120b) 70%, transparent);
+  color: var(--texto);
+  font: inherit;
+  font-size: 16px;
+}
+.vm-guardar input:focus-visible {
+  outline: 2px solid var(--laton, #d6a85a);
+  outline-offset: 1px;
+}
+.vm-antes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px dashed color-mix(in oklab, var(--laton, #d6a85a) 60%, transparent);
+  font-size: 14px;
+}
+.vm-lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.vm-lista li {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--linea);
+}
+.vm-lista li.suena .vm-nombre strong {
+  color: var(--laton-claro, #e8c99a);
+}
+.vm-nombre {
+  display: grid;
+  gap: 2px;
+}
+.vm-nombre strong {
+  font-size: 16px;
+}
+.vm-nombre span {
+  font-size: 13px;
+  color: var(--texto-3, rgba(243, 226, 192, 0.6));
+}
+.vm-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.vm-letra {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--linea);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.vm-letra.on {
+  background: linear-gradient(#ffe0a0, #f2a23a);
+  border-color: rgba(0, 0, 0, 0.6);
+  color: #2b1909;
+}
+.vm-confirmar {
+  display: inline-flex;
+  gap: 10px;
+}
+.vm-quitar-si {
+  color: var(--peligro, #e06a5a);
+}
+.vm-ayuda,
+.vm-vacio {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--texto-3, rgba(243, 226, 192, 0.7));
+}
+.vm-error {
+  margin: 0;
+  font-size: 14px;
+  color: var(--peligro, #e06a5a);
+}

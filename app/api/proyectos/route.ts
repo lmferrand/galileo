@@ -28,6 +28,7 @@ import {
   type Partitura,
   type Propuesta,
   type Respuesta,
+  type VersionMezcla,
   type TipoCosa,
   type TomaProyecto,
   copiar,
@@ -96,6 +97,8 @@ export async function POST(req: Request) {
         return await responder(usuario.id, cuerpo);
       case "resolver":
         return await resolver(usuario.id, cuerpo);
+      case "guardarVersion":
+        return await guardarVersion(usuario.id, cuerpo);
       case "quitar":
         return await quitar(usuario.id, cuerpo);
       case "mezcla":
@@ -401,7 +404,7 @@ async function guardarNombre(uid: string, nombre: string) {
 }
 
 // ---------- Lo que sube cada uno: partituras, propuestas y tomas ----------
-const TOPE: Record<TipoCosa, number> = { partitura: 60, propuesta: 300, toma: 60, respuesta: 3000 };
+const TOPE: Record<TipoCosa, number> = { partitura: 60, propuesta: 300, toma: 60, respuesta: 3000, mezcla: 40 };
 /** Lo que puede pesar cada archivo (el almacén admite hasta 50 MB) */
 const PESO_MAX: Record<string, number> = { pdf: 25e6, jpg: 15e6, png: 15e6, webp: 15e6, mp3: 45e6 };
 const MIME: Record<string, string> = { pdf: "application/pdf", jpg: "image/jpeg", png: "image/png", webp: "image/webp", mp3: "audio/mpeg" };
@@ -425,11 +428,12 @@ async function cosas(uid: string, c: Cuerpo) {
   const m = await deMiembro(uid, c.pid);
   if (m instanceof Response) return m;
   const pid = m.proyecto.id;
-  const [partituras, propuestas, tomas, respuestas] = await Promise.all([
+  const [partituras, propuestas, tomas, respuestas, mezclas] = await Promise.all([
     listarJson<Partitura>(ruta.cosas(pid, "partitura")),
     listarJson<Propuesta>(ruta.cosas(pid, "propuesta")),
     listarJson<TomaProyecto>(ruta.cosas(pid, "toma")),
     listarJson<Respuesta>(ruta.cosas(pid, "respuesta")),
+    listarJson<VersionMezcla>(ruta.cosas(pid, "mezcla")),
   ]);
   // (cada comentario con sus respuestas, de la más antigua a la última; las de un comentario quitado, fuera)
   const porComentario = new Map<string, Respuesta[]>();
@@ -444,6 +448,7 @@ async function cosas(uid: string, c: Cuerpo) {
     dueno: m.proyecto.dueno,
     partituras: partituras.map((p, i) => ({ ...p, url: urlsPartituras[i] })).sort((a, b) => a.creada - b.creada),
     propuestas: propuestas.sort((a, b) => a.segundo - b.segundo || a.creada - b.creada).map((p) => ({ ...p, respuestas: porComentario.get(p.id) ?? [] })),
+    mezclas: mezclas.sort((a, b) => a.creada - b.creada),
     tomas: tomas.map((t, i) => ({ ...t, url: urlsTomas[i] })).sort((a, b) => a.creada - b.creada),
   });
 }
@@ -578,7 +583,7 @@ async function resolver(uid: string, c: Cuerpo) {
 async function quitar(uid: string, c: Cuerpo) {
   const m = await deMiembro(uid, c.pid, true);
   if (m instanceof Response) return m;
-  const tipo = c.tipo === "toma" || c.tipo === "partitura" || c.tipo === "propuesta" || c.tipo === "respuesta" ? (c.tipo as TipoCosa) : null;
+  const tipo = c.tipo === "toma" || c.tipo === "partitura" || c.tipo === "propuesta" || c.tipo === "respuesta" || c.tipo === "mezcla" ? (c.tipo as TipoCosa) : null;
   if (!tipo || !idCosaValido(c.id)) return respuesta({ error: "No se sabe qué quitar." }, 400);
   const pid = m.proyecto.id;
   const ficha = await leerJson<{ autor: string; ext?: string }>(ruta.cosa(pid, tipo, c.id));
@@ -598,6 +603,34 @@ async function mezcla(uid: string, c: Cuerpo) {
   return respuesta({ mezcla: (await leerJson<Record<string, unknown>>(ruta.mezcla(m.proyecto.id))) ?? null });
 }
 
+/** La mezcla tiene forma de mezcla y es pequeña (cada aparato la revisa al ponerla: lib/mesa/compartida) */
+const mezclaValida = (x: unknown): x is Record<string, unknown> =>
+  !!x && typeof x === "object" && !Array.isArray(x) && Array.isArray((x as { pistas?: unknown }).pistas) && (x as { pistas: unknown[] }).pistas.length <= 12 && JSON.stringify(x).length <= 40000;
+
+/** Guarda una versión de la mezcla de la Mesa con su nombre (para compararlas: A/B) */
+async function guardarVersion(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid, true);
+  if (m instanceof Response) return m;
+  if (!mezclaValida(c.mezcla)) return respuesta({ error: "Mezcla no válida." }, 400);
+  const nombre =
+    (typeof c.nombre === "string"
+      ? c.nombre
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 40)
+      : "") || "Mezcla";
+  const pid = m.proyecto.id;
+  const hay = await archivosDe(ruta.cosas(pid, "mezcla"));
+  if (hay.length >= TOPE.mezcla) return respuesta({ error: `Ya hay ${TOPE.mezcla} mezclas guardadas: quita alguna antes.` }, 400);
+  const { por: _p, porNombre: _n, cuando: _c, ...limpia } = c.mezcla;
+  void _p;
+  void _n;
+  void _c;
+  const v: VersionMezcla = { id: nuevoId(), nombre, mezcla: limpia, autor: uid, autorNombre: m.yo.nombre, creada: Date.now() };
+  await escribirJson(ruta.cosa(pid, "mezcla", v.id), v);
+  return respuesta({ version: v });
+}
+
 /**
  * Guarda la mezcla de la Mesa (la de quien la acaba de tocar: gana la última). Solo se mira que sea
  * pequeña y tenga forma de mezcla: cada aparato la revisa al leerla (lib/mesa/compartida).
@@ -605,9 +638,8 @@ async function mezcla(uid: string, c: Cuerpo) {
 async function guardarMezcla(uid: string, c: Cuerpo) {
   const m = await deMiembro(uid, c.pid, true);
   if (m instanceof Response) return m;
-  const x = c.mezcla as Record<string, unknown> | null;
-  const texto = JSON.stringify(x ?? null);
-  if (!x || typeof x !== "object" || Array.isArray(x) || !Array.isArray(x.pistas) || x.pistas.length > 12 || texto.length > 40000) return respuesta({ error: "Mezcla no válida." }, 400);
+  const x = c.mezcla;
+  if (!mezclaValida(x)) return respuesta({ error: "Mezcla no válida." }, 400);
   await escribirJson(ruta.mezcla(m.proyecto.id), { ...x, por: uid, porNombre: m.yo.nombre, cuando: Date.now() });
   return respuesta({ ok: true });
 }

@@ -10,6 +10,7 @@ import Abriendo, { bajarCuandoPuedas } from "./Abriendo";
 import { EditorCaratula, FundaCaratula, rehacerConNombre } from "./Caratula";
 import Escenario from "./Escenario";
 import type { PistasMesa } from "./ConsolaMesa";
+import type { MezclasMesa } from "./VersionesMezcla";
 import { useHorizontal } from "@/lib/horizontal";
 import {
   actualizarCancion,
@@ -93,6 +94,7 @@ import { mantenerPantalla, type BloqueoPantalla } from "@/lib/pantalla";
 import { colorDe, horaComun, iniciales, useSala, type Compartido, type Mensaje, type Sala } from "@/lib/proyectos/sala";
 import { useEdicion, type AplicarEdicion, type CambiosAjenos } from "@/lib/proyectos/useEdicion";
 import { avisarAjeno, mezclaMesaAhora, ponerCanalMesa, ponerGeneralMesa, ponerMezclaMesa, sanearCanal, sanearGeneral, sanearMezcla } from "@/lib/mesa/compartida";
+import { guardarVersionesLocales, huellaMezcla, leerVersionesLocales, MAX_VERSIONES, nombreLibre, nuevaVersion, type VersionMezcla } from "@/lib/mesa/versiones";
 import SalaProyecto, { type VistaSala } from "./SalaProyecto";
 import Llamada, { type VistaLlamada } from "./Llamada";
 import AudiosLlamada from "./AudiosLlamada";
@@ -105,6 +107,7 @@ import {
   idLocal,
   leerMezclaProyecto,
   proponer,
+  guardarVersionMezcla,
   quitarDelProyecto,
   resolverComentario,
   responderComentario,
@@ -1757,6 +1760,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // ---- La Mesa compartida (lib/mesa/compartida): sus efectos y su sección general son de todos ----
   /** Ya se ha puesto una mezcla más nueva que la guardada en el proyecto (de otro o tuya) */
   const mezclaTocada = useRef(false);
+  /** La huella de la última versión puesta: si no has tocado nada desde entonces, no hay nada que perder */
+  const ultimaPuesta = useRef<string | null>(null);
   /** La inicial de quien ha movido algo de la Mesa, un momento junto a ello */
   const ajenoEnMesa = (m: Mensaje, donde: number | "general") => {
     const uid = sala.aparatos.find((a) => a.aparato === m.de)?.uid;
@@ -1882,6 +1887,17 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         mezclaTocada.current = true;
         ponerGeneralMesa(g, PISTAS.length, rep.current);
         ajenoEnMesa(m, "general");
+        return;
+      }
+      case "mesa-entera": {
+        // Ha puesto una versión guardada de la mezcla (su volumen y su silencio llegan con los ajustes)
+        const mz = sanearMezcla(m.mesa, PISTAS.length);
+        if (!mz) return;
+        mezclaTocada.current = true;
+        ponerMezclaMesa(mz, PISTAS.length, rep.current);
+        ultimaPuesta.current = null;
+        ajenoEnMesa(m, "general");
+        avisar(m, `ha puesto la mezcla «${String(m.nombre ?? "").slice(0, 40)}»`);
         return;
       }
       case "ajustes": {
@@ -2195,6 +2211,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     respuesta: "ha quitado una respuesta",
     partitura: "ha quitado una partitura",
     toma: "ha quitado una toma",
+    mezcla: "ha quitado una mezcla guardada",
   };
   const vistaProyecto: VistaProyecto = {
     cosas: cosasProyecto,
@@ -2233,6 +2250,87 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       if (t && cosasProyecto) await fueraDelProyecto(t, cosasProyecto.yo);
       cambiado(QUITADO[tipo]);
     },
+  };
+
+  // ---- Versiones de la mezcla de la Mesa (lib/mesa/versiones): guardarlas y compararlas (A/B) ----
+  const [versionesAqui, setVersionesAqui] = useState<VersionMezcla[]>(() => (cancion.proyecto ? [] : leerVersionesLocales(cancion.id)));
+  const versiones: VersionMezcla[] = cancion.proyecto ? (cosasProyecto?.mezclas ?? []) : versionesAqui;
+  /** La mezcla como suena ahora (canales de la canción y sección general, con volumen y silencio) */
+  const mezclaAhora = () => ({ ...mezclaMesaAhora(PISTAS.length), volumen, silencio });
+  /** Cómo sonaba antes de poner una versión, si no estaba guardada (para volver a ella) */
+  const [antesDeProbar, setAntesDeProbar] = useState<object | null>(null);
+  const ponerMezclaEntera = (mezcla: unknown, nombreVersion: string): string | null => {
+    const mz = sanearMezcla(mezcla, PISTAS.length);
+    if (!mz) return "Esa mezcla no se puede poner.";
+    const ahora = mezclaAhora();
+    const huella = huellaMezcla(ahora, PISTAS.length);
+    if (huella !== ultimaPuesta.current && !versiones.some((v) => huellaMezcla(v.mezcla, PISTAS.length) === huella)) setAntesDeProbar(ahora);
+    mezclaTocada.current = true;
+    ponerMezclaMesa(mz, PISTAS.length, rep.current);
+    if (mz.volumen) setVolumen(mz.volumen);
+    if (mz.silencio) setSilencio(mz.silencio);
+    ultimaPuesta.current = JSON.stringify(mz);
+    // En el equipo, para todos los que están en la canción (su volumen y su silencio van solos, con los ajustes)
+    if (pidSala && !cerradoRef.current) {
+      guardarMezclaPronto();
+      if (sala.estado === "directo") enviarSala({ tipo: "mesa-entera", mesa: { pistas: mz.pistas, general: mz.general, maestros: mz.maestros }, nombre: nombreVersion.slice(0, 40) }, "mesa-entera");
+    }
+    return null;
+  };
+  const volverAntesDeProbar = () => {
+    if (!antesDeProbar) return;
+    ponerMezclaEntera(antesDeProbar, "como estaba");
+    ultimaPuesta.current = null;
+    setAntesDeProbar(null);
+  };
+  const guardarVersionMesa = async (nombreVersion: string) => {
+    const n =
+      nombreVersion
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 40) || nombreLibre(versiones);
+    const mezcla = mezclaAhora();
+    if (cancion.proyecto) {
+      if (cerradoRef.current) throw new Error("Este equipo está terminado: ya no se puede cambiar nada.");
+      await guardarVersionMezcla(cancion.proyecto, n, mezcla);
+      cambiado(`ha guardado la mezcla «${n}»`);
+    } else {
+      if (versionesAqui.length >= MAX_VERSIONES) throw new Error(`Ya hay ${MAX_VERSIONES} mezclas guardadas: quita alguna antes.`);
+      const lista = [...versionesAqui, nuevaVersion(n, mezcla)];
+      if (!guardarVersionesLocales(cancion.id, lista)) throw new Error("No queda sitio en este aparato para guardarla.");
+      setVersionesAqui(lista);
+    }
+    ultimaPuesta.current = JSON.stringify(sanearMezcla(mezcla, PISTAS.length));
+    setAntesDeProbar(null);
+  };
+  const quitarVersionMesa = async (v: VersionMezcla) => {
+    if (cancion.proyecto) {
+      if (cerradoRef.current) throw new Error("Este equipo está terminado: ya no se puede cambiar nada.");
+      await quitarDelProyecto(cancion.proyecto, "mezcla", v.id);
+      cambiado(`ha quitado la mezcla «${v.nombre}»`);
+    } else {
+      const lista = versionesAqui.filter((x) => x.id !== v.id);
+      guardarVersionesLocales(cancion.id, lista);
+      setVersionesAqui(lista);
+    }
+  };
+  const queSuenaMesa = () => {
+    const h = huellaMezcla(mezclaAhora(), PISTAS.length);
+    return versiones.find((v) => huellaMezcla(v.mezcla, PISTAS.length) === h)?.id ?? null;
+  };
+  const mezclasMesa: MezclasMesa = {
+    lista: versiones,
+    equipo: !!cancion.proyecto,
+    cargando: !!cancion.proyecto && !cosasProyecto,
+    soloLeer: terminado ? "Equipo terminado: las mezclas solo se escuchan." : undefined,
+    nombreNuevo: nombreLibre(versiones),
+    queSuena: queSuenaMesa,
+    hayAntes: !!antesDeProbar,
+    volverAntes: volverAntesDeProbar,
+    poner: (v) => ponerMezclaEntera(v.mezcla, v.nombre),
+    guardar: guardarVersionMesa,
+    quitar: quitarVersionMesa,
+    puedeQuitar: (v) => !cancion.proyecto || (!!cosasProyecto && (v.autor === cosasProyecto.yo || cosasProyecto.dueno === cosasProyecto.yo)),
   };
 
   // ---- Las tomas compartidas del proyecto (lib/proyectos/tomas) ----
@@ -2699,6 +2797,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     aplicar: (i, a) => rep.current?.aplicarPista(i, a),
     volumenGeneral: (v) => rep.current?.volumenGeneral(v),
     alCambiarMesa: conSala ? compartirMesa : undefined,
+    mezclas: mezclasMesa,
     niveles: () => rep.current?.niveles() ?? { pistas: [], general: 0 },
     reducciones: () => rep.current?.reducciones() ?? [],
     espectros: () => rep.current?.espectros() ?? null,

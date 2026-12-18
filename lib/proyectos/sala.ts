@@ -51,6 +51,8 @@ export type Orden =
   | { tipo: "mesa"; canal: number; ajustes: AjustesCanal }
   /** La sección general de la Mesa (sin MONITOR: eso es de cada uno) */
   | { tipo: "mesa-general"; general: number; maestros: MaestrosCompartidos }
+  /** Ha puesto una versión guardada de la mezcla entera (`nombre`: la versión) */
+  | { tipo: "mesa-entera"; mesa: MezclaMesa; nombre: string }
   /** Alguien ha subido o quitado una partitura, una propuesta o una toma (`aviso`: «ha subido una partitura») */
   | { tipo: "cambios"; aviso: string }
   /** Piezas de la edición de la canción que acaban de cambiar (lib/proyectos/edicionPiezas); `leer`: alguna era grande, está en el proyecto */
