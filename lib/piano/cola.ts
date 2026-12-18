@@ -36,7 +36,8 @@ const FRECUENCIA = 44100;
 
 const nombreDe = (m: number) => `${NOMBRES[m % 12]}${Math.floor(m / 12) - 1}`;
 const archivo = (m: number, c: Capa) => `${RUTA}${nombreDe(m)}v${c}.mp3`;
-const clave = (m: number, c: Capa) => `${m}:${c}`;
+/** (las recortadas, aparte: en el ordenador la Mesa usa las enteras aunque la partitura haya cargado las cortas) */
+const clave = (m: number, c: Capa, ligero = false) => `${m}:${c}${ligero ? ":l" : ""}`;
 const muestraDe = (nota: number) => Math.min(NOTA_MAX, Math.max(NOTA_MIN, NOTA_MIN + Math.round((nota - NOTA_MIN) / 3) * 3));
 const capaDe = (v: number): Capa => (v <= 44 ? 4 : v <= 76 ? 8 : v <= 108 ? 12 : 16);
 /** Cuánto tarda en apagarse al soltar (constante de tiempo, s): los graves, más */
@@ -101,7 +102,7 @@ function recortar(b: AudioBuffer, tope: number): AudioBuffer {
 }
 
 function cargarUna(m: number, c: Capa, ligero: boolean): Promise<AudioBuffer | null> {
-  const k = clave(m, c);
+  const k = clave(m, c, ligero);
   const ya = sonidos.get(k);
   if (ya) return Promise.resolve(ya);
   let p = pendientes.get(k);
@@ -159,10 +160,15 @@ export class PianoCola {
   carga: CargaPiano = { hechas: 0, total: 0, lista: false, error: false };
   private voces: Voz[] = [];
   private oyentes = new Set<() => void>();
-  private ligero = esLigero();
+  private ligero: boolean;
   private cargando = false;
 
-  constructor(private ctx: AudioContext) {
+  /** `ligero`: una sola fuerza y notas más cortas, también en el ordenador (para escuchar una partitura) */
+  constructor(
+    private ctx: AudioContext,
+    opciones: { ligero?: boolean } = {},
+  ) {
+    this.ligero = opciones.ligero ?? esLigero();
     this.salida = ctx.createGain();
     this.salida.gain.value = VOLUMEN;
   }
@@ -198,26 +204,26 @@ export class PianoCola {
         this.carga = {
           ...this.carga,
           hechas: this.carga.hechas + 1,
-          lista: this.carga.lista || MUESTRAS.every((n) => sonidos.has(clave(n, PRIMERA))),
+          lista: this.carga.lista || MUESTRAS.every((n) => sonidos.has(clave(n, PRIMERA, this.ligero))),
         };
         this.avisar();
       }
     };
     // (de cuatro en cuatro: más a la vez no carga antes y deja el aparato sin respiro)
     await Promise.all([trabajar(), trabajar(), trabajar(), trabajar()]);
-    this.carga = { ...this.carga, lista: MUESTRAS.every((n) => sonidos.has(clave(n, PRIMERA))), error: fallos > 0 };
+    this.carga = { ...this.carga, lista: MUESTRAS.every((n) => sonidos.has(clave(n, PRIMERA, this.ligero))), error: fallos > 0 };
     this.avisar();
   }
 
   /** La grabación con la que suena una tecla a esa fuerza (o la más parecida que ya esté) */
   private sonidoPara(m: number, capa: Capa): { b: AudioBuffer; capa: Capa } | null {
-    const justa = sonidos.get(clave(m, capa));
+    const justa = sonidos.get(clave(m, capa, this.ligero));
     if (justa) return { b: justa, capa };
     // En el móvil: se pide para la próxima vez y, mientras, la que haya más cerca de esa fuerza
     void cargarUna(m, capa, this.ligero);
     const cerca = [...CAPAS].sort((a, b) => Math.abs(a - capa) - Math.abs(b - capa));
     for (const c of cerca) {
-      const b = sonidos.get(clave(m, c));
+      const b = sonidos.get(clave(m, c, this.ligero));
       if (b) return { b, capa: c };
     }
     return null;
@@ -250,6 +256,39 @@ export class PianoCola {
       this.voces = this.voces.filter((x) => x !== voz);
     };
     fuente.start(t);
+    this.voces.push(voz);
+  }
+
+  /**
+   * Una nota con su principio y su final ya sabidos (para que suene una partitura): empieza a la hora del
+   * sonido `desde` (ctx.currentTime) y se suelta en `hasta`, sin teclas pulsadas ni pedal
+   */
+  tocarNota(nota: number, fuerza: number, desde: number, hasta: number) {
+    if (nota < NOTA_MIN || nota > NOTA_MAX) return;
+    const v = Math.max(1, Math.min(127, Math.round(fuerza)));
+    const m = muestraDe(nota);
+    const s = this.sonidoPara(m, capaDe(v));
+    if (!s) return;
+    const ctx = this.ctx;
+    const t = Math.max(ctx.currentTime, desde);
+    const vivas = this.voces.filter((x) => !x.apagandose);
+    if (vivas.length >= MAX_VOCES) this.apagar(vivas[0], 0.02);
+    const fuente = ctx.createBufferSource();
+    fuente.buffer = s.b;
+    fuente.playbackRate.value = 2 ** ((nota - m) / 12);
+    const ganancia = ctx.createGain();
+    ganancia.gain.value = Math.min(1.5, Math.max(0.3, (v / CENTRO[s.capa]) ** 0.9));
+    fuente.connect(ganancia).connect(this.salida);
+    const voz: Voz = { nota, fuente, ganancia, sostenida: false, apagandose: true };
+    fuente.onended = () => {
+      ganancia.disconnect();
+      this.voces = this.voces.filter((x) => x !== voz);
+    };
+    fuente.start(t);
+    const fin = Math.max(t + 0.05, hasta);
+    const tau = nota >= SIN_APAGADOR ? 0.5 : apagadoDe(nota);
+    ganancia.gain.setTargetAtTime(0, fin, tau);
+    fuente.stop(fin + tau * 8);
     this.voces.push(voz);
   }
 

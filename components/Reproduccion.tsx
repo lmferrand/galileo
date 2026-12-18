@@ -18,6 +18,7 @@ import {
   borrarTomaCancion,
   guardarSonidoUnido,
   guardarTomaCancion,
+  leerAudios,
   leerCancion,
   leerSonidoUnido,
   limpiarAudiosSueltos,
@@ -74,6 +75,7 @@ import type { DatosNotas } from "./EditorNotas";
 import { conMaestros, EVENTO_AJUSTES, generalCancion, guardarAjustesMesa, guardarAjustesPistas, leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 import { IconoMarca } from "./TransporteMesa";
 import { leerPistasDeCancion, pulsoDeCancion } from "@/lib/pistas/cargar";
+import { escuchar, partituraDe, type FuentePartitura, type InstrumentoPartitura, type Partitura } from "@/lib/pistas/partitura";
 import {
   ajustesPorDefecto,
   guardarAjustesCancion,
@@ -897,6 +899,47 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   };
   /** Lo que suena de una toma: su ventana en su archivo (no pasarlo al reproductor: puede ser el guardado) */
   const fuenteDe = async (t: TomaCancion) => ventanaDe(await enteraDe(t), t).datos;
+  /** Las partituras ya escuchadas (por toma o pista, instrumento y pulso): volver a la pestaña no las repite */
+  const partituras = useRef(new Map<string, Partitura>());
+  /** La partitura de una toma (como suena: afinada, si lo está) o de una pista de la canción, en sus compases */
+  const partituraDeFuente = async (fuente: FuentePartitura, instrumento: InstrumentoPartitura, progreso: (p: number) => void): Promise<Partitura | string> => {
+    const c = click;
+    if (!c || c.golpes.length < 2)
+      return buscandoPulso === "buscando"
+        ? "Estoy sacando el pulso de la canción: en un momento podrás ver la partitura (vuelve a tocar «Partitura»)."
+        : "Para escribir la partitura hace falta el pulso de la canción, y esta no tiene un pulso claro.";
+    const la4 = leerPreferencias().la4;
+    const pulsoClave = `${c.golpes.length}:${c.golpes[0]}:${c.uno}:${c.compas}`;
+    try {
+      if ("toma" in fuente) {
+        const t = tomasAhora.current.find((x) => x.id === fuente.toma);
+        if (!t) return "Esa toma ya no está.";
+        const clave = `${cancion.id}:t:${fuenteDeToma(t)}:${lecturaDeToma(t)}:${t.frames}:${t.desde}:${t.ver ?? ""}:${instrumento}:${pulsoClave}`;
+        const ya = partituras.current.get(clave);
+        if (ya) return ya;
+        const datos = await fuenteDe(t);
+        const { f0, ataques } = await escuchar(datos, instrumento, progreso);
+        const p = partituraDe(f0, ataques, instrumento, t.desde / FRECUENCIA, c, la4);
+        partituras.current.set(clave, p);
+        return p;
+      }
+      const id = PISTAS[fuente.pista]?.id;
+      if (!id || pistaVacia(cancion, id)) return "Esa pista está vacía.";
+      const clave = `${cancion.id}:p:${id}:${instrumento}:${pulsoClave}`;
+      const ya = partituras.current.get(clave);
+      if (ya) return ya;
+      const audios = await leerAudios(cancion.id, [id]);
+      const blob = audios[id];
+      if (!blob) return "No encuentro esa pista en este aparato.";
+      const datos = await leerWav(blob, cancion.frames);
+      const { f0, ataques } = await escuchar(datos, instrumento, progreso);
+      const p = partituraDe(f0, ataques, instrumento, 0, c, la4);
+      partituras.current.set(clave, p);
+      return p;
+    } catch (err) {
+      return motivoDe(err, "No se ha podido escuchar esa pista.");
+    }
+  };
   const motivoDe = (e: unknown, si: string) => {
     const m = (e as Error)?.message || "";
     return /quota|QuotaExceeded/i.test(m) ? "No cabe en el aparato: borra tomas o canciones que no uses." : m || si;
@@ -3133,6 +3176,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onTonalidad={tonalidadToma}
         onAfinar={afinarToma}
         onNotas={notasToma}
+        onPartitura={partituraDeFuente}
         onAfinarNotas={(idT, sesion, receta, p) => afinarEnSitio(idT, receta, sesion, p)}
         pulso={click}
         buscandoPulso={buscandoPulso}

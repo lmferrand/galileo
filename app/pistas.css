@@ -8564,3 +8564,92 @@ body:has(.reacciones-barra) .app-pistas {
     opacity: 1;
   }
 }
+
+/* ---- La partitura (editor de abajo, pestaña «Partitura»): las notas oídas, en sus compases ---- */
+.vp-parti-regla {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  height: 22px;
+  background: var(--vp-panel);
+  border-bottom: 1px solid #0b0705;
+}
+.vp-parti-num {
+  position: absolute;
+  top: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-left: 1px solid #8a7556;
+  background: none;
+  color: var(--texto-2);
+  font: 700 11px/22px var(--f-ui);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .vp-parti-num:hover {
+    color: var(--texto);
+  }
+}
+.vp-parti-lienzo {
+  position: absolute;
+  background-image:
+    repeating-linear-gradient(90deg, rgba(232, 200, 150, 0.42) 0 1px, transparent 1px var(--compas)),
+    repeating-linear-gradient(90deg, rgba(232, 200, 150, 0.16) 0 1px, transparent 1px var(--golpe)),
+    repeating-linear-gradient(90deg, rgba(232, 200, 150, 0.05) 0 1px, transparent 1px var(--semi));
+}
+.vp-parti-fila {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--fila);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.035);
+}
+.vp-parti-fila.negra {
+  background: rgba(0, 0, 0, 0.2);
+}
+.vp-parti-nota {
+  position: absolute;
+  height: calc(var(--fila) - 2px);
+  padding: 0 3px;
+  border: 1px solid rgba(0, 0, 0, 0.55);
+  border-radius: 3px;
+  background: var(--color);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  color: #140d08;
+  font: 700 9px/1 var(--f-ui);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+.vp-parti-nota.elegida {
+  z-index: 2;
+  outline: 2px solid #f6e7c8;
+  outline-offset: 1px;
+}
+.vp-parti-nota:focus-visible {
+  outline: 2px solid #f6e7c8;
+  outline-offset: 1px;
+}
+.vp-parti-cabezal {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 7;
+  width: 2px;
+  background: #f2c14e;
+  pointer-events: none;
+}
+.vp-parti-cabezal.piano {
+  background: #7fd3c3;
+}
+.vp-parti-oir.activo {
+  border-color: #7fd3c3;
+  color: #bff0e6;
+}
+.vp-parti-oir {
+  min-height: 0;
+  padding: 6px 12px;
+  font-size: 13px;
+}
