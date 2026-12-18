@@ -4492,3 +4492,26 @@ html.con-mesa body::before {
     animation: none;
   }
 }
+/* Con mucha gente en la llamada: pantallas más bajas para que quepan todas (PantallasMesa) */
+.pm.ajustadas .pm-pantalla {
+  aspect-ratio: auto;
+  height: var(--pm-h);
+  border-width: 3px;
+}
+.pm.ajustadas .pm-cara {
+  width: auto;
+  height: 62%;
+  font-size: 12px;
+}
+.pm.ajustadas .pm-nombre {
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 13px;
+}
+.pm.ajustadas .pm-estado {
+  top: 2px;
+  font-size: 9px;
+}

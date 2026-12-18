@@ -22,6 +22,25 @@ interface Sitio {
   fila: boolean;
   ancho: number;
   alto: number;
+  /** Alto de cada pantalla para que quepan todas sin deslizar (0: el suyo, 4:3) */
+  pantalla: number;
+}
+
+/**
+ * Con mucha gente (5 o más) las pantallas no caben en la columna: se hacen más bajas (la imagen se
+ * recorta arriba y abajo, la cara sigue en el centro) hasta un mínimo; con más aún, se desliza
+ */
+function altoPantallas(alto: number): number {
+  const lista = document.querySelector<HTMLElement>(".estudio-mesa .pm-pantallas");
+  const celdas = lista ? ([...lista.children] as HTMLElement[]) : [];
+  if (!lista || !celdas.length) return 0;
+  const cols = getComputedStyle(lista).gridTemplateColumns.split(" ").filter(Boolean).length || 1;
+  const ancho = celdas[0].getBoundingClientRect().width;
+  const filas = Math.ceil(celdas.length / cols);
+  const mandos = document.querySelector<HTMLElement>(".estudio-mesa .pm-mandos")?.getBoundingClientRect().height ?? 0;
+  const libre = alto - mandos - 8 - 4 - (filas - 1) * 8;
+  const cabe = Math.floor(libre / filas);
+  return cabe >= ancho * 0.75 - 1 ? 0 : Math.max(38, cabe);
 }
 
 /**
@@ -35,19 +54,20 @@ function medir(): Sitio {
   const pieza = document.querySelector(".estudio-mesa .cf-pieza")?.getBoundingClientRect();
   const hueco = pieza && pieza.width > 0 ? w - pieza.right : 0;
   const encima = pieza && pieza.width > 0 ? pieza.top - arriba - 8 : 0;
-  if (hueco < ANCHO_MIN + 16 && encima >= 100) return { fila: true, ancho: Math.round(w - 20), alto: Math.round(Math.min(150, encima)) };
+  if (hueco < ANCHO_MIN + 16 && encima >= 100) return { fila: true, ancho: Math.round(w - 20), alto: Math.round(Math.min(150, encima)), pantalla: 0 };
   const ancho = Math.round(Math.min(ANCHO_MAX, Math.max(ANCHO_MIN, hueco - 16)));
   // (abajo a la derecha está la caja de las canciones: la columna acaba antes)
   const caja = document.querySelector(".estudio-mesa .estuche-mesa")?.getBoundingClientRect();
   const fin = caja && caja.height > 0 && caja.left < w - 20 ? caja.top - 10 : h - 12;
-  return { fila: false, ancho, alto: Math.max(120, Math.round(fin - arriba)) };
+  const alto = Math.max(120, Math.round(fin - arriba));
+  return { fila: false, ancho, alto, pantalla: altoPantallas(alto) };
 }
 
 export default function PantallasMesa({ sala }: { sala: VistaSala }) {
   const l = sala.llamada;
   const [grande, setGrande] = useState<string | null>(null);
   const [oculta, setOculta] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem(CLAVE_OCULTA) === "1");
-  const [sitio, setSitio] = useState<Sitio>({ fila: false, ancho: ANCHO_MIN, alto: 320 });
+  const [sitio, setSitio] = useState<Sitio>({ fila: false, ancho: ANCHO_MIN, alto: 320, pantalla: 0 });
   const [nota, setNota] = useState<{ texto: string; n: number } | null>(null);
 
   // La consola cambia de sitio (al acercarse, al girar, con el zoom del móvil): se vuelve a medir
@@ -55,7 +75,7 @@ export default function PantallasMesa({ sala }: { sala: VistaSala }) {
     const poner = () =>
       setSitio((s) => {
         const n = medir();
-        return n.fila === s.fila && n.ancho === s.ancho && n.alto === s.alto ? s : n;
+        return n.fila === s.fila && n.ancho === s.ancho && n.alto === s.alto && n.pantalla === s.pantalla ? s : n;
       });
     poner();
     const t = setInterval(poner, 700);
@@ -94,11 +114,12 @@ export default function PantallasMesa({ sala }: { sala: VistaSala }) {
     eq && pid && pid !== eq.actual ? (eq.canciones.find((c) => c.id === pid)?.cancion.nombre ?? "otra canción") : null;
   const otraDe = (aparato: string) => otraCancion(eq?.aparatos.find((a) => a.aparato === aparato)?.cancion);
   const verGrande = l.ventanas.find((v) => v.aparato === grande) ?? null;
-  const estilo = { "--pm-ancho": `${sitio.ancho}px`, "--pm-alto": `${sitio.alto}px` } as CSSProperties;
+  const ajustadas = !sitio.fila && sitio.pantalla > 0;
+  const estilo = { "--pm-ancho": `${sitio.ancho}px`, "--pm-alto": `${sitio.alto}px`, ...(ajustadas ? { "--pm-h": `${sitio.pantalla}px` } : {}) } as CSSProperties;
 
   return (
     <>
-      <aside className={`pm${oculta ? " oculta" : ""}${sitio.fila ? " fila" : sitio.alto < 320 ? " baja" : ""}`} style={estilo} aria-label="Cámaras del proyecto">
+      <aside className={`pm${oculta ? " oculta" : ""}${sitio.fila ? " fila" : sitio.alto < 320 ? " baja" : ""}${ajustadas ? " ajustadas" : ""}`} style={estilo} aria-label="Cámaras del proyecto">
         {!oculta && (
           <ul className="pm-pantallas">
             {l.ventanas.map((v) => (

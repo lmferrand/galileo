@@ -1,9 +1,9 @@
 "use client";
 
-// Al pulsar «Mesa»: la sala de control del estudio (foto) mirando a los músicos por el cristal.
-// Tocas la mesa de mezclas, la vista se acerca a ella y aparece la consola de verdad
-// (ConsolaMesa). «Salir del estudio» vuelve a alejarse; la ✕ cierra (la Mesa sigue sonando si está
-// encendida). Igual que al elegir instrumento: la foto y la zona para tocar van en UNA capa que se
+// Al pulsar «Mesa»: se entra directo en la consola de verdad (ConsolaMesa), sobre la mesa de mezclas
+// de la sala de control (foto). Desde una canción, «Salir del estudio» (o Escape, o «atrás») cierra la
+// Mesa (sigue sonando si está encendida). En su página (/mesa), sin canción que cerrar, «Salir del
+// estudio» se aleja a la foto del estudio, donde se toca la mesa para volver a entrar. Igual que al elegir instrumento: la foto y la zona para tocar van en UNA capa que se
 // acerca entera con una transformación CSS (fluida en el iPhone). Medidas en píxeles de la foto.
 // Las canciones se eligen en la placa de metal de la grabadora (PlacaCanciones), por carpetas: elegir
 // otra la pone en la Mesa sin salir de ella. Las carpetas se organizan ahí mismo (CarpetasMesa).
@@ -92,7 +92,9 @@ export default function EstudioMesa({
   const FOTO = horizontal ? HORIZONTAL : VERTICAL;
   const caja = useRef<HTMLDivElement>(null);
   const [tam, setTam] = useState<{ w: number; h: number } | null>(null);
-  const [fase, setFase] = useState<Fase>(enConsola || enMarco ? "consola" : "estudio");
+  // (siempre empieza en la consola: nada de «Toca la mesa» al entrar; enConsola queda por compatibilidad)
+  void enConsola;
+  const [fase, setFase] = useState<Fase>("consola");
   // En el móvil, MESA va tumbada desde que se entra (ya en la foto del estudio): se le pide al
   // aparato; en un ordenador o una tableta no se toca nada (lib/mesa/tumbada)
   const tumbada = usePantallaTumbada(!enMarco);
@@ -132,24 +134,29 @@ export default function EstudioMesa({
     };
   }, []);
 
+  /** «Salir del estudio»: desde una canción cierra la Mesa; en su página, se aleja a la foto */
+  const salir = () => {
+    if (enMarco) enMarco.alSalir();
+    else if (!pagina && onCerrar) onCerrar();
+    else setFase("volviendo");
+  };
+
   // Escape: en la consola vuelve al estudio (paso a paso, como tocar fuera); en el estudio cierra la Mesa
   useEffect(() => {
     const tecla = (e: KeyboardEvent) => {
       // (con la hoja del proyecto abierta, Escape solo la cierra a ella)
       if (e.key !== "Escape" || verProyecto) return;
-      if (fase === "consola") {
-        if (enMarco) enMarco.alSalir();
-        else setFase("volviendo");
-      } else if (fase === "estudio") onCerrar?.();
+      if (fase === "consola") salir();
+      else if (fase === "estudio") onCerrar?.();
     };
     document.addEventListener("keydown", tecla);
     return () => document.removeEventListener("keydown", tecla);
-  }, [onCerrar, fase, enMarco, verProyecto]);
+  });
 
   // El «atrás» del aparato (lib/atras): de la consola al estudio y, si la Mesa se abrió desde Pistas,
   // cerrarla. (En el marco, «atrás» ya cierra el marco entero: lo pone PaginaMesa.)
   usePasoAtras(!pagina, 1, () => onCerrar?.());
-  usePasoAtras(!enMarco && (fase === "entrando" || fase === "consola"), 2, () => setFase("volviendo"));
+  usePasoAtras(!enMarco && pagina && (fase === "entrando" || fase === "consola"), 2, () => setFase("volviendo"));
 
   // Acercarse y, al llegar, la consola; volver: la consola se va y la vista se aleja
   useEffect(() => {
@@ -245,7 +252,7 @@ export default function EstudioMesa({
         <div className="estudio-consola">
           {/* Dentro de la consola no hay ✕: se sale hacia atrás (canal → mesa → las dos) y «Salir del estudio» */}
           <Arriba
-            onEstudio={() => (enMarco ? enMarco.alSalir() : setFase("volviendo"))}
+            onEstudio={salir}
             sala={sala}
             onAbrirSala={() => setVerProyecto(true)}
             letra={hayLetra ? { ver: verLetra, onCambiar: cambiarVerLetra } : undefined}
