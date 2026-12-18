@@ -94,6 +94,7 @@ import { horaComun, useSala, type Compartido, type Mensaje, type Sala } from "@/
 import SalaProyecto, { type VistaSala } from "./SalaProyecto";
 import Llamada, { type VistaLlamada } from "./Llamada";
 import AudiosLlamada from "./AudiosLlamada";
+import RatonesLlamada from "./RatonesLlamada";
 import PanelProyecto, { type VistaProyecto } from "./PanelProyecto";
 import { useCosasProyecto } from "@/lib/proyectos/cosas";
 import { proponer, quitarDelProyecto, subirPartitura, type CosasProyecto, type TipoCosa } from "@/lib/proyectos/cliente";
@@ -1824,7 +1825,14 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   }, [enLaMesa, enDirecto, llamada.dentro, llamada.entrando, entrarLlamada]);
   // El sonido de la llamada (siempre el mismo, vayas donde vayas) y, fuera de la Mesa (o con la vista
   // de pistas encima de ella), las ventanitas
-  const sonidoLlamada = conSala && llamada.dentro ? <AudiosLlamada ventanas={llamada.ventanas} /> : null;
+  // (el sonido de la llamada y los ratones de los demás, siempre los mismos mientras se está en ella)
+  const sonidoLlamada =
+    conSala && llamada.dentro ? (
+      <>
+        <AudiosLlamada ventanas={llamada.ventanas} />
+        <RatonesLlamada ventanas={llamada.ventanas} mandar={llamada.mandarDatos} escuchar={llamada.escucharDatos} />
+      </>
+    ) : null;
   const ventanitas = conSala && (!enLaMesa || verFilas) && (llamada.dentro || llamada.invitacion) ? <Llamada llamada={vistaLlamada} /> : null;
 
   // Lo que cambias tú de lo compartido sale para los demás (lo que llega de ellos, no)

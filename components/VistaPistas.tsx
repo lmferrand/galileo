@@ -4252,7 +4252,14 @@ export default function VistaPistas({
       >
         ♪ Afinar
       </button>
-      <button type="button" role="tab" aria-selected={verCorte} className={verCorte ? "activa" : ""} onClick={() => setAbajo({ ...abajo, pestana: "cortar" })} title="Su fila en grande: cortar, recortar, fundidos, borrar y mover">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={verCorte}
+        className={verCorte ? "activa" : ""}
+        onClick={() => setAbajo({ ...abajo, pestana: "cortar" })}
+        title="Su fila en grande: cortar, recortar, fundidos, borrar y mover"
+      >
         ✂ Cortar
       </button>
     </span>
@@ -4310,7 +4317,13 @@ export default function VistaPistas({
       }));
   })();
   // (la cuadrícula del imán de arriba: la del pulso o, sin pulso, la de tiempo)
-  const rejillaCorte = !verCorte ? [] : rejilla.length ? rejilla : pasoTiempo ? Array.from({ length: Math.min(200000, Math.ceil(((duracion + 2) * FRECUENCIA) / pasoTiempo) + 1) }, (_, k) => k * pasoTiempo) : [];
+  const rejillaCorte = !verCorte
+    ? []
+    : rejilla.length
+      ? rejilla
+      : pasoTiempo
+        ? Array.from({ length: Math.min(200000, Math.ceil(((duracion + 2) * FRECUENCIA) / pasoTiempo) + 1) }, (_, k) => k * pasoTiempo)
+        : [];
   const nombreRejillaCorte = !iman ? null : pulso ? (REJILLAS.find((r) => r.div === iman)?.nombre ?? null) : `cada ${NOMBRES_TIEMPO[iman]}`;
   const tomaDeClave = (clave: string) => (clave.startsWith("t:") ? tomas.find((x) => `t:${x.id}` === clave) : undefined);
   const clipDeClave = (clave: string) => (clave.startsWith("p:") ? clips.find((x) => `p:${x.id}` === clave) : undefined);
@@ -4857,6 +4870,8 @@ export default function VistaPistas({
             <div
               className="vp-lienzo"
               style={{ width: lienzo }}
+              // (para los ratones de los demás: dónde cae cada segundo; ver lib/proyectos/ratones)
+              data-pxs={pxs}
               onClick={irAlToque}
               onPointerDownCapture={() => {
                 // (cada gesto empieza de cero: si el anterior se canceló con Esc, su clic ya no cuenta)

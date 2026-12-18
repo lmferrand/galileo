@@ -13,6 +13,10 @@
 // En la Mesa se entra solo y «callado» (sin pedir cámara ni micro): ves y oyes a los demás, y cada uno
 // enciende lo suyo si quiere. Las conexiones dejan sitio desde el principio para mandar sonido y vídeo,
 // así encenderlos luego no obliga a volver a conectar.
+//
+// Cada conexión lleva además un canal de datos (sin esperas ni reenvíos: lo que se pierde, se pierde)
+// para lo que cambia muchas veces por segundo, como el ratón de cada uno (components/RatonesLlamada).
+// Va de aparato a aparato: no gasta mensajes del servidor de la sesión.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { sesionActual } from "@/lib/nube/cliente";
@@ -94,7 +98,12 @@ interface Conexion {
   /** Los míos, que salen juntos cada poco */
   salida: RTCIceCandidateInit[];
   t: ReturnType<typeof setTimeout> | null;
+  /** El canal de datos con ese aparato (lo abre el que ofrece) */
+  canal: RTCDataChannel | null;
 }
+
+/** Lo que llega por los canales de datos: de qué aparato y qué (un objeto) */
+export type OyenteDatos = (de: string, dato: Record<string, unknown>) => void;
 
 interface Entrada {
   stream: MediaStream;
@@ -131,6 +140,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
   const [avisoCam, setAvisoCam] = useState<string | null>(null);
   const musicaAhora = useRef(false);
   const conexiones = useRef(new Map<string, Conexion>());
+  const oyenteDatos = useRef<OyenteDatos | null>(null);
   /** La entrada con la que se está de verdad en la llamada (null al salir o al dejar la pantalla) */
   const activa = useRef<Entrada | null>(null);
 
@@ -163,8 +173,23 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
 
   const crear = (ap: string, ofrezco: boolean, e: Entrada): Conexion => {
     const pc = new RTCPeerConnection({ iceServers: e.ice });
-    const c: Conexion = { pc, ofrezco, llegan: [], esperando: [], salida: [], t: null };
+    const c: Conexion = { pc, ofrezco, llegan: [], esperando: [], salida: [], t: null, canal: null };
     conexiones.current.set(ap, c);
+    // El canal de datos: lo abre el que ofrece (antes de su oferta, para que vaya en ella)
+    const unir = (canal: RTCDataChannel) => {
+      c.canal = canal;
+      canal.onmessage = (ev) => {
+        if (conexiones.current.get(ap) !== c || typeof ev.data !== "string" || ev.data.length > 2000) return;
+        try {
+          const d = JSON.parse(ev.data) as unknown;
+          if (d && typeof d === "object" && !Array.isArray(d)) oyenteDatos.current?.(ap, d as Record<string, unknown>);
+        } catch {
+          /* no era para nosotros */
+        }
+      };
+    };
+    if (ofrezco) unir(pc.createDataChannel("datos", { ordered: false, maxRetransmits: 0 }));
+    else pc.ondatachannel = (ev) => unir(ev.channel);
     pc.onicecandidate = (ev) => {
       if (!ev.candidate) return;
       c.salida.push(ev.candidate.toJSON());
@@ -540,6 +565,23 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     if (porInvitar.length) enviarLlamada({ tipo: "llamo", para: porInvitar });
   };
 
+  /** Manda algo pequeño a todos los de la llamada por su canal de datos (si está abierto). Siempre la misma */
+  const mandarDatos = useCallback((dato: Record<string, unknown>) => {
+    const texto = JSON.stringify(dato);
+    for (const c of conexiones.current.values()) {
+      if (c.canal?.readyState !== "open") continue;
+      try {
+        c.canal.send(texto);
+      } catch {
+        /* canal cerrándose */
+      }
+    }
+  }, []);
+  /** Quién recibe lo que llega por los canales de datos (uno solo). Siempre la misma */
+  const escucharDatos = useCallback((f: OyenteDatos | null) => {
+    oyenteDatos.current = f;
+  }, []);
+
   const ventanas: Ventana[] = entrada
     ? [
         { aparato: miAparato ?? "yo", uid: yo?.uid ?? "", nombre: yo?.nombre ?? "", yo: true, stream: entrada.stream, mic, cam, estado: "bien", hablando: false, grabando: !!yo?.grabando, musica },
@@ -587,5 +629,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     alternarCam,
     invitar,
     rechazar: () => setInvitacion(null),
+    mandarDatos,
+    escucharDatos,
   };
 }

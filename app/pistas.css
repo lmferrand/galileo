@@ -7344,3 +7344,156 @@ button.vp-cab-elige:focus-visible {
   outline: 2px solid var(--laton-claro);
   outline-offset: 2px;
 }
+
+/* ── Los ratones de los demás (RatonesLlamada) ───────────────────────────────────────────── */
+.ratones {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+}
+.raton {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  will-change: transform;
+}
+.raton.ve {
+  opacity: 1;
+}
+.raton.ve.quieto {
+  opacity: 0;
+  transition-duration: 0.9s;
+}
+.raton-flecha {
+  display: block;
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.55));
+}
+.raton-flecha path {
+  fill: var(--color);
+  stroke: #f3ead6;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+.raton-chapa {
+  position: absolute;
+  left: 14px;
+  top: 19px;
+  padding: 2px 7px 3px;
+  border-radius: 9px;
+  background: var(--color);
+  color: #fbf6ea;
+  font:
+    700 11px/1.2 system-ui,
+    sans-serif;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  box-shadow:
+    0 0 0 1.5px #f3ead6,
+    0 2px 5px rgba(0, 0, 0, 0.45);
+}
+.raton-dedo {
+  display: none;
+}
+/* Con el dedo: un círculo donde toca, con sus iniciales dentro */
+.raton.dedo .raton-flecha {
+  display: none;
+}
+.raton.dedo .raton-dedo {
+  display: block;
+  position: absolute;
+  left: -21px;
+  top: -21px;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 2.5px solid var(--color);
+  background: color-mix(in srgb, var(--color) 28%, transparent);
+  box-shadow: 0 0 0 1.5px rgba(243, 234, 214, 0.85);
+}
+.raton.dedo .raton-chapa {
+  left: 50%;
+  top: 0;
+  transform: translate(-50%, -50%);
+  background: none;
+  box-shadow: none;
+  color: #fbf6ea;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+/* Un clic: un golpe pequeño alrededor de la punta */
+.raton::after {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: -14px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid var(--color);
+  opacity: 0;
+  pointer-events: none;
+}
+.raton.toca::after {
+  animation: raton-toca 0.45s ease-out;
+}
+@keyframes raton-toca {
+  from {
+    opacity: 0.9;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+/* Mira algo que aquí queda fuera de la vista: en el borde, con una punta hacia allí */
+.raton:not([data-fuera=""]) .raton-flecha,
+.raton:not([data-fuera=""]) .raton-dedo {
+  display: none;
+}
+.raton:not([data-fuera=""]) .raton-chapa {
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+}
+.raton[data-fuera="izq"] .raton-chapa {
+  transform: translate(0, -50%);
+}
+.raton[data-fuera="der"] .raton-chapa {
+  transform: translate(-100%, -50%);
+}
+.raton[data-fuera="izq"] .raton-chapa::before,
+.raton[data-fuera="der"] .raton-chapa::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  margin-top: -5px;
+  border: 5px solid transparent;
+}
+.raton[data-fuera="izq"] .raton-chapa::before {
+  right: 100%;
+  border-right-color: var(--color);
+}
+.raton[data-fuera="der"] .raton-chapa::before {
+  left: 100%;
+  border-left-color: var(--color);
+}
+.raton[data-fuera="arriba"] .raton-chapa {
+  transform: translate(-50%, 0);
+}
+.raton[data-fuera="abajo"] .raton-chapa {
+  transform: translate(-50%, -100%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .raton,
+  .raton.ve.quieto {
+    transition: none;
+  }
+  .raton.toca::after {
+    animation: none;
+  }
+}
