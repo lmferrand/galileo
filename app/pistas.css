@@ -2213,6 +2213,45 @@ html:is([data-pestana="pistas"], :not([data-pestana])):has(.app-pistas) body {
   font: inherit;
   cursor: pointer;
 }
+/* El equipo: cada canción con su carátula (o un disco) y, para su dueño, «Quitar» */
+.equipo-cancion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.equipo-cancion .proyecto-fila {
+  flex: 1;
+  min-width: 0;
+}
+.equipo-funda {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 4px;
+  background: radial-gradient(circle at 50% 50%, #2b1d12 0 14%, #0f0a06 15% 17%, #1c130c 18% 64%, #0f0a06 65% 100%);
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.4),
+    inset 0 0 0 1px rgba(255, 236, 200, 0.14);
+}
+.equipo-funda.con-caratula {
+  background: #2b1d12 center / cover no-repeat;
+}
+.equipo-quitar {
+  flex: none;
+}
+.equipo-confirmar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 12px;
+}
+.equipo-anadir {
+  margin-top: 12px;
+}
+.equipo-anadir-form {
+  margin-top: 8px;
+}
 .proyecto-fila svg {
   flex: none;
   width: 20px;

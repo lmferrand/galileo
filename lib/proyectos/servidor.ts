@@ -1,5 +1,14 @@
-// Solo servidor: los proyectos compartidos (una canción base y los músicos invitados), guardados
-// como archivos JSON en el mismo almacén privado de la nube, un archivo por cosa:
+// Solo servidor: los proyectos compartidos, guardados como archivos JSON en el mismo almacén privado
+// de la nube, un archivo por cosa.
+//
+// EQUIPOS (18-dic-2026): un proyecto con músicos es un EQUIPO, con su primera canción (la de
+// proyecto.json) y las que su dueño añade después. Cada canción añadida es otro proyecto con
+// `equipo` = el del equipo y SIN músicos propios: sus músicos son los del equipo (miembroDe), y su
+// canal en directo cambia con la sal del equipo. Así cada canción guarda lo suyo (base, tomas,
+// partituras, propuestas, mezcla, edición) con todo lo de siempre, y una invitación vale para todas.
+//   proyectos/<equipo>/canciones/<pid>.json   las canciones añadidas al equipo (para listarlas)
+//
+// Los archivos de cada proyecto:
 //   proyectos/<pid>/proyecto.json             el proyecto y su canción base
 //   proyectos/<pid>/base/<pista>.mp3          las 6 pistas de la base (copiadas de la nube del dueño)
 //   proyectos/<pid>/miembros/<uid>.json       cada músico
@@ -37,7 +46,19 @@ export interface Proyecto {
   cancion: CancionBase;
   /** Cambia cuando alguien se va del proyecto: su canal en directo pasa a ser otro (canalDe) */
   sal?: string;
+  /** Si es una canción añadida a un equipo: el proyecto del equipo (sus músicos y su sal) */
+  equipo?: string;
+  /** El dueño quitó la primera canción del equipo (el equipo sigue con las demás) */
+  sinCancion?: boolean;
 }
+
+/** Lo que se apunta de cada canción añadida a un equipo */
+export interface CancionDelEquipo {
+  pid: string;
+  creada: number;
+}
+/** Las canciones que puede tener un equipo */
+export const MAX_CANCIONES_EQUIPO = 40;
 
 /**
  * El nombre del canal en directo del proyecto (lib/proyectos/sala): secreto, sacado con la clave del
@@ -123,6 +144,9 @@ export const ruta = {
   /** Los sonidos de las tomas y de lo editado (cada uno con su clave y su largo en el nombre) */
   fuentes: (pid: string) => `proyectos/${pid}/fuentes`,
   fuente: (pid: string, clave: string, frames: number) => `proyectos/${pid}/fuentes/${clave}.${frames}.mp3`,
+  /** Las canciones añadidas a un equipo (una ficha por canción) */
+  canciones: (equipo: string) => `proyectos/${equipo}/canciones`,
+  cancion: (equipo: string, pid: string) => `proyectos/${equipo}/canciones/${pid}.json`,
 };
 
 /** La clave de un sonido de la edición (la de su audio en el aparato) */
@@ -195,7 +219,46 @@ export async function copiar(desde: string, hasta: string) {
   if (error) throw error;
 }
 
-export const miembroDe = (pid: string, uid: string) => leerJson<Miembro>(ruta.miembro(pid, uid));
+/** Si es del proyecto: en una canción de un equipo, si es del equipo */
+export async function miembroDe(pid: string, uid: string): Promise<Miembro | null> {
+  const m = await leerJson<Miembro>(ruta.miembro(pid, uid));
+  if (m) return m;
+  const p = await leerJson<Proyecto>(ruta.proyecto(pid));
+  return p?.equipo && pidValido(p.equipo) ? leerJson<Miembro>(ruta.miembro(p.equipo, uid)) : null;
+}
+
+/** El equipo de un proyecto: él mismo, o el equipo al que se añadió la canción */
+export async function equipoDe(p: Proyecto): Promise<Proyecto | null> {
+  return p.equipo && pidValido(p.equipo) ? leerJson<Proyecto>(ruta.proyecto(p.equipo)) : p;
+}
+
+/** El canal en directo de una canción: el de una canción añadida cambia con la sal de su equipo */
+export async function canalDeCancion(p: Proyecto, equipo?: Proyecto | null): Promise<string> {
+  if (!p.equipo) return canalDe(p);
+  const e = equipo === undefined ? await equipoDe(p) : equipo;
+  return canalDe({ ...p, sal: e?.sal ?? "" });
+}
+
+/** Las canciones de un equipo, en el orden en que se añadieron (la primera, la suya, si no se quitó) */
+export async function cancionesDelEquipo(equipo: Proyecto): Promise<Proyecto[]> {
+  const fichas = await listarJson<CancionDelEquipo>(ruta.canciones(equipo.id));
+  const anadidas = await Promise.all(
+    fichas
+      .filter((f) => pidValido(f.pid))
+      .sort((a, b) => a.creada - b.creada)
+      .map((f) => leerJson<Proyecto>(ruta.proyecto(f.pid))),
+  );
+  return [...(equipo.sinCancion ? [] : [equipo]), ...anadidas.filter((x): x is Proyecto => !!x && x.equipo === equipo.id)];
+}
+
+/** Borra todo lo de la canción de un proyecto (base, tomas, partituras, propuestas, mezcla, edición y sus sonidos), no sus músicos */
+export async function borrarLaCancion(pid: string) {
+  for (const carpeta of [...(Object.keys(CARPETA_COSA) as TipoCosa[]).map((t) => ruta.cosas(pid, t)), ruta.fuentes(pid)]) {
+    const archivos = await archivosDe(carpeta);
+    for (let i = 0; i < archivos.length; i += 100) await borrar(archivos.slice(i, i + 100).map((a) => `${carpeta}/${a.nombre}`));
+  }
+  await borrar([...PISTAS_NUBE.map((x) => ruta.base(pid, x)), ruta.mezcla(pid), ruta.edicion(pid)]);
+}
 
 /** Mete a alguien en un proyecto (y en su lista de proyectos) */
 export async function anadirMiembro(p: Proyecto, m: Miembro) {

@@ -395,7 +395,7 @@ export default function Pistas() {
             <span>Ayuda</span>
           </button>
         </div>
-        {/* Proyectos con otros músicos: una canción base y cada uno graba su parte */}
+        {/* Equipos con otros músicos: sus canciones y cada uno graba su parte */}
         <button type="button" className="bloque-ancho" onClick={() => setHoja("proyectos")}>
           <svg className="icono" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="8" cy="8.5" r="3" />
@@ -403,7 +403,7 @@ export default function Pistas() {
             <path d="M2.5 19c.6-3.3 2.8-5 5.5-5s4.9 1.7 5.5 5M13.5 14.6c.9-.7 1.9-1.1 3-1.1 2.3 0 4 1.5 4.5 4.5" />
           </svg>
           <span className="bloque-ancho-textos">
-            <span>Proyectos</span>
+            <span>Equipos</span>
             <small>Invita a otros músicos y grabad juntos</small>
           </span>
           <svg className="bloque-ancho-flecha" viewBox="0 0 24 24" aria-hidden="true">
@@ -521,7 +521,7 @@ export default function Pistas() {
 
       <Hoja
         abierta={hoja === "proyectos"}
-        titulo="Proyectos"
+        titulo="Equipos"
         onCerrar={() => {
           setHoja(null);
           setProyectoAlEntrar(null);

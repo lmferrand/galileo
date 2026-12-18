@@ -11,8 +11,12 @@ import {
   claveFuenteValida,
   fuenteDeNombre,
   borrar,
+  borrarLaCancion,
   caducada,
-  canalDe,
+  canalDeCancion,
+  cancionesDelEquipo,
+  equipoDe,
+  MAX_CANCIONES_EQUIPO,
   CARPETA_COSA,
   enlaces,
   idCosaValido,
@@ -67,6 +71,10 @@ export async function POST(req: Request) {
         return await salir(usuario.id, cuerpo);
       case "borrar":
         return await borrarProyecto(usuario.id, cuerpo);
+      case "anadirCancion":
+        return await anadirCancion(usuario.id, cuerpo);
+      case "quitarCancion":
+        return await quitarCancion(usuario.id, cuerpo);
       case "minombre":
         return await miNombre(usuario.id, cuerpo);
       case "cosas":
@@ -103,18 +111,31 @@ export async function POST(req: Request) {
   }
 }
 
-/** Mis proyectos, con su canción y cuántos músicos tienen */
+/** Mis equipos, con cuántas canciones y cuántos músicos tienen */
 async function lista(uid: string) {
   const indices = await listarJson<{ pid: string; desde: number }>(ruta.indices(uid));
   const proyectos = await Promise.all(
     indices.map(async ({ pid }) => {
       const p = await leerJson<Proyecto>(ruta.proyecto(pid));
       if (!p) return null;
-      const miembros = await listarJson<Miembro>(ruta.miembros(pid));
-      return { ...p, musicos: miembros.length, rol: p.dueno === uid ? "dueno" : "musico" };
+      const [miembros, anadidas] = await Promise.all([listarJson<Miembro>(ruta.miembros(pid)), archivosDe(ruta.canciones(pid))]);
+      const publico: Proyecto = { ...p };
+      delete publico.sal;
+      return { ...publico, musicos: miembros.length, canciones: anadidas.length + (p.sinCancion ? 0 : 1), rol: p.dueno === uid ? "dueno" : "musico" };
     }),
   );
   return proyectos.filter(Boolean).sort((a, b) => b!.creado - a!.creado);
+}
+
+type InfoNube = { nombre: string; duracion: number; frames: number; creada: number; motor?: unknown; nombres?: unknown; vacias?: unknown; caratula?: unknown };
+
+/** Copia una canción de la nube del dueño como base de un proyecto nuevo (sus 6 pistas) */
+async function baseDeLaNube(uid: string, cancionId: unknown, pid: string): Promise<CancionBase | Response> {
+  if (!idValido(cancionId)) return respuesta({ error: "Elige la canción." }, 400);
+  const info = await leerJson<InfoNube>(`${uid}/${cancionId}/info.json`);
+  if (!info) return respuesta({ error: "Esa canción no está en tu nube: súbela primero." }, 404);
+  for (const p of PISTAS_NUBE) await copiar(`${uid}/${cancionId}/${p}.mp3`, ruta.base(pid, p));
+  return { nombre: textoCorto(info.nombre, 120) || "Canción", duracion: info.duracion, frames: info.frames, creada: info.creada, ...deLaCancion(info) };
 }
 
 /** Lo que viaja con la canción base si son las pistas del dueño: con qué se hizo, sus nombres y los canales vacíos */
@@ -138,22 +159,11 @@ function deLaCancion(info: { motor?: unknown; nombres?: unknown; vacias?: unknow
 /** Un proyecto nuevo con una canción de la nube del dueño como base */
 async function crear(uid: string, nombreCuenta: string, c: Cuerpo) {
   const nombre = textoCorto(c.nombre, 80);
-  const cancionId = c.cancionId;
-  if (!nombre) return respuesta({ error: "Ponle un nombre al proyecto." }, 400);
-  if (!idValido(cancionId)) return respuesta({ error: "Elige la canción base." }, 400);
-  const info = await leerJson<{ nombre: string; duracion: number; frames: number; creada: number; motor?: unknown; nombres?: unknown; vacias?: unknown; caratula?: unknown }>(
-    `${uid}/${cancionId}/info.json`,
-  );
-  if (!info) return respuesta({ error: "Esa canción no está en tu nube: súbela primero." }, 404);
+  if (!nombre) return respuesta({ error: "Ponle un nombre al equipo." }, 400);
   const pid = nuevoPid();
-  for (const p of PISTAS_NUBE) await copiar(`${uid}/${cancionId}/${p}.mp3`, ruta.base(pid, p));
-  const proyecto: Proyecto = {
-    id: pid,
-    nombre,
-    creado: Date.now(),
-    dueno: uid,
-    cancion: { nombre: textoCorto(info.nombre, 120) || nombre, duracion: info.duracion, frames: info.frames, creada: info.creada, ...deLaCancion(info) },
-  };
+  const cancion = await baseDeLaNube(uid, c.cancionId, pid);
+  if (cancion instanceof Response) return cancion;
+  const proyecto: Proyecto = { id: pid, nombre, creado: Date.now(), dueno: uid, cancion };
   await escribirJson(ruta.proyecto(pid), proyecto);
   const miNombre = textoCorto(c.miNombre) || nombreCuenta;
   if (miNombre !== nombreCuenta) await guardarNombre(uid, miNombre);
@@ -161,31 +171,78 @@ async function crear(uid: string, nombreCuenta: string, c: Cuerpo) {
   return respuesta({ proyecto });
 }
 
-/** El proyecto, sus músicos y (para el dueño) las invitaciones sin usar */
+/** Sin la sal del canal (no sale del servidor) */
+function sinSal(p: Proyecto): Proyecto {
+  const publico: Proyecto = { ...p };
+  delete publico.sal;
+  return publico;
+}
+
+/**
+ * Un proyecto (el equipo o una de sus canciones): él, su equipo con sus canciones, sus músicos y (para el
+ * dueño) las invitaciones sin usar; y el canal en directo de esa canción.
+ */
 async function ver(uid: string, c: Cuerpo) {
   if (!pidValido(c.pid)) return respuesta({ error: "Proyecto no válido." }, 400);
   const proyecto = await leerJson<Proyecto>(ruta.proyecto(c.pid));
-  if (!proyecto || !(await miembroDe(c.pid, uid))) return respuesta({ error: "Este proyecto no existe o ya no estás en él." }, 404);
-  const miembros = (await listarJson<Miembro>(ruta.miembros(c.pid))).sort((a, b) => a.desde - b.desde);
+  const equipo = proyecto ? await equipoDe(proyecto) : null;
+  if (!proyecto || !equipo || !(await miembroDe(c.pid, uid))) return respuesta({ error: "Este equipo no existe o ya no estás en él." }, 404);
+  const [miembros, canciones] = await Promise.all([listarJson<Miembro>(ruta.miembros(equipo.id)), cancionesDelEquipo(equipo)]);
   const invitaciones =
-    proyecto.dueno === uid
-      ? (await listarJson<Invitacion>(ruta.invitacionesDe(c.pid)))
+    equipo.dueno === uid
+      ? (await listarJson<Invitacion>(ruta.invitacionesDe(equipo.id)))
           .filter((i) => !i.usada)
           .sort((a, b) => b.creada - a.creada)
           .map((i) => ({ ...i, caducada: caducada(i) }))
       : [];
-  // (la sal del canal no sale del servidor)
-  const publico: Proyecto = { ...proyecto };
-  delete publico.sal;
-  return respuesta({ proyecto: publico, miembros, invitaciones, canal: canalDe(proyecto) });
+  return respuesta({
+    proyecto: sinSal(proyecto),
+    equipo: sinSal(equipo),
+    canciones: canciones.map(sinSal),
+    miembros: miembros.sort((a, b) => a.desde - b.desde),
+    invitaciones,
+    canal: await canalDeCancion(proyecto, equipo),
+  });
 }
 
+/** Lo que solo puede hacer quien creó el equipo (si llega una canción del equipo, vale su equipo) */
 async function deDueno(uid: string, pid: unknown): Promise<Proyecto | Response> {
-  if (!pidValido(pid)) return respuesta({ error: "Proyecto no válido." }, 400);
-  const p = await leerJson<Proyecto>(ruta.proyecto(pid));
-  if (!p) return respuesta({ error: "Este proyecto ya no existe." }, 404);
-  if (p.dueno !== uid) return respuesta({ error: "Solo quien creó el proyecto puede hacer esto." }, 403);
+  if (!pidValido(pid)) return respuesta({ error: "Equipo no válido." }, 400);
+  const leido = await leerJson<Proyecto>(ruta.proyecto(pid));
+  const p = leido ? await equipoDe(leido) : null;
+  if (!p) return respuesta({ error: "Este equipo ya no existe." }, 404);
+  if (p.dueno !== uid) return respuesta({ error: "Solo quien creó el equipo puede hacer esto." }, 403);
   return p;
+}
+
+/** El dueño añade al equipo otra de sus canciones (de su nube): una canción más, con todo lo suyo */
+async function anadirCancion(uid: string, c: Cuerpo) {
+  const equipo = await deDueno(uid, c.pid);
+  if (equipo instanceof Response) return equipo;
+  const ya = await archivosDe(ruta.canciones(equipo.id));
+  if (ya.length + 1 >= MAX_CANCIONES_EQUIPO) return respuesta({ error: `Un equipo puede tener hasta ${MAX_CANCIONES_EQUIPO} canciones.` }, 400);
+  const pid = nuevoPid();
+  const cancion = await baseDeLaNube(uid, c.cancionId, pid);
+  if (cancion instanceof Response) return cancion;
+  const ahora = Date.now();
+  const proyecto: Proyecto = { id: pid, nombre: cancion.nombre, creado: ahora, dueno: equipo.dueno, cancion, equipo: equipo.id };
+  await escribirJson(ruta.proyecto(pid), proyecto);
+  await escribirJson(ruta.cancion(equipo.id, pid), { pid, creada: ahora });
+  return respuesta({ proyecto });
+}
+
+/** El dueño quita una canción del equipo (con todo lo suyo: tomas, partituras, mezcla…). La última no: se borra el equipo */
+async function quitarCancion(uid: string, c: Cuerpo) {
+  const equipo = await deDueno(uid, c.pid);
+  if (equipo instanceof Response) return equipo;
+  if (!pidValido(c.cancion)) return respuesta({ error: "Canción no válida." }, 400);
+  const canciones = await cancionesDelEquipo(equipo);
+  if (!canciones.some((x) => x.id === c.cancion)) return respuesta({ error: "Esa canción ya no está en el equipo." }, 404);
+  if (canciones.length <= 1) return respuesta({ error: "Es la única canción del equipo: para quitarla, borra el equipo." }, 400);
+  await borrarLaCancion(c.cancion);
+  if (c.cancion === equipo.id) await escribirJson(ruta.proyecto(equipo.id), { ...equipo, sinCancion: true });
+  else await borrar([ruta.proyecto(c.cancion), ruta.cancion(equipo.id, c.cancion)]);
+  return respuesta({ ok: true });
 }
 
 /** Una invitación personal (un enlace para una persona) */
@@ -220,19 +277,21 @@ async function anular(uid: string, c: Cuerpo) {
 /** Enlaces para bajar la canción base */
 async function base(uid: string, c: Cuerpo) {
   if (!pidValido(c.pid)) return respuesta({ error: "Proyecto no válido." }, 400);
-  if (!(await miembroDe(c.pid, uid))) return respuesta({ error: "No estás en este proyecto." }, 403);
+  if (!(await miembroDe(c.pid, uid))) return respuesta({ error: "No estás en este equipo." }, 403);
   const urls = await enlacesBase(c.pid);
   if (Object.keys(urls).length !== PISTAS_NUBE.length) return respuesta({ error: "A la canción base le faltan pistas." }, 404);
   return respuesta({ urls });
 }
 
-/** Un músico se va del proyecto (el dueño no: él lo borra) */
+/** Un músico se va del equipo, de todas sus canciones (el dueño no: él lo borra) */
 async function salir(uid: string, c: Cuerpo) {
-  if (!pidValido(c.pid)) return respuesta({ error: "Proyecto no válido." }, 400);
-  const p = await leerJson<Proyecto>(ruta.proyecto(c.pid));
+  if (!pidValido(c.pid)) return respuesta({ error: "Equipo no válido." }, 400);
+  const leido = await leerJson<Proyecto>(ruta.proyecto(c.pid));
+  const p = leido ? await equipoDe(leido) : null;
+  const eid = p?.id ?? c.pid;
   if (p?.dueno === uid) return respuesta({ error: "Eres quien lo creó: para quitarlo, bórralo." }, 400);
-  await borrar([ruta.miembro(c.pid, uid), ruta.indice(uid, c.pid)]);
-  // (el canal en directo pasa a ser otro: quien se ha ido deja de oír la sesión)
+  await borrar([ruta.miembro(eid, uid), ruta.indice(uid, eid)]);
+  // (el canal en directo de cada canción pasa a ser otro: quien se ha ido deja de oír la sesión)
   if (p) await escribirJson(ruta.proyecto(p.id), { ...p, sal: randomUUID() });
   return respuesta({ ok: true });
 }
@@ -241,6 +300,14 @@ async function salir(uid: string, c: Cuerpo) {
 async function borrarProyecto(uid: string, c: Cuerpo) {
   const p = await deDueno(uid, c.pid);
   if (p instanceof Response) return p;
+  // Las canciones añadidas al equipo, con todo lo suyo
+  for (const s of await cancionesDelEquipo(p)) {
+    if (s.id === p.id) continue;
+    await borrarLaCancion(s.id);
+    await borrar([ruta.proyecto(s.id), ruta.cancion(p.id, s.id)]);
+  }
+  const fichas = await archivosDe(ruta.canciones(p.id));
+  if (fichas.length) await borrar(fichas.map((f) => `${ruta.canciones(p.id)}/${f.nombre}`));
   const miembros = await listarJson<Miembro>(ruta.miembros(p.id));
   const invitaciones = await listarJson<Invitacion>(ruta.invitacionesDe(p.id));
   // Partituras, propuestas y tomas: todos sus archivos
@@ -293,7 +360,7 @@ const MIME: Record<string, string> = { pdf: "application/pdf", jpg: "image/jpeg"
 async function deMiembro(uid: string, pid: unknown): Promise<{ proyecto: Proyecto; yo: Miembro } | Response> {
   if (!pidValido(pid)) return respuesta({ error: "Proyecto no válido." }, 400);
   const [proyecto, yo] = await Promise.all([leerJson<Proyecto>(ruta.proyecto(pid)), miembroDe(pid, uid)]);
-  if (!proyecto || !yo) return respuesta({ error: "Este proyecto no existe o ya no estás en él." }, 404);
+  if (!proyecto || !yo) return respuesta({ error: "Este equipo no existe o ya no estás en él." }, 404);
   return { proyecto, yo };
 }
 

@@ -1,9 +1,9 @@
-// Las invitaciones personales a un proyecto: «ver» (sin cuenta: de quién es y para qué proyecto)
+// Las invitaciones personales a un equipo: «ver» (sin cuenta: de quién es y para qué equipo)
 // y «aceptar» (con tu sesión, o creando tu cuenta con el propio enlace: nombre, correo y
 // contraseña, sin correos de confirmación). Cada enlace vale para una sola persona.
 
 import { asegurarBucket, falloServidor, respuesta, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
-import { anadirMiembro, caducada, escribirJson, leerJson, miembroDe, nombreDe, ruta, textoCorto, tokenValido, type Invitacion, type Proyecto } from "@/lib/proyectos/servidor";
+import { anadirMiembro, caducada, cancionesDelEquipo, escribirJson, leerJson, miembroDe, nombreDe, ruta, textoCorto, tokenValido, type Invitacion, type Proyecto } from "@/lib/proyectos/servidor";
 import type { User } from "@supabase/supabase-js";
 
 const CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -16,12 +16,13 @@ export async function POST(req: Request) {
     const inv = await leerJson<Invitacion>(ruta.invitacion(c.token));
     if (!inv) return respuesta({ error: "Esta invitación no existe o se ha anulado." }, 404);
     const proyecto = await leerJson<Proyecto>(ruta.proyecto(inv.pid));
-    if (!proyecto) return respuesta({ error: "El proyecto de esta invitación ya no existe." }, 404);
+    if (!proyecto) return respuesta({ error: "El equipo de esta invitación ya no existe." }, 404);
 
     if (c.accion === "ver") {
       return respuesta({
         proyecto: proyecto.nombre,
         cancion: proyecto.cancion.nombre,
+        canciones: (await cancionesDelEquipo(proyecto)).length,
         de: inv.de,
         para: inv.para,
         usada: !!inv.usada,

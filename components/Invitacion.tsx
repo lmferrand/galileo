@@ -1,8 +1,8 @@
 "use client";
 
-// Lo que ve quien abre su enlace de invitación (/invitacion?t=…): quién le invita y a qué proyecto.
+// Lo que ve quien abre su enlace de invitación (/invitacion?t=…): quién le invita y a qué equipo.
 // Si no tiene cuenta, la crea aquí mismo (nombre, correo y contraseña); si ya la tiene, entra.
-// Después va a Pistas con el proyecto abierto.
+// Después va al Estudio con el equipo abierto.
 
 import { useEffect, useState } from "react";
 import { entrar, sesionActual } from "@/lib/nube/cliente";
@@ -81,7 +81,7 @@ export default function Invitacion() {
         ) : info.usada && !correoSesion ? (
           <>
             <p className="nube-titulo">Esta invitación ya se ha usado</p>
-            <p className="nube-texto">Si eres tú quien la usó, entra en Galileo con tu cuenta y abre «Proyectos» en el Estudio. Si no, pide otra a {info.de}.</p>
+            <p className="nube-texto">Si eres tú quien la usó, entra en Galileo con tu cuenta y abre «Equipos» en el Estudio. Si no, pide otra a {info.de}.</p>
             <a className="boton-secundario ancho" href="/estudio">
               Ir a Galileo
             </a>
@@ -93,10 +93,11 @@ export default function Invitacion() {
           </>
         ) : (
           <>
-            <p className="invitacion-de">{info.de} te invita a su proyecto</p>
+            <p className="invitacion-de">{info.de} te invita a su equipo</p>
             <p className="nube-titulo invitacion-proyecto">{info.proyecto}</p>
             <p className="nube-texto">
-              Canción base: {info.cancion}. Podrás bajarla a tu móvil u ordenador, grabar tu parte encima y escuchar lo que graban los demás.
+              {(info.canciones ?? 1) > 1 ? `Tiene ${info.canciones} canciones. Podrás bajarlas` : `Canción: ${info.cancion}. Podrás bajarla`} a tu móvil u
+              ordenador, grabar tu parte encima y escuchar lo que graban los demás.
             </p>
             <form
               className="nube-form"
@@ -134,7 +135,7 @@ export default function Invitacion() {
                 </>
               )}
               <button type="submit" className="boton-principal ancho" disabled={haciendo}>
-                {haciendo ? "Entrando en el proyecto…" : correoSesion ? "Entrar en el proyecto" : modo === "nueva" ? "Crear mi cuenta y entrar" : "Entrar en el proyecto"}
+                {haciendo ? "Entrando en el equipo…" : correoSesion ? "Entrar en el equipo" : modo === "nueva" ? "Crear mi cuenta y entrar" : "Entrar en el equipo"}
               </button>
               {error && <p className="nube-error">{error}</p>}
               {!correoSesion && (

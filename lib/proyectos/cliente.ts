@@ -1,5 +1,7 @@
 // Los proyectos compartidos desde el aparato: llamadas a /api/proyectos y /api/invitacion, y la
 // canción base de cada proyecto bajada como una canción más (id «p-<proyecto>», en su grupo).
+// Un EQUIPO es un proyecto con músicos y varias canciones: la suya y las que su dueño añade, que son
+// proyectos con `equipo` (ver lib/proyectos/servidor).
 
 import { esCaratula } from "@/lib/pistas/caratula";
 import { llamar, nube, sesionActual } from "@/lib/nube/cliente";
@@ -26,9 +28,14 @@ export interface Proyecto {
   creado: number;
   dueno: string;
   cancion: CancionBase;
+  /** Si es una canción añadida a un equipo: el proyecto del equipo */
+  equipo?: string;
+  /** El dueño quitó la primera canción del equipo */
+  sinCancion?: boolean;
 }
 export interface ProyectoEnLista extends Proyecto {
   musicos: number;
+  canciones: number;
   rol: "dueno" | "musico";
 }
 export interface Miembro {
@@ -50,6 +57,8 @@ export interface Invitacion {
 export interface InfoInvitacion {
   proyecto: string;
   cancion: string;
+  /** Cuántas canciones tiene el equipo */
+  canciones?: number;
   de: string;
   para: string;
   usada: boolean;
@@ -60,7 +69,12 @@ const proyectos = <T>(accion: string, datos: Record<string, unknown> = {}) => ll
 
 export const listarProyectos = async () => (await proyectos<{ proyectos: ProyectoEnLista[] }>("lista")).proyectos;
 export const crearProyecto = async (nombre: string, cancionId: string, miNombre: string) => (await proyectos<{ proyecto: Proyecto }>("crear", { nombre, cancionId, miNombre })).proyecto;
-export const verProyecto = (pid: string) => proyectos<{ proyecto: Proyecto; miembros: Miembro[]; invitaciones: Invitacion[]; canal?: string }>("ver", { pid });
+export const verProyecto = (pid: string) =>
+  proyectos<{ proyecto: Proyecto; equipo?: Proyecto; canciones?: Proyecto[]; miembros: Miembro[]; invitaciones: Invitacion[]; canal?: string }>("ver", { pid });
+/** El dueño añade otra canción de su nube al equipo */
+export const anadirCancionAlEquipo = async (pid: string, cancionId: string) => (await proyectos<{ proyecto: Proyecto }>("anadirCancion", { pid, cancionId })).proyecto;
+/** El dueño quita una canción del equipo (con sus tomas, partituras, mezcla…) */
+export const quitarCancionDelEquipo = (pid: string, cancion: string) => proyectos("quitarCancion", { pid, cancion });
 export const invitar = async (pid: string, para: string) => (await proyectos<{ invitacion: Invitacion }>("invitar", { pid, para })).invitacion;
 export const anularInvitacion = (pid: string, token: string) => proyectos("anular", { pid, token });
 export const salirDelProyecto = (pid: string) => proyectos("salir", { pid });
@@ -205,8 +219,8 @@ export async function baseEnElAparato(pid: string): Promise<Cancion | null> {
   return (await listarCanciones()).find((c) => c.id === idLocal(pid)) ?? null;
 }
 
-/** Baja la canción base (si no está ya) y la deja como una canción más, en el grupo del proyecto */
-export async function bajarBase(p: Proyecto, alProgreso: (f: number) => void): Promise<Cancion> {
+/** Baja la canción base (si no está ya) y la deja como una canción más, en la carpeta de su equipo */
+export async function bajarBase(p: Proyecto, alProgreso: (f: number) => void, equipo?: string): Promise<Cancion> {
   const ya = await baseEnElAparato(p.id);
   if (ya) return ya;
   const { urls } = await proyectos<{ urls: Record<Pista, string> }>("base", { pid: p.id });
@@ -222,7 +236,7 @@ export async function bajarBase(p: Proyecto, alProgreso: (f: number) => void): P
       ...(p.cancion.nombres ? { nombres: p.cancion.nombres } : {}),
       ...(p.cancion.vacias?.length ? { vacias: p.cancion.vacias } : {}),
       ...(esCaratula(p.cancion.caratula) ? { caratula: p.cancion.caratula } : {}),
-      grupo: `Proyecto · ${p.nombre}`,
+      grupo: `Equipo · ${equipo ?? p.nombre}`,
       proyecto: p.id,
       // Ya está en la nube (es la del proyecto): que la Nube no proponga subirla
       nube: true,
