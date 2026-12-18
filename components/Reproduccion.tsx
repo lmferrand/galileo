@@ -103,6 +103,8 @@ import AudiosLlamada from "./AudiosLlamada";
 import RatonesLlamada from "./RatonesLlamada";
 import PanelProyecto, { type VistaProyecto } from "./PanelProyecto";
 import EditorLetra from "./EditorLetra";
+import { BarraReacciones, ReaccionesEnPantalla } from "./Reacciones";
+import { avisarReaccion, type IdReaccion } from "@/lib/proyectos/reacciones";
 import { conMomentos, type LineaLetra } from "@/lib/pistas/letra";
 import { useCosasProyecto } from "@/lib/proyectos/cosas";
 import {
@@ -2168,6 +2170,26 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     ) : null;
   const ventanitas = conSala && (!enLaMesa || verFilas) && (llamada.dentro || llamada.invitacion) ? <Llamada llamada={vistaLlamada} /> : null;
 
+  // Las reacciones del equipo (components/Reacciones): la fila de abajo para lanzarlas (con la sesión en
+  // directo; no encima de la vista de pistas) y, en mitad de la pantalla, las que llegan. Mientras
+  // alguien graba, no suenan.
+  const yoEquipo = salaEquipo.gente.find((p) => p.yo);
+  const alguienGraba = salaEquipo.gente.some((p) => p.grabando);
+  const enviarEquipo = salaEquipo.enviar;
+  const lanzarReaccion = (r: IdReaccion) => {
+    if (!yoEquipo) return;
+    const x = { r, uid: yoEquipo.uid, nombre: yoEquipo.nombre };
+    enviarEquipo({ tipo: "reaccion", ...x });
+    avisarReaccion({ ...x, yo: true });
+  };
+  const reacciones =
+    proyectoCancion && pidEquipo ? (
+      <>
+        <ReaccionesEnPantalla silencio={alguienGraba} />
+        {equipoEnDirecto && yoEquipo && !verFilas && <BarraReacciones onLanzar={lanzarReaccion} />}
+      </>
+    ) : null;
+
   // Lo que cambias tú de lo compartido sale para los demás (lo que llega de ellos, no)
   useEffect(() => {
     if (claveSala.current === claveCompartido) return;
@@ -3014,6 +3036,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         {vistaPistas}
         {sonidoLlamada}
         {ventanitas}
+        {reacciones}
       </>
     );
   if (soloMesa) {
@@ -3029,6 +3052,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         {vistaPistas}
         {sonidoLlamada}
         {ventanitas}
+        {reacciones}
       </>
     );
   }
@@ -3526,6 +3550,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       {/* La videollamada: su sonido y, fuera de la Mesa, sus ventanitas (en la Mesa, sus pantallas) */}
       {sonidoLlamada}
       {ventanitas}
+      {reacciones}
     </main>
   );
 }

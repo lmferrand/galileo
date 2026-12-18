@@ -42,7 +42,7 @@ html.con-mesa body {
     visibility 0s linear 450ms;
 }
 /* Lo mismo con la página de detrás de la Mesa y con la veta del fondo, que va mezclada (cara de dibujar) */
-html.con-mesa main.app > :not(.estudio-mesa, .vp) {
+html.con-mesa main.app > :not(.estudio-mesa, .vp, .reacciones-pantalla, .reacciones-barra) {
   visibility: hidden;
   transition: visibility 0s linear 320ms;
 }

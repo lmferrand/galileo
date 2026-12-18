@@ -23,6 +23,7 @@ import type { AjustesCanal } from "@/lib/mesa/ajustes";
 import type { MaestrosCompartidos, MezclaMesa } from "@/lib/mesa/compartida";
 import type { MensajeChat } from "./cliente";
 import { avisarChat } from "./chat";
+import { avisarReaccion, reaccionValida } from "./reacciones";
 import type { Piezas } from "./edicionPiezas";
 
 /** Lo que comparten todos: lo que se oye y cómo */
@@ -56,6 +57,8 @@ export type Orden =
   /** Un mensaje del chat del equipo (por el canal del equipo), o que se ha quitado uno */
   | { tipo: "chat"; mensaje: MensajeChat }
   | { tipo: "chat-fuera"; equipo: string; id: string }
+  /** Una reacción («¿Un café?», «¡Bien hecho!»…) para todo el equipo (lib/proyectos/reacciones) */
+  | { tipo: "reaccion"; r: string; uid: string; nombre: string }
   /** Ha puesto una versión guardada de la mezcla entera (`nombre`: la versión) */
   | { tipo: "mesa-entera"; mesa: MezclaMesa; nombre: string }
   /** Alguien ha subido o quitado una partitura, una propuesta o una toma (`aviso`: «ha subido una partitura») */
@@ -451,7 +454,11 @@ export function useGenteEquipo(canal: string | null): { aparatos: Aparato[]; env
 function pasarChat(m: Mensaje): boolean {
   if (m.tipo === "chat") avisarChat({ tipo: "nuevo", mensaje: m.mensaje });
   else if (m.tipo === "chat-fuera") avisarChat({ tipo: "fuera", equipo: String(m.equipo), id: String(m.id) });
-  else return false;
+  else if (m.tipo === "reaccion") {
+    // (las reacciones van por el mismo camino: no tocan la canción)
+    const x = reaccionValida(m);
+    if (x) avisarReaccion(x);
+  } else return false;
   return true;
 }
 
