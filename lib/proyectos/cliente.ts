@@ -184,8 +184,17 @@ export interface Partitura extends DeAlguien {
   /** Enlace de una hora para verla */
   url: string | null;
 }
+/** Un comentario en un punto de la canción (en el código, «propuesta», como se llamaban al principio) */
 export interface Propuesta extends DeAlguien {
   segundo: number;
+  texto: string;
+  /** Cuándo se dio por resuelto */
+  resuelta?: number;
+  /** Sus respuestas, de la más antigua a la última */
+  respuestas?: Respuesta[];
+}
+export interface Respuesta extends DeAlguien {
+  propuesta: string;
   texto: string;
 }
 export interface TomaProyecto extends DeAlguien {
@@ -196,7 +205,7 @@ export interface TomaProyecto extends DeAlguien {
   bytes: number;
   url: string | null;
 }
-export type TipoCosa = "partitura" | "propuesta" | "toma";
+export type TipoCosa = "partitura" | "propuesta" | "toma" | "respuesta";
 export interface CosasProyecto {
   /** Mi cuenta y la de quien creó el proyecto (pueden quitar: el autor y el dueño) */
   yo: string;
@@ -209,6 +218,9 @@ export interface CosasProyecto {
 export const cosasDelProyecto = (pid: string) => proyectos<CosasProyecto>("cosas", { pid });
 export const proponer = async (pid: string, segundo: number, texto: string) => (await proyectos<{ propuesta: Propuesta }>("proponer", { pid, segundo, texto })).propuesta;
 export const quitarDelProyecto = (pid: string, tipo: TipoCosa, id: string) => proyectos("quitar", { pid, tipo, id });
+export const responderComentario = async (pid: string, propuesta: string, texto: string) =>
+  (await proyectos<{ respuesta: Respuesta }>("responder", { pid, propuesta, texto })).respuesta;
+export const resolverComentario = (pid: string, id: string, si: boolean) => proyectos("resolver", { pid, id, si });
 
 /** Sube un archivo con el permiso que da el servidor (directo al almacén, sin pasar por él) */
 async function subirArchivo(pid: string, tipo: "partitura" | "toma", ext: string, blob: Blob, mime: string): Promise<string> {

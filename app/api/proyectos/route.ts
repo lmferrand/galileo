@@ -27,6 +27,7 @@ import {
   permisoSubida,
   type Partitura,
   type Propuesta,
+  type Respuesta,
   type TipoCosa,
   type TomaProyecto,
   copiar,
@@ -91,6 +92,10 @@ export async function POST(req: Request) {
         return await guardarToma(usuario.id, cuerpo);
       case "proponer":
         return await proponer(usuario.id, cuerpo);
+      case "responder":
+        return await responder(usuario.id, cuerpo);
+      case "resolver":
+        return await resolver(usuario.id, cuerpo);
       case "quitar":
         return await quitar(usuario.id, cuerpo);
       case "mezcla":
@@ -396,7 +401,7 @@ async function guardarNombre(uid: string, nombre: string) {
 }
 
 // ---------- Lo que sube cada uno: partituras, propuestas y tomas ----------
-const TOPE: Record<TipoCosa, number> = { partitura: 60, propuesta: 300, toma: 60 };
+const TOPE: Record<TipoCosa, number> = { partitura: 60, propuesta: 300, toma: 60, respuesta: 3000 };
 /** Lo que puede pesar cada archivo (el almacén admite hasta 50 MB) */
 const PESO_MAX: Record<string, number> = { pdf: 25e6, jpg: 15e6, png: 15e6, webp: 15e6, mp3: 45e6 };
 const MIME: Record<string, string> = { pdf: "application/pdf", jpg: "image/jpeg", png: "image/png", webp: "image/webp", mp3: "audio/mpeg" };
@@ -420,17 +425,25 @@ async function cosas(uid: string, c: Cuerpo) {
   const m = await deMiembro(uid, c.pid);
   if (m instanceof Response) return m;
   const pid = m.proyecto.id;
-  const [partituras, propuestas, tomas] = await Promise.all([
+  const [partituras, propuestas, tomas, respuestas] = await Promise.all([
     listarJson<Partitura>(ruta.cosas(pid, "partitura")),
     listarJson<Propuesta>(ruta.cosas(pid, "propuesta")),
     listarJson<TomaProyecto>(ruta.cosas(pid, "toma")),
+    listarJson<Respuesta>(ruta.cosas(pid, "respuesta")),
   ]);
+  // (cada comentario con sus respuestas, de la más antigua a la última; las de un comentario quitado, fuera)
+  const porComentario = new Map<string, Respuesta[]>();
+  for (const r of respuestas.sort((a, b) => a.creada - b.creada)) {
+    const lista = porComentario.get(r.propuesta);
+    if (lista) lista.push(r);
+    else porComentario.set(r.propuesta, [r]);
+  }
   const [urlsPartituras, urlsTomas] = await Promise.all([enlaces(partituras.map((p) => ruta.cosa(pid, "partitura", p.id, p.ext))), enlaces(tomas.map((t) => ruta.cosa(pid, "toma", t.id, "mp3")))]);
   return respuesta({
     yo: uid,
     dueno: m.proyecto.dueno,
     partituras: partituras.map((p, i) => ({ ...p, url: urlsPartituras[i] })).sort((a, b) => a.creada - b.creada),
-    propuestas: propuestas.sort((a, b) => a.segundo - b.segundo || a.creada - b.creada),
+    propuestas: propuestas.sort((a, b) => a.segundo - b.segundo || a.creada - b.creada).map((p) => ({ ...p, respuestas: porComentario.get(p.id) ?? [] })),
     tomas: tomas.map((t, i) => ({ ...t, url: urlsTomas[i] })).sort((a, b) => a.creada - b.creada),
   });
 }
@@ -515,27 +528,66 @@ async function proponer(uid: string, c: Cuerpo) {
           .slice(0, 400)
       : "";
   const segundo = Number(c.segundo);
-  if (!texto) return respuesta({ error: "Escribe lo que propones." }, 400);
+  if (!texto) return respuesta({ error: "Escribe tu comentario." }, 400);
   if (!Number.isFinite(segundo) || segundo < 0) return respuesta({ error: "Elige un punto de la canción." }, 400);
   const hay = await archivosDe(ruta.cosas(m.proyecto.id, "propuesta"));
-  if (hay.length >= TOPE.propuesta) return respuesta({ error: "Hay demasiadas propuestas: borrad alguna antes." }, 400);
+  if (hay.length >= TOPE.propuesta) return respuesta({ error: "Hay demasiados comentarios: borrad alguno antes." }, 400);
   const propuesta: Propuesta = { id: nuevoId(), segundo: Math.round(segundo * 10) / 10, texto, autor: uid, autorNombre: m.yo.nombre, creada: Date.now() };
   await escribirJson(ruta.cosa(m.proyecto.id, "propuesta", propuesta.id), propuesta);
   return respuesta({ propuesta });
 }
 
-/** Quitar una partitura, una propuesta o una toma (quien la subió o quien creó el proyecto) */
+/** Responder a un comentario */
+async function responder(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid, true);
+  if (m instanceof Response) return m;
+  const pid = m.proyecto.id;
+  if (!idCosaValido(c.propuesta) || !(await leerJson<Propuesta>(ruta.cosa(pid, "propuesta", String(c.propuesta)))))
+    return respuesta({ error: "Ese comentario ya no está." }, 404);
+  const texto =
+    typeof c.texto === "string"
+      ? c.texto
+          .replace(/[ \t]+/g, " ")
+          .trim()
+          .slice(0, 400)
+      : "";
+  if (!texto) return respuesta({ error: "Escribe tu respuesta." }, 400);
+  const hay = await archivosDe(ruta.cosas(pid, "respuesta"));
+  if (hay.length >= TOPE.respuesta) return respuesta({ error: "Hay demasiadas respuestas: borrad algún comentario antes." }, 400);
+  const r: Respuesta = { id: nuevoId(), propuesta: String(c.propuesta), texto, autor: uid, autorNombre: m.yo.nombre, creada: Date.now() };
+  await escribirJson(ruta.cosa(pid, "respuesta", r.id), r);
+  return respuesta({ respuesta: r });
+}
+
+/** Dar un comentario por resuelto, o volver a abrirlo (cualquiera del equipo) */
+async function resolver(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid, true);
+  if (m instanceof Response) return m;
+  if (!idCosaValido(c.id)) return respuesta({ error: "No se sabe qué comentario." }, 400);
+  const donde = ruta.cosa(m.proyecto.id, "propuesta", String(c.id));
+  const p = await leerJson<Propuesta>(donde);
+  if (!p) return respuesta({ error: "Ese comentario ya no está." }, 404);
+  const { resuelta: _antes, ...sin } = p;
+  void _antes;
+  const nuevo: Propuesta = c.si === false ? sin : { ...sin, resuelta: Date.now() };
+  await escribirJson(donde, nuevo);
+  return respuesta({ propuesta: nuevo });
+}
+
+/** Quitar una partitura, un comentario (con sus respuestas), una respuesta o una toma (quien la subió o quien creó el proyecto) */
 async function quitar(uid: string, c: Cuerpo) {
   const m = await deMiembro(uid, c.pid, true);
   if (m instanceof Response) return m;
-  const tipo = c.tipo === "toma" || c.tipo === "partitura" || c.tipo === "propuesta" ? (c.tipo as TipoCosa) : null;
+  const tipo = c.tipo === "toma" || c.tipo === "partitura" || c.tipo === "propuesta" || c.tipo === "respuesta" ? (c.tipo as TipoCosa) : null;
   if (!tipo || !idCosaValido(c.id)) return respuesta({ error: "No se sabe qué quitar." }, 400);
   const pid = m.proyecto.id;
   const ficha = await leerJson<{ autor: string; ext?: string }>(ruta.cosa(pid, tipo, c.id));
   if (!ficha) return respuesta({ ok: true });
   if (ficha.autor !== uid && m.proyecto.dueno !== uid) return respuesta({ error: "Solo puede quitarlo quien lo subió (o quien creó el proyecto)." }, 403);
   const archivo = tipo === "toma" ? "mp3" : tipo === "partitura" ? ficha.ext : undefined;
-  await borrar([ruta.cosa(pid, tipo, c.id), ...(archivo ? [ruta.cosa(pid, tipo, c.id, archivo)] : [])]);
+  // (un comentario se va con sus respuestas)
+  const suyas = tipo === "propuesta" ? (await listarJson<Respuesta>(ruta.cosas(pid, "respuesta"))).filter((r) => r.propuesta === c.id).map((r) => ruta.cosa(pid, "respuesta", r.id)) : [];
+  await borrar([ruta.cosa(pid, tipo, c.id), ...(archivo ? [ruta.cosa(pid, tipo, c.id, archivo)] : []), ...suyas]);
   return respuesta({ ok: true });
 }
 

@@ -106,6 +106,8 @@ import {
   leerMezclaProyecto,
   proponer,
   quitarDelProyecto,
+  resolverComentario,
+  responderComentario,
   subirPartitura,
   verProyecto,
   type CosasProyecto,
@@ -2188,7 +2190,12 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     recargarCosas();
     enviarSala({ tipo: "cambios", aviso });
   };
-  const QUITADO: Record<TipoCosa, string> = { propuesta: "ha quitado una propuesta", partitura: "ha quitado una partitura", toma: "ha quitado una toma" };
+  const QUITADO: Record<TipoCosa, string> = {
+    propuesta: "ha quitado un comentario",
+    respuesta: "ha quitado una respuesta",
+    partitura: "ha quitado una partitura",
+    toma: "ha quitado una toma",
+  };
   const vistaProyecto: VistaProyecto = {
     cosas: cosasProyecto,
     error: errorCosas,
@@ -2198,7 +2205,19 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       if (!cancion.proyecto) return;
       if (cerradoRef.current) throw new Error("Este equipo está terminado: ya no se puede cambiar nada.");
       await proponer(cancion.proyecto, segundo, texto);
-      cambiado(`ha propuesto algo en el ${formatoTiempo(segundo)}`);
+      cambiado(`ha comentado en el ${formatoTiempo(segundo)}`);
+    },
+    onResponder: async (propuesta, texto) => {
+      if (!cancion.proyecto) return;
+      if (cerradoRef.current) throw new Error("Este equipo está terminado: ya no se puede cambiar nada.");
+      await responderComentario(cancion.proyecto, propuesta.id, texto);
+      cambiado(`ha respondido al comentario del ${formatoTiempo(propuesta.segundo)}`);
+    },
+    onResolver: async (propuesta, si) => {
+      if (!cancion.proyecto) return;
+      if (cerradoRef.current) throw new Error("Este equipo está terminado: ya no se puede cambiar nada.");
+      await resolverComentario(cancion.proyecto, propuesta.id, si);
+      cambiado(si ? `ha dado por resuelto el comentario del ${formatoTiempo(propuesta.segundo)}` : `ha vuelto a abrir el comentario del ${formatoTiempo(propuesta.segundo)}`);
     },
     onSubirPartitura: async (archivo) => {
       if (!cancion.proyecto) return;
@@ -2748,6 +2767,12 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         auto={auto}
         bloqueadas={bloqueadas}
         terminado={terminado}
+        comentarios={
+          cancion.proyecto && cosasProyecto
+            ? { lista: cosasProyecto.propuestas, onComentar: vistaProyecto.onProponer, onResponder: vistaProyecto.onResponder, onResolver: vistaProyecto.onResolver }
+            : undefined
+        }
+        avisoEquipo={conSala ? avisoSala : null}
         onBloquear={bloquearFila}
         posicion={posicion}
         tocando={tocando}

@@ -125,9 +125,18 @@ export interface Partitura extends DeAlguien {
   mime: string;
   bytes: number;
 }
+/** Un comentario en un punto de la canción (en el código, «propuesta», como se llamaban al principio) */
 export interface Propuesta extends DeAlguien {
   /** En qué punto de la canción (segundos) */
   segundo: number;
+  texto: string;
+  /** Cuándo se dio por resuelto (cualquiera del equipo; sin apuntar quién) */
+  resuelta?: number;
+}
+/** Una respuesta a un comentario: va aparte (cada una en su archivo), así dos que responden a la vez no se pisan */
+export interface Respuesta extends DeAlguien {
+  /** El comentario al que responde */
+  propuesta: string;
   texto: string;
 }
 export interface TomaProyecto extends DeAlguien {
@@ -137,8 +146,8 @@ export interface TomaProyecto extends DeAlguien {
   frames: number;
   bytes: number;
 }
-export type TipoCosa = "partitura" | "propuesta" | "toma";
-export const CARPETA_COSA: Record<TipoCosa, string> = { partitura: "partituras", propuesta: "propuestas", toma: "tomas" };
+export type TipoCosa = "partitura" | "propuesta" | "toma" | "respuesta";
+export const CARPETA_COSA: Record<TipoCosa, string> = { partitura: "partituras", propuesta: "propuestas", toma: "tomas", respuesta: "respuestas" };
 
 /** Las invitaciones valen dos semanas */
 export const DURA_INVITACION = 14 * 24 * 3600 * 1000;

@@ -7619,3 +7619,156 @@ button.vp-cab-elige:focus-visible {
     animation: none;
   }
 }
+
+/* Comentarios: respuestas, responder y resueltos (components/PanelProyecto.tsx) */
+.pp-propuesta.resuelta .pp-cuerpo > .pp-texto,
+.pp-propuesta.resuelta .pp-punto {
+  opacity: 0.55;
+}
+.pp-propuesta.resuelta .pp-cuerpo > .pp-texto {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
+}
+.pp-respuestas {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0 0 0 12px;
+  border-left: 2px solid color-mix(in oklab, var(--laton) 45%, transparent);
+  display: grid;
+  gap: 6px;
+}
+.pp-respuestas .pp-texto {
+  font-size: 14px;
+}
+.pp-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin-top: 4px;
+}
+.pp-acciones .boton-texto {
+  min-height: 32px;
+  padding: 0;
+  font-size: 14px;
+}
+.pp-responder {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.pp-responder textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 50px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--linea);
+  background: color-mix(in oklab, var(--bg) 70%, transparent);
+  color: var(--texto);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.pp-responder textarea:focus-visible {
+  outline: 2px solid var(--laton);
+  outline-offset: 1px;
+}
+.pp-ver-resueltos {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+  font-size: 14px;
+  color: var(--texto-suave, inherit);
+}
+
+/* Comentarios del equipo en la vista de pistas: banderitas en la regla y su botón (components/VistaPistas.tsx) */
+.vp-comentar-boton svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.vp-regla .vp-comentario {
+  position: absolute;
+  bottom: 1px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 20px;
+  min-width: 22px;
+  padding: 0 4px;
+  transform: translateX(-50%);
+  border: 0;
+  border-radius: 6px;
+  background: #e0a33a;
+  color: #2b1909;
+  font: 600 10px/1 inherit;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+.vp-regla .vp-comentario svg {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+  stroke: none;
+}
+.vp-regla .vp-comentario span {
+  position: static;
+  padding: 0;
+  color: inherit;
+}
+.vp-regla .vp-comentario.resuelto {
+  background: color-mix(in oklab, #e0a33a 35%, #2c2118);
+  color: color-mix(in oklab, #f3e2c0 70%, transparent);
+}
+.vp-regla .vp-comentario:focus-visible {
+  outline: 2px solid #f1d59d;
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  .vp-regla .vp-comentario::after {
+    content: "";
+    position: absolute;
+    inset: -8px -6px;
+  }
+}
+.vp-comentario-hoja {
+  display: grid;
+  gap: 10px;
+}
+.vp-comentario-texto {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.vp-comentario-texto.resuelto {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+.vp-comentario-respuestas {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 12px;
+  border-left: 2px solid color-mix(in oklab, #e0a33a 50%, transparent);
+  display: grid;
+  gap: 6px;
+  font-size: 15px;
+}
+.vp-renombrar textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--linea);
+  background: color-mix(in oklab, var(--bg, #1a120b) 70%, transparent);
+  color: var(--texto);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.4;
+}

@@ -34,7 +34,7 @@ export default function Privacidad() {
           <strong>Lo que subes a tu nube:</strong> tus canciones, sus pistas, sus nombres y sus carátulas.
         </li>
         <li>
-          <strong>Lo que haces en un equipo:</strong> las canciones del equipo, las tomas que grabas, las partituras, las propuestas, la mezcla y la edición. En un equipo
+          <strong>Lo que haces en un equipo:</strong> las canciones del equipo, las tomas que grabas, las partituras, los comentarios y sus respuestas, la mezcla y la edición. En un equipo
           de obra voluntaria, también cuándo aceptaste la donación.
         </li>
         <li>

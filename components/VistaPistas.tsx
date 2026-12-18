@@ -58,6 +58,7 @@ import { atajosDeFabrica, choques, guardarAtajos, leerAtajos, MENU_HERRAMIENTAS,
 import { guardarArchivo } from "@/lib/pistas/exportar";
 import { leerFormato, type Formato } from "@/lib/pistas/formato";
 import { esMovil } from "@/lib/pistas/aparato";
+import type { Propuesta } from "@/lib/proyectos/cliente";
 
 export interface FilaPista {
   id: string;
@@ -96,6 +97,15 @@ interface Props {
   bloqueadas: string[];
   /** Equipo terminado: todas las filas con candado, que no se quita (solo se ve y se oye) */
   terminado?: boolean;
+  /** En una canción de equipo: sus comentarios (banderitas en la regla) y cómo dejar, responder y resolver */
+  comentarios?: {
+    lista: Propuesta[];
+    onComentar: (segundo: number, texto: string) => Promise<void>;
+    onResponder: (c: Propuesta, texto: string) => Promise<void>;
+    onResolver: (c: Propuesta, si: boolean) => Promise<void>;
+  };
+  /** Lo último que ha hecho otro del equipo («Marta ha comentado en el 1:23»): sale como nota */
+  avisoEquipo?: { texto: string; n: number } | null;
   onBloquear: (fila: string, si: boolean) => void;
   posicion: Posicion;
   tocando: boolean;
@@ -885,6 +895,8 @@ export default function VistaPistas({
   bloqueadas: bloqueadasFuera,
   onBloquear,
   terminado = false,
+  comentarios,
+  avisoEquipo = null,
 }: Props) {
   // (por encima de todo lo de la Mesa: se puede abrir encima de ella)
   usePasoAtras(true, 7, onCerrar);
@@ -3863,7 +3875,44 @@ export default function VistaPistas({
   );
   /** Antes de encuadrar (Z): la escala y el segundo del borde izquierdo, para volver con otra Z */
   const encuadreAntes = useRef<{ escala: number; s: number } | null>(null);
-  const hayHoja = verAyuda || verExportar || !!renombrando;
+  // ---- Comentarios (en una canción de equipo): dejar uno donde está la línea, y ver, responder o resolver uno ----
+  const [comentando, setComentando] = useState<{ segundo: number; texto: string; guardando: boolean; error: string | null } | null>(null);
+  const [viendoComentario, setViendoComentario] = useState<{ id: string; respuesta: string; guardando: boolean; error: string | null } | null>(null);
+  const comentarioVisto = viendoComentario ? (comentarios?.lista.find((c) => c.id === viendoComentario.id) ?? null) : null;
+  const guardarComentario = async () => {
+    if (!comentando || !comentarios) return;
+    const t = comentando.texto.trim();
+    if (!t) return;
+    setComentando({ ...comentando, guardando: true, error: null });
+    try {
+      await comentarios.onComentar(comentando.segundo, t);
+      setComentando(null);
+      setNota(`Comentario en el ${formatoTiempo(comentando.segundo)}: lo ven todos los del equipo.`);
+    } catch (e) {
+      setComentando({ ...comentando, texto: t, guardando: false, error: (e as Error).message || "No se ha podido guardar. Comprueba la conexión." });
+    }
+  };
+  const responderVisto = async () => {
+    if (!viendoComentario || !comentarioVisto || !comentarios) return;
+    const t = viendoComentario.respuesta.trim();
+    if (!t) return;
+    setViendoComentario({ ...viendoComentario, guardando: true, error: null });
+    try {
+      await comentarios.onResponder(comentarioVisto, t);
+      setViendoComentario({ id: comentarioVisto.id, respuesta: "", guardando: false, error: null });
+    } catch (e) {
+      setViendoComentario({ ...viendoComentario, guardando: false, error: (e as Error).message || "No se ha podido guardar. Comprueba la conexión." });
+    }
+  };
+
+  const hayHoja = verAyuda || verExportar || !!renombrando || !!comentando || !!viendoComentario;
+  // (lo que hace otro del equipo se ve también aquí, que tapa la pantalla de la canción)
+  const avisoVisto = useRef<{ texto: string; n: number } | null>(null);
+  useEffect(() => {
+    if (!avisoEquipo || avisoEquipo === avisoVisto.current) return;
+    avisoVisto.current = avisoEquipo;
+    setNota(avisoEquipo.texto);
+  }, [avisoEquipo]);
 
   const elegirHerramienta = (h: Herramienta) => {
     setHerramienta(h);
@@ -4531,6 +4580,17 @@ export default function VistaPistas({
           >
             <IconoMarca />
           </button>
+          {comentarios && !terminado && (
+            <button
+              type="button"
+              className="boton-redondo vp-comentar-boton"
+              onClick={() => setComentando({ segundo: Math.round(posicion.leer() * 10) / 10, texto: "", guardando: false, error: null })}
+              aria-label="Dejar un comentario donde está la línea"
+              title="Comentario: una nota en este punto de la canción, para todo el equipo"
+            >
+              <IconoComentario />
+            </button>
+          )}
           <button type="button" className="boton-redondo" onClick={() => zoomBoton(0.5)} disabled={ahora <= 1} aria-label="Alejar" title="Alejar (también con dos dedos o Ctrl + rueda)">
             −
           </button>
@@ -5009,6 +5069,25 @@ export default function VistaPistas({
                   <span key={`p${m.segundo}`} className="vp-parte" style={{ left: m.segundo * pxs }}>
                     {m.nombre}
                   </span>
+                ))}
+                {comentarios?.lista.map((c) => (
+                  <button
+                    key={`k${c.id}`}
+                    type="button"
+                    className={`vp-comentario${c.resuelta ? " resuelto" : ""}`}
+                    style={{ left: c.segundo * pxs }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onIr(c.segundo);
+                      setViendoComentario({ id: c.id, respuesta: "", guardando: false, error: null });
+                    }}
+                    aria-label={`Comentario de ${c.autorNombre} en el ${formatoTiempo(c.segundo)}${c.resuelta ? " (resuelto)" : ""}: ${c.texto}`}
+                    title={`${formatoTiempo(c.segundo)} · ${c.autorNombre}: ${c.texto}`}
+                  >
+                    <IconoComentario />
+                    {(c.respuestas?.length ?? 0) > 0 && <span>{c.respuestas!.length}</span>}
+                  </button>
                 ))}
               </div>
               {pistas.map((p) => {
@@ -5664,6 +5743,116 @@ export default function VistaPistas({
         </div>
       )}
 
+      {comentando && (
+        <div className="hoja-fondo" onClick={() => !comentando.guardando && setComentando(null)}>
+          <form
+            className="hoja vp-hoja-chica"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Dejar un comentario"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void guardarComentario();
+            }}
+          >
+            <div className="hoja-asa" aria-hidden="true" />
+            <header className="hoja-cabecera">
+              <h2>Comentario en el {formatoTiempo(comentando.segundo)}</h2>
+            </header>
+            <div className="hoja-cuerpo vp-renombrar">
+              <label>
+                <span>Lo verán todos los del equipo, en este punto de la canción</span>
+                <textarea
+                  autoFocus
+                  rows={3}
+                  value={comentando.texto}
+                  maxLength={400}
+                  placeholder="Por ejemplo: aquí la guitarra entra tarde"
+                  onChange={(e) => setComentando({ ...comentando, texto: e.target.value })}
+                  onKeyDown={(e) => e.key === "Escape" && setComentando(null)}
+                />
+              </label>
+              {comentando.error && <p className="vp-aviso">{comentando.error}</p>}
+              <div className="vp-pie-botones">
+                <button type="submit" className="boton-principal" disabled={comentando.guardando || !comentando.texto.trim()}>
+                  {comentando.guardando ? "Guardando…" : "Guardar el comentario"}
+                </button>
+                <button type="button" className="boton-secundario" onClick={() => setComentando(null)}>
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {viendoComentario && comentarioVisto && comentarios && (
+        <div className="hoja-fondo" onClick={() => setViendoComentario(null)}>
+          <div className="hoja vp-hoja-chica" role="dialog" aria-modal="true" aria-label={`Comentario del ${formatoTiempo(comentarioVisto.segundo)}`} onClick={(e) => e.stopPropagation()}>
+            <div className="hoja-asa" aria-hidden="true" />
+            <header className="hoja-cabecera">
+              <h2>
+                {formatoTiempo(comentarioVisto.segundo)} · {comentarioVisto.autorNombre}
+              </h2>
+              <button type="button" className="boton-texto" onClick={() => setViendoComentario(null)}>
+                Listo
+              </button>
+            </header>
+            <div className="hoja-cuerpo vp-comentario-hoja">
+              <p className={`vp-comentario-texto${comentarioVisto.resuelta ? " resuelto" : ""}`}>{comentarioVisto.texto}</p>
+              {comentarioVisto.resuelta && <p className="vp-ayuda">Resuelto.</p>}
+              {(comentarioVisto.respuestas?.length ?? 0) > 0 && (
+                <ul className="vp-comentario-respuestas">
+                  {comentarioVisto.respuestas!.map((r) => (
+                    <li key={r.id}>
+                      <strong>{r.autorNombre}:</strong> {r.texto}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {!terminado && (
+                <form
+                  className="vp-renombrar"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void responderVisto();
+                  }}
+                >
+                  <label>
+                    <span>Tu respuesta</span>
+                    <textarea
+                      rows={2}
+                      value={viendoComentario.respuesta}
+                      maxLength={400}
+                      onChange={(e) => setViendoComentario({ ...viendoComentario, respuesta: e.target.value })}
+                      onKeyDown={(e) => e.key === "Escape" && setViendoComentario(null)}
+                    />
+                  </label>
+                  {viendoComentario.error && <p className="vp-aviso">{viendoComentario.error}</p>}
+                  <div className="vp-pie-botones">
+                    <button type="submit" className="boton-principal" disabled={viendoComentario.guardando || !viendoComentario.respuesta.trim()}>
+                      {viendoComentario.guardando ? "Guardando…" : "Responder"}
+                    </button>
+                    <button
+                      type="button"
+                      className="boton-secundario"
+                      onClick={() =>
+                        void comentarios.onResolver(comentarioVisto, !comentarioVisto.resuelta).catch((e: unknown) =>
+                          setViendoComentario({ ...viendoComentario, error: (e as Error).message || "No se ha podido guardar." }),
+                        )
+                      }
+                    >
+                      {comentarioVisto.resuelta ? "Volver a abrir" : "✓ Resuelto"}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {renombrando && (
         <div className="hoja-fondo" onClick={() => setRenombrando(null)}>
           <form
@@ -5897,5 +6086,14 @@ export default function VistaPistas({
           );
         })()}
     </div>
+  );
+}
+
+/** Un bocadillo: los comentarios del equipo */
+function IconoComentario() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" />
+    </svg>
   );
 }

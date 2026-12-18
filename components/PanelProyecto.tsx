@@ -1,14 +1,15 @@
 "use client";
 
-// Lo del proyecto en la canción abierta: las propuestas (cada una en un punto de la canción: tocarla
-// lleva ahí a todos los de la sesión) y las partituras (PDF o foto) que sube cada uno.
+// Lo del proyecto en la canción abierta: los comentarios (cada uno en un punto de la canción: tocarlo
+// lleva ahí a todos los de la sesión; con sus respuestas y «Resuelto») y las partituras (PDF o foto)
+// que sube cada uno.
 // Va en el panel del reproductor y, en la Mesa, en la hoja que abre la pastilla de «en directo».
 
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { formatoTiempo, FRECUENCIA } from "@/lib/pistas/tipos";
-import type { CosasProyecto, Partitura, TipoCosa } from "@/lib/proyectos/cliente";
+import type { CosasProyecto, Partitura, Propuesta, TipoCosa } from "@/lib/proyectos/cliente";
 
 export interface VistaProyecto {
   cosas: CosasProyecto | null;
@@ -16,6 +17,8 @@ export interface VistaProyecto {
   posicion: Posicion;
   onIr: (segundo: number) => void;
   onProponer: (segundo: number, texto: string) => Promise<void>;
+  onResponder: (comentario: Propuesta, texto: string) => Promise<void>;
+  onResolver: (comentario: Propuesta, si: boolean) => Promise<void>;
   onSubirPartitura: (archivo: File) => Promise<void>;
   onQuitar: (tipo: TipoCosa, id: string) => Promise<void>;
 }
@@ -35,6 +38,9 @@ export default function PanelProyecto({ proyecto }: { proyecto: VistaProyecto })
   const [fallo, setFallo] = useState<string | null>(null);
   const [quitando, setQuitando] = useState<string | null>(null);
   const [viendo, setViendo] = useState<Partitura | null>(null);
+  /** El comentario al que se está respondiendo, y lo escrito */
+  const [respondiendo, setRespondiendo] = useState<{ id: string; texto: string; guardando: boolean } | null>(null);
+  const [verResueltos, setVerResueltos] = useState(false);
   const [grande, setGrande] = useState(false);
   const archivo = useRef<HTMLInputElement>(null);
 
@@ -64,6 +70,13 @@ export default function PanelProyecto({ proyecto }: { proyecto: VistaProyecto })
     setSubiendo(false);
     if (archivo.current) archivo.current.value = "";
   };
+  const responder = async (p: Propuesta) => {
+    const t = respondiendo?.id === p.id ? respondiendo.texto.trim() : "";
+    if (!t) return;
+    setRespondiendo({ id: p.id, texto: t, guardando: true });
+    if (await hacer(() => proyecto.onResponder(p, t))) setRespondiendo(null);
+    else setRespondiendo({ id: p.id, texto: t, guardando: false });
+  };
   const quitar = async (tipo: TipoCosa, id: string) => {
     setQuitando(null);
     await hacer(() => proyecto.onQuitar(tipo, id));
@@ -91,7 +104,7 @@ export default function PanelProyecto({ proyecto }: { proyecto: VistaProyecto })
       {!cosas && !error && <p className="nube-texto suave">Abriendo lo del proyecto…</p>}
       {error && !cosas && <p className="nube-error">{error}</p>}
 
-      <h3 className="proyectos-sub">Propuestas</h3>
+      <h3 className="proyectos-sub">Comentarios</h3>
       <form
         className="pp-proponer"
         onSubmit={(e) => {
@@ -104,37 +117,96 @@ export default function PanelProyecto({ proyecto }: { proyecto: VistaProyecto })
           onChange={(e) => setTexto(e.target.value)}
           rows={2}
           maxLength={400}
-          placeholder="Por ejemplo: aquí la guitarra podría entrar antes"
-          aria-label="Lo que propones en este punto de la canción"
+          placeholder="Por ejemplo: aquí la guitarra entra tarde"
+          aria-label="Tu comentario en este punto de la canción"
         />
         <button type="submit" className="boton-secundario" disabled={proponiendo || !texto.trim()}>
           {proponiendo ? (
             "Guardando…"
           ) : (
             <>
-              Proponer en el <PuntoAhora posicion={posicion} />
+              Comentar en el <PuntoAhora posicion={posicion} />
             </>
           )}
         </button>
       </form>
-      {cosas && cosas.propuestas.length === 0 && <p className="pp-vacio">Aún no hay propuestas. Para la canción donde quieras y escribe la tuya.</p>}
+      {cosas && cosas.propuestas.length === 0 && <p className="pp-vacio">Aún no hay comentarios. Para la canción donde quieras y escribe el tuyo.</p>}
       {cosas && cosas.propuestas.length > 0 && (
-        <ul className="pp-lista">
-          {cosas.propuestas.map((p) => (
-            <li key={p.id} className="pp-propuesta">
-              <button type="button" className="pp-punto" onClick={() => proyecto.onIr(p.segundo)} aria-label={`Ir al ${formatoTiempo(p.segundo)}`}>
-                {formatoTiempo(p.segundo)}
-              </button>
-              <div className="pp-cuerpo">
-                <p className="pp-texto">{p.texto}</p>
-                <p className="pp-de">
-                  {p.autorNombre}, {dia(p.creada)}
-                </p>
-              </div>
-              {puedeQuitar(p.autor) && botonQuitar("propuesta", p.id)}
-            </li>
-          ))}
-        </ul>
+        <>
+          {cosas.propuestas.some((p) => p.resuelta) && (
+            <label className="pp-ver-resueltos">
+              <input type="checkbox" checked={verResueltos} onChange={(e) => setVerResueltos(e.target.checked)} />
+              Ver también los resueltos ({cosas.propuestas.filter((p) => p.resuelta).length})
+            </label>
+          )}
+          <ul className="pp-lista">
+            {cosas.propuestas
+              .filter((p) => verResueltos || !p.resuelta)
+              .map((p) => (
+                <li key={p.id} className={`pp-propuesta${p.resuelta ? " resuelta" : ""}`}>
+                  <button type="button" className="pp-punto" onClick={() => proyecto.onIr(p.segundo)} aria-label={`Ir al ${formatoTiempo(p.segundo)}`}>
+                    {formatoTiempo(p.segundo)}
+                  </button>
+                  <div className="pp-cuerpo">
+                    <p className="pp-texto">{p.texto}</p>
+                    <p className="pp-de">
+                      {p.autorNombre}, {dia(p.creada)}
+                      {p.resuelta ? " · resuelto" : ""}
+                    </p>
+                    {(p.respuestas?.length ?? 0) > 0 && (
+                      <ul className="pp-respuestas">
+                        {p.respuestas!.map((r) => (
+                          <li key={r.id}>
+                            <p className="pp-texto">{r.texto}</p>
+                            <p className="pp-de">
+                              {r.autorNombre}, {dia(r.creada)}
+                              {puedeQuitar(r.autor) && <> · {botonQuitar("respuesta", r.id)}</>}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {respondiendo?.id === p.id ? (
+                      <form
+                        className="pp-responder"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void responder(p);
+                        }}
+                      >
+                        <textarea
+                          value={respondiendo.texto}
+                          onChange={(e) => setRespondiendo({ id: p.id, texto: e.target.value, guardando: false })}
+                          rows={2}
+                          maxLength={400}
+                          autoFocus
+                          aria-label={`Tu respuesta al comentario del ${formatoTiempo(p.segundo)}`}
+                        />
+                        <span className="pp-acciones">
+                          <button type="submit" className="boton-secundario" disabled={respondiendo.guardando || !respondiendo.texto.trim()}>
+                            {respondiendo.guardando ? "Guardando…" : "Responder"}
+                          </button>
+                          <button type="button" className="boton-texto suave" onClick={() => setRespondiendo(null)}>
+                            Cancelar
+                          </button>
+                        </span>
+                      </form>
+                    ) : (
+                      <span className="pp-acciones">
+                        <button type="button" className="boton-texto" onClick={() => setRespondiendo({ id: p.id, texto: "", guardando: false })}>
+                          Responder
+                        </button>
+                        <button type="button" className="boton-texto" aria-pressed={!!p.resuelta} onClick={() => void hacer(() => proyecto.onResolver(p, !p.resuelta))}>
+                          {p.resuelta ? "Volver a abrir" : "✓ Resuelto"}
+                        </button>
+                        {puedeQuitar(p.autor) && botonQuitar("propuesta", p.id)}
+                      </span>
+                    )}
+                  </div>
+                </li>
+              ))}
+          </ul>
+        </>
       )}
 
       <h3 className="proyectos-sub">Tomas</h3>
