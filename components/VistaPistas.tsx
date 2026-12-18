@@ -106,6 +106,8 @@ interface Props {
   partes: Marca[];
   /** La onda de una toma (se lee al abrir la vista) */
   ondaToma: (t: TomaCancion) => Promise<Ondas | null>;
+  /** Cambia cuando llega al aparato el sonido de alguna toma (de otro músico del proyecto): las ondas que faltaban se vuelven a pedir */
+  audiosNuevos?: number;
   /** Llevar tomas a otro sitio (fotograma de la canción): una, o una carpeta entera */
   onSitio: (cambios: { id: string; desde: number }[]) => void;
   onSilencioToma: (id: string) => void;
@@ -826,6 +828,7 @@ export default function VistaPistas({
   tomas,
   partes,
   ondaToma,
+  audiosNuevos = 0,
   onSitio: onSitioFuera,
   onSilencioToma: onSilencioTomaFuera,
   onElegir: onElegirFuera,
@@ -1046,16 +1049,25 @@ export default function VistaPistas({
   // Las ondas de las tomas: se leen una vez cada una
   const [ondas, setOndas] = useState<Record<string, Ondas>>({});
   const pedidas = useRef(new Set<string>());
+  // (las que no estaban en el aparato se vuelven a pedir cuando llega algún sonido)
+  const fallidas = useRef(new Set<string>());
+  const audiosVistos = useRef(audiosNuevos);
   useEffect(() => {
+    if (audiosVistos.current !== audiosNuevos) {
+      audiosVistos.current = audiosNuevos;
+      for (const k of fallidas.current) pedidas.current.delete(k);
+      fallidas.current.clear();
+    }
     for (const t of tomas) {
       const clave = claveOnda(t);
       if (pedidas.current.has(clave)) continue;
       pedidas.current.add(clave);
       void ondaToma(t).then((o) => {
         if (o) setOndas((ya) => ({ ...ya, [clave]: o }));
+        else fallidas.current.add(clave);
       });
     }
-  }, [tomas, ondaToma]);
+  }, [tomas, ondaToma, audiosNuevos]);
 
   // Las tomas por carpetas (las de una misma parte), por dónde empiezan; dentro, por orden de grabación
   const grupos: TomaCancion[][] = [];

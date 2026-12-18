@@ -118,7 +118,20 @@ export const ruta = {
   cosa: (pid: string, tipo: TipoCosa, id: string, ext = "json") => `proyectos/${pid}/${CARPETA_COSA[tipo]}/${id}.${ext}`,
   /** La mezcla de la Mesa del proyecto (la última que alguien dejó: ver lib/mesa/compartida) */
   mezcla: (pid: string) => `proyectos/${pid}/mezcla.json`,
+  /** La edición de la canción del proyecto (las piezas de la vista de pistas: ver lib/proyectos/edicion) */
+  edicion: (pid: string) => `proyectos/${pid}/edicion.json`,
+  /** Los sonidos de las tomas y de lo editado (cada uno con su clave y su largo en el nombre) */
+  fuentes: (pid: string) => `proyectos/${pid}/fuentes`,
+  fuente: (pid: string, clave: string, frames: number) => `proyectos/${pid}/fuentes/${clave}.${frames}.mp3`,
 };
+
+/** La clave de un sonido de la edición (la de su audio en el aparato) */
+export const claveFuenteValida = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{4,64}$/.test(x);
+/** «clave.frames.mp3» → su clave y su largo */
+export function fuenteDeNombre(nombre: string): { clave: string; frames: number } | null {
+  const m = /^([A-Za-z0-9_-]{4,64})\.(\d{1,10})\.mp3$/.exec(nombre);
+  return m ? { clave: m[1], frames: Number(m[2]) } : null;
+}
 
 export const pidValido = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
 export const tokenValido = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{24,64}$/.test(x);
@@ -209,6 +222,20 @@ export async function archivosDe(carpeta: string): Promise<{ nombre: string; byt
   const { data, error } = await almacen().list(carpeta, { limit: 1000 });
   if (error) throw error;
   return (data ?? []).filter((f) => f.id).map((f) => ({ nombre: f.name, bytes: Number((f.metadata as { size?: number } | null)?.size) || 0 }));
+}
+
+/** Los archivos de una carpeta con cuándo se subieron (para quitar los que ya no usa nadie) */
+export async function archivosConFecha(carpeta: string): Promise<{ nombre: string; bytes: number; creado: number }[]> {
+  const fuera: { nombre: string; bytes: number; creado: number }[] = [];
+  for (let desde = 0; desde < 5000; desde += 1000) {
+    const { data, error } = await almacen().list(carpeta, { limit: 1000, offset: desde });
+    if (error) throw error;
+    const lista = (data ?? []).filter((f) => f.id);
+    for (const f of lista)
+      fuera.push({ nombre: f.name, bytes: Number((f.metadata as { size?: number } | null)?.size) || 0, creado: Date.parse(f.created_at ?? "") || 0 });
+    if ((data ?? []).length < 1000) break;
+  }
+  return fuera;
 }
 
 /** Permiso de un solo uso para que el navegador suba un archivo directo al almacén */

@@ -91,6 +91,7 @@ import SelectorFormato from "./SelectorFormato";
 import { leerFormato, useFormato, type Formato } from "@/lib/pistas/formato";
 import { mantenerPantalla, type BloqueoPantalla } from "@/lib/pantalla";
 import { colorDe, horaComun, iniciales, useSala, type Compartido, type Mensaje, type Sala } from "@/lib/proyectos/sala";
+import { useEdicion, type AplicarEdicion, type CambiosAjenos } from "@/lib/proyectos/useEdicion";
 import { avisarAjeno, mezclaMesaAhora, ponerCanalMesa, ponerGeneralMesa, ponerMezclaMesa, sanearCanal, sanearGeneral, sanearMezcla } from "@/lib/mesa/compartida";
 import SalaProyecto, { type VistaSala } from "./SalaProyecto";
 import Llamada, { type VistaLlamada } from "./Llamada";
@@ -301,6 +302,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const [ondasPistas, setOndasPistas] = useState<Ondas[] | null>(null);
   /** Lo que dura cada sonido unido de las pistas (al unir clips: Cancion.fuentesClips) */
   const [framesUnidas, setFramesUnidas] = useState<number[]>([]);
+  /** Qué sonido unido tiene ya el reproductor en cada sitio (para no volver a cargarlo) */
+  const unidasEnRep = useRef<(string | null)[]>([]);
+  /** Ha llegado el sonido de alguna toma de otro aparato: que la vista vuelva a pedir las ondas que faltaban */
+  const [audiosNuevos, setAudiosNuevos] = useState(0);
   const ondasTomas = useRef(new Map<string, Ondas>());
   /** El archivo entero de cada toma (por su fuente): de él sale lo que suena de cada una (su ventana) */
   const fuentesTomas = useRef(new Map<string, Int16Array>());
@@ -483,6 +488,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         const unidas = guardada?.fuentesClips ?? [];
         const framesU: number[] = [];
         const ondasU: Ondas[] = [];
+        unidasEnRep.current = [];
         for (let i = 0; i < unidas.length; i++) {
           const clave = unidas[i];
           if (!clave || !clips.some((c) => c.fuente === PISTAS.length + i)) continue;
@@ -493,6 +499,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
           framesU[i] = d.length >> 1;
           ondasU[PISTAS.length + i] = ondasDe(d);
           r.ponerUnida(PISTAS.length, i, d);
+          unidasEnRep.current[i] = clave;
         }
         if (framesU.length) {
           setFramesUnidas(framesU);
@@ -1788,11 +1795,16 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       vivo = false;
     };
   }, [pidSala]);
+  /** La edición compartida (más abajo: va con la sala) */
+  const edicionSala = useRef<{ recibir: (m: Mensaje) => boolean; alEntrarAlguien: () => void } | null>(null);
   const recibirDeSala = (m: Mensaje, s: Sala) => {
     if (!rep.current || cargando) return;
     const pasado = (hora: number) => Math.max(0, (horaComun() - hora) / 1000);
+    if (edicionSala.current?.recibir(m)) return;
     switch (m.tipo) {
       case "hola":
+        // (lo que este aparato tenga de la edición sin guardar, al proyecto: el que entra lo lee de ahí)
+        edicionSala.current?.alEntrarAlguien();
         // Al que entra se lo cuenta el que más tiempo lleva (uno solo)
         if (s.soyElPrimero())
           s.enviar({ tipo: "todo", para: m.de, tocando: reloj.current.tocando, segundo: segundoAhora(), hora: horaComun(), ajustes: compartido, mesa: mezclaMesaAhora(PISTAS.length) });
@@ -1867,6 +1879,152 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   });
   const enviarSala = sala.enviar;
   const soyElPrimero = sala.soyElPrimero;
+
+  // ---- La edición compartida de la vista de pistas (lib/proyectos/useEdicion) ----
+  // Lo que no tiene una referencia propia (para leerlo al momento, también justo después de poner lo que llega)
+  const editAhora = useRef({ bloqueadas, quitadas, juntos, voces, marcas, inicio });
+  const editPrevio = useRef({ bloqueadas, quitadas, juntos, voces, marcas, inicio });
+  /** Los sonidos unidos que usan los clips: al reproductor y a la vista, si están en el aparato y no estaban ya */
+  const cargarUnidas = async (clips: ClipPista[], lista: (string | null)[]) => {
+    const r = rep.current;
+    const id = cancion.id;
+    if (!r) return;
+    const framesU: Record<number, number> = {};
+    const ondasU: Record<number, Ondas> = {};
+    for (let i = 0; i < lista.length; i++) {
+      const clave = lista[i];
+      if (!clave || unidasEnRep.current[i] === clave || !clips.some((c) => c.fuente === PISTAS.length + i)) continue;
+      const blob = await leerSonidoUnido(id, clave).catch(() => null);
+      if (!blob || idVivo.current !== id) continue;
+      const d = await leerWav(blob);
+      framesU[i] = d.length >> 1;
+      ondasU[PISTAS.length + i] = ondasDe(d);
+      r.ponerUnida(PISTAS.length, i, d);
+      unidasEnRep.current[i] = clave;
+    }
+    if (Object.keys(framesU).length) {
+      setFramesUnidas((f) => Object.assign([...f], framesU));
+      setOndasPistas((o) => (o ? Object.assign([...o], ondasU) : o));
+    }
+  };
+  /** Lo que cambia otro, también en el historial de aquí: deshacer lo tuyo no deshace lo suyo */
+  const parchearHistorial = (c: CambiosAjenos) => {
+    const parchear = (e: Estado): Estado => {
+      let tomas = e.tomas;
+      if (c.tomas.size) {
+        tomas = e.tomas.flatMap((t) => {
+          if (!c.tomas.has(t.id)) return [t];
+          const n = c.tomas.get(t.id);
+          return n ? [n] : [];
+        });
+        for (const [idT, t] of c.tomas) if (t && !tomas.some((x) => x.id === idT)) tomas.push(t);
+      }
+      const voces = e.voces && (c.voces || c.bloqueadas) ? { ...e.voces, lista: c.voces ?? e.voces.lista, bloqueadas: c.bloqueadas ?? e.voces.bloqueadas } : e.voces;
+      return { ...e, tomas, voces, ...(c.clips ? { clips: c.clips } : {}), ...(c.auto ? { auto: c.auto } : {}), ...(c.quitadas && e.quitadas ? { quitadas: c.quitadas } : {}) };
+    };
+    historial.current = { atras: historial.current.atras.map(parchear), adelante: historial.current.adelante.map(parchear) };
+  };
+  const aplicarEdicion: AplicarEdicion = {
+    tomas: (lista) => sincronizarTomas(lista),
+    clips: async (clips, unidos) => {
+      const id = cancion.id;
+      const antes = (await leerCancion(id).catch(() => null))?.fuentesClips ?? [];
+      const lista: (string | null)[] = [...antes];
+      unidos.forEach((k, i) => {
+        if (k) lista[i] = k;
+      });
+      for (let i = 0; i < lista.length; i++) lista[i] ??= null;
+      if (lista.length !== antes.length || lista.some((k, i) => k !== antes[i])) await actualizarCancion(id, { fuentesClips: lista }).catch(() => undefined);
+      if (idVivo.current !== id) return clipsAhora.current;
+      const nuevos = clips ?? clipsDeCancion({ frames: cancion.frames, vacias: cancion.vacias });
+      await cargarUnidas(nuevos, lista);
+      if (idVivo.current !== id) return clipsAhora.current;
+      ponerClipsAqui(nuevos);
+      return nuevos;
+    },
+    auto: (a) => ponerAutoAqui(a),
+    bloqueadas: (b) => {
+      editAhora.current = { ...editAhora.current, bloqueadas: b };
+      ponerBloqueadas(b);
+    },
+    quitadas: (q) => {
+      editAhora.current = { ...editAhora.current, quitadas: q };
+      ponerQuitadas(q);
+    },
+    juntos: (v) => {
+      editAhora.current = { ...editAhora.current, juntos: v };
+      ponerJuntos(v);
+    },
+    voces: (v) => {
+      editAhora.current = { ...editAhora.current, voces: v };
+      setVoces(v);
+    },
+    marcas: (m) => {
+      editAhora.current = { ...editAhora.current, marcas: m };
+      setMarcas(m);
+    },
+    inicio: (i) => {
+      editAhora.current = { ...editAhora.current, inicio: i };
+      setInicio(i);
+    },
+    sonido: async (clave, tipo) => {
+      const id = cancion.id;
+      if (tipo === "toma") {
+        for (const t of queSuenan(tomasAhora.current)) {
+          if (fuenteDeToma(t) !== clave) continue;
+          try {
+            const datos = (await fuenteDe(t)).slice();
+            if (idVivo.current !== id) return;
+            const ahora = tomasAhora.current.find((x) => x.id === t.id);
+            if (!ahora || ahora.aparte || claveSonido(ahora) !== claveSonido(t)) continue;
+            rep.current?.quitarToma(t.id);
+            rep.current?.ponerToma({ id: t.id, datos, desde: ahora.desde, ganancia: gananciaDeToma(ahora), voz: vozDe(ahora), fundidos: fundidosDeToma(ahora) });
+          } catch {
+            /* aún no: suena cuando llegue */
+          }
+        }
+      } else {
+        const lista = (await leerCancion(id).catch(() => null))?.fuentesClips ?? [];
+        if (idVivo.current !== id) return;
+        unidasEnRep.current = unidasEnRep.current.map((k) => (k === clave ? null : k));
+        await cargarUnidas(clipsAhora.current, lista);
+      }
+      setAudiosNuevos((n) => n + 1);
+    },
+    ajenos: parchearHistorial,
+  };
+  const edicion = useEdicion({
+    pid: pidSala,
+    cancionId: cancion.id,
+    conectado: sala.estado === "directo",
+    estado: () => ({
+      tomas: tomasAhora.current,
+      clips: sonDeFabrica(clipsAhora.current, cancion) ? null : clipsAhora.current,
+      auto: autoAhora.current,
+      ...editAhora.current,
+    }),
+    unidos: async () => (await leerCancion(cancion.id))?.fuentesClips ?? [],
+    aplicar: aplicarEdicion,
+    enCola,
+    enviar: enviarSala,
+  });
+  useEffect(() => {
+    edicionSala.current = edicion;
+  });
+  // Cada cambio de la canción en este aparato: a la edición compartida (lo que llega de otros ya está apuntado y no vuelve a salir)
+  const avisarCambio = edicion.cambio;
+  useEffect(() => {
+    const ahora = { bloqueadas, quitadas, juntos, voces, marcas, inicio };
+    const antes = editPrevio.current;
+    const e = { ...editAhora.current };
+    for (const k of Object.keys(ahora) as (keyof typeof ahora)[]) {
+      // (solo lo que ha cambiado en esta pintada: lo recién llegado de otro ya está puesto)
+      if (ahora[k] !== antes[k]) (e as Record<string, unknown>)[k] = ahora[k];
+    }
+    editAhora.current = e;
+    editPrevio.current = ahora;
+    avisarCambio();
+  }, [tomasCancion, clipsPistas, auto, bloqueadas, quitadas, juntos, voces, marcas, inicio, avisarCambio]);
   // La videollamada del proyecto (va por la misma sala)
   const llamada = useLlamada({
     pid: pidSala,
@@ -2432,7 +2590,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       onMover: moverToma,
       onNombre: nombreToma,
       borrar: borrarTomaAnadida,
-      proyecto: conSala && cosasProyecto ? { yo: cosasProyecto.yo, dueno: cosasProyecto.dueno, compartir: compartirTomaAnadida, sinSitio } : undefined,
+      proyecto: conSala && cosasProyecto ? { yo: cosasProyecto.yo, dueno: cosasProyecto.dueno, compartir: compartirTomaAnadida, sinSitio, alDia: true } : undefined,
     },
     mezclaConToma: async (toma: Toma, formato: Formato, alProgreso?: (hecho: number) => void) => {
       const a = await mezclarCancion(cancion, efectivas, { muestras: tomaA(toma, FRECUENCIA), desde: (toma.desde ?? 0) * FRECUENCIA }, formato, alProgreso, mezclaVoces(vocesTodas), canalesVoces);
@@ -2533,6 +2691,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         )}
         tomas={tomasCancion}
         partes={marcas}
+        audiosNuevos={audiosNuevos}
         ondaToma={async (t) => {
           // (la de su archivo entero: la toma enseña su ventana, y al sacar un borde se ve lo que vuelve)
           const clave = `${cancion.id}:${fuenteDeToma(t)}:${t.ver ?? ""}`;

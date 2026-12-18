@@ -17,6 +17,7 @@ import { nube, sesionActual } from "@/lib/nube/cliente";
 import { verProyecto } from "./cliente";
 import type { AjustesCanal } from "@/lib/mesa/ajustes";
 import type { MaestrosCompartidos, MezclaMesa } from "@/lib/mesa/compartida";
+import type { Piezas } from "./edicionPiezas";
 
 /** Lo que comparten todos: lo que se oye y cómo */
 export interface Compartido {
@@ -47,7 +48,11 @@ export type Orden =
   /** La sección general de la Mesa (sin MONITOR: eso es de cada uno) */
   | { tipo: "mesa-general"; general: number; maestros: MaestrosCompartidos }
   /** Alguien ha subido o quitado una partitura, una propuesta o una toma (`aviso`: «ha subido una partitura») */
-  | { tipo: "cambios"; aviso: string };
+  | { tipo: "cambios"; aviso: string }
+  /** Piezas de la edición de la canción que acaban de cambiar (lib/proyectos/edicionPiezas); `leer`: alguna era grande, está en el proyecto */
+  | { tipo: "edicion"; piezas: Piezas; leer?: boolean }
+  /** Ya está en el proyecto el sonido de esa clave, con su largo (lib/proyectos/fuentes) */
+  | { tipo: "fuente"; clave: string; frames: number };
 
 /** Una orden como llega: de qué aparato y el nombre de quien la ha dado */
 export type Mensaje = Orden & { de: string; quien: string };

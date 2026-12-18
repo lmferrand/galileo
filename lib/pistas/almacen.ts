@@ -198,6 +198,27 @@ export async function guardarTomaCancion(id: string, toma: TomaCancion, audio: B
   }
 }
 
+/** Guarda solo el audio de una toma o de un sonido unido (el que llega de un proyecto: su ficha va aparte) */
+export async function guardarAudioSuelto(id: string, tipo: "toma" | "unido", clave: string, audio: Blob) {
+  const db = await abrir();
+  const tx = db.transaction("audios", "readwrite");
+  tx.objectStore("audios").put(audio, tipo === "toma" ? claveToma(id, clave) : claveClip(id, clave));
+  await hecho(tx);
+}
+
+/** ¿Está en el aparato el audio de esa toma o de ese sonido unido? (sin leerlo) */
+export async function hayAudioSuelto(id: string, tipo: "toma" | "unido", clave: string): Promise<boolean> {
+  const db = await abrir();
+  return new Promise((ok, mal) => {
+    const pet = db
+      .transaction("audios")
+      .objectStore("audios")
+      .count(tipo === "toma" ? claveToma(id, clave) : claveClip(id, clave));
+    pet.onsuccess = () => ok(pet.result > 0);
+    pet.onerror = () => mal(pet.error);
+  });
+}
+
 /** El audio de una toma: el de su fuente (`fuenteDeToma`) */
 export async function leerAudioToma(id: string, fuente: string): Promise<Blob | null> {
   const db = await abrir();

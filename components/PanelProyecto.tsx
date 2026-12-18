@@ -138,7 +138,7 @@ export default function PanelProyecto({ proyecto }: { proyecto: VistaProyecto })
       )}
 
       <h3 className="proyectos-sub">Tomas</h3>
-      {cosas && cosas.tomas.length === 0 && <p className="pp-vacio">Aún no hay tomas compartidas. Graba la tuya en la Mesa, añádela a la canción y toca «Compartir con el proyecto».</p>}
+      <p className="pp-vacio">Lo que grabáis en la Mesa se comparte solo: sale en la canción de todos (en «Vista de pistas»), y lo que uno corta, mueve o afina lo ven los demás al momento.</p>
       {cosas && cosas.tomas.length > 0 && (
         <ul className="pp-lista">
           {cosas.tomas.map((t) => (

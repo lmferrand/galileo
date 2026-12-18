@@ -79,7 +79,7 @@ async function medirRetraso(): Promise<number> {
 }
 
 /** ¿Suena la base de esta canción ya con el retraso del MP3? (las que separa el aparato van en WAV) */
-async function retrasoDeLaBase(cancionId: string): Promise<number> {
+export async function retrasoDeLaBase(cancionId: string): Promise<number> {
   const pista = PISTAS[0].id;
   const blob = (await leerAudios(cancionId, [pista]))[pista];
   const cabeza = new Uint8Array(await blob.slice(0, 12).arrayBuffer());

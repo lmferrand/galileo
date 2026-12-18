@@ -3,9 +3,13 @@
 
 import { randomUUID } from "node:crypto";
 import { asegurarBucket, BUCKET, falloServidor, idValido, PISTAS_NUBE, respuesta, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
+import { claveValida, entradaValida, fuentesDePiezas, gana, limpiarPiezas, type Piezas } from "@/lib/proyectos/edicionPiezas";
 import {
   anadirMiembro,
+  archivosConFecha,
   archivosDe,
+  claveFuenteValida,
+  fuenteDeNombre,
   borrar,
   caducada,
   canalDe,
@@ -81,6 +85,16 @@ export async function POST(req: Request) {
         return await mezcla(usuario.id, cuerpo);
       case "guardarMezcla":
         return await guardarMezcla(usuario.id, cuerpo);
+      case "edicion":
+        return await edicion(usuario.id, cuerpo);
+      case "guardarEdicion":
+        return await guardarEdicion(usuario.id, cuerpo);
+      case "fuentes":
+        return await fuentes(usuario.id, cuerpo);
+      case "subirFuente":
+        return await subirFuente(usuario.id, cuerpo);
+      case "bajarFuentes":
+        return await bajarFuentes(usuario.id, cuerpo);
       default:
         return respuesta({ error: "No entiendo qué quieres hacer." }, 400);
     }
@@ -239,8 +253,13 @@ async function borrarProyecto(uid: string, c: Cuerpo) {
     ...miembros.flatMap((m) => [ruta.indice(m.uid, p.id), ruta.miembro(p.id, m.uid)]),
     ...invitaciones.flatMap((i) => [ruta.invitacion(i.token), ruta.invitacionDe(p.id, i.token)]),
     ...PISTAS_NUBE.map((x) => ruta.base(p.id, x)),
+    ruta.mezcla(p.id),
+    ruta.edicion(p.id),
     ruta.proyecto(p.id),
   ]);
+  // Los sonidos de la edición
+  const sonidos = await archivosDe(ruta.fuentes(p.id));
+  for (let i = 0; i < sonidos.length; i += 100) await borrar(sonidos.slice(i, i + 100).map((a) => `${ruta.fuentes(p.id)}/${a.nombre}`));
   return respuesta({ ok: true });
 }
 
@@ -421,4 +440,122 @@ async function guardarMezcla(uid: string, c: Cuerpo) {
   if (!x || typeof x !== "object" || Array.isArray(x) || !Array.isArray(x.pistas) || x.pistas.length > 12 || texto.length > 40000) return respuesta({ error: "Mezcla no válida." }, 400);
   await escribirJson(ruta.mezcla(m.proyecto.id), { ...x, por: uid, porNombre: m.yo.nombre, cuando: Date.now() });
   return respuesta({ ok: true });
+}
+
+// ---------- La edición compartida de la canción (lib/proyectos/edicionPiezas) ----------
+/** Lo que puede ocupar la edición guardada, cada pieza y cuántas piezas */
+const EDICION_MAX = 3_000_000;
+const PIEZA_MAX = 400_000;
+const PIEZAS_MAX = 4000;
+/** Las tomas borradas se recuerdan un mes (para que un aparato que vuelve no las resucite) */
+const BORRADA_DURA = 30 * 24 * 3600 * 1000;
+/** Los sonidos que ya no usa nadie se quitan pasada una hora (pueden hacer falta para deshacer) */
+const SONIDO_SUELTO = 3600 * 1000;
+const PODAR_CADA = 10 * 60 * 1000;
+/** Cuántos sonidos puede tener la edición de un proyecto */
+const SONIDOS_MAX = 800;
+
+interface EdicionGuardada {
+  piezas: Piezas;
+  /** Cuándo se quitaron por última vez los sonidos que nadie usa */
+  podado?: number;
+}
+
+async function edicion(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const g = await leerJson<EdicionGuardada>(ruta.edicion(m.proyecto.id));
+  return respuesta({ piezas: limpiarPiezas(g?.piezas, PIEZAS_MAX) });
+}
+
+/**
+ * Junta con lo guardado las piezas que manda un aparato: de cada una se queda la más nueva. Aquí solo se
+ * mira que tengan forma de pieza y no sean enormes: cada aparato revisa cada campo al recibirlas.
+ */
+async function guardarEdicion(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const llegan = c.piezas;
+  if (!llegan || typeof llegan !== "object" || Array.isArray(llegan)) return respuesta({ error: "Edición no válida." }, 400);
+  const entradas = Object.entries(llegan as Record<string, unknown>);
+  if (entradas.length > PIEZAS_MAX) return respuesta({ error: "Demasiados cambios de una vez." }, 400);
+  const pid = m.proyecto.id;
+  const g = (await leerJson<EdicionGuardada>(ruta.edicion(pid))) ?? { piezas: {} };
+  const piezas = limpiarPiezas(g.piezas, PIEZAS_MAX);
+  for (const [k, e] of entradas) {
+    if (!claveValida(k) || !entradaValida(e)) continue;
+    if (JSON.stringify(e.v ?? null).length > PIEZA_MAX) continue;
+    if (gana(e, piezas[k])) piezas[k] = { v: e.v ?? null, s: e.s, q: e.q };
+  }
+  // Las tomas borradas hace mucho, fuera
+  const ahora = Date.now();
+  for (const [k, e] of Object.entries(piezas)) if (k.startsWith("t:") && e.v === null && ahora - e.s > BORRADA_DURA) delete piezas[k];
+  if (Object.keys(piezas).length > PIEZAS_MAX || JSON.stringify(piezas).length > EDICION_MAX)
+    return respuesta({ error: "La edición de esta canción ya es demasiado grande: borrad tomas que no uséis." }, 400);
+  let podado = g.podado ?? 0;
+  if (ahora - podado > PODAR_CADA) {
+    podado = ahora;
+    await podarSonidos(pid, piezas).catch(() => undefined);
+  }
+  await escribirJson(ruta.edicion(pid), { piezas, podado } satisfies EdicionGuardada);
+  return respuesta({ ok: true });
+}
+
+/** Quita los sonidos de la edición que ya no usa ninguna pieza (los de hace más de una hora) */
+async function podarSonidos(pid: string, piezas: Piezas) {
+  const usados = fuentesDePiezas(Object.entries(piezas).map(([k, e]) => [k, e.v] as [string, unknown]));
+  const ahora = Date.now();
+  const fuera = (await archivosConFecha(ruta.fuentes(pid)))
+    .filter((a) => {
+      const f = fuenteDeNombre(a.nombre);
+      return !f || (!usados.has(f.clave) && ahora - a.creado > SONIDO_SUELTO);
+    })
+    .map((a) => `${ruta.fuentes(pid)}/${a.nombre}`);
+  for (let i = 0; i < fuera.length; i += 100) await borrar(fuera.slice(i, i + 100));
+}
+
+/** Los sonidos de la edición que ya están en el proyecto: su clave y su largo */
+async function fuentes(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const lista: Record<string, number> = {};
+  for (const a of await archivosConFecha(ruta.fuentes(m.proyecto.id))) {
+    const f = fuenteDeNombre(a.nombre);
+    if (f && a.bytes > 0) lista[f.clave] = f.frames;
+  }
+  return respuesta({ fuentes: lista });
+}
+
+/** Permiso para subir el sonido de una toma (o de algo editado) al proyecto */
+async function subirFuente(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const frames = Number(c.frames);
+  const bytes = Number(c.bytes);
+  if (!claveFuenteValida(c.clave) || !Number.isInteger(frames) || frames < 1 || frames > 44100 * 60 * 40) return respuesta({ error: "Sonido no válido." }, 400);
+  if (!(bytes > 0) || bytes > PESO_MAX.mp3) return respuesta({ error: `Es demasiado grande: como mucho ${Math.round(PESO_MAX.mp3 / 1e6)} MB.` }, 400);
+  const hay = await archivosDe(ruta.fuentes(m.proyecto.id));
+  if (hay.length >= SONIDOS_MAX) return respuesta({ error: "El proyecto ya tiene muchos sonidos: borrad tomas que no uséis." }, 400);
+  const permiso = await permisoSubida(ruta.fuente(m.proyecto.id, c.clave, frames));
+  return respuesta({ bucket: BUCKET, ...permiso });
+}
+
+/** Enlaces de una hora para bajar sonidos de la edición (los que estén) */
+async function bajarFuentes(uid: string, c: Cuerpo) {
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
+  const pedidas = Array.isArray(c.claves) ? c.claves.filter(claveFuenteValida).slice(0, 40) : [];
+  if (!pedidas.length) return respuesta({ urls: {} });
+  const hay = new Map<string, { nombre: string; frames: number }>();
+  for (const a of await archivosConFecha(ruta.fuentes(m.proyecto.id))) {
+    const f = fuenteDeNombre(a.nombre);
+    if (f && a.bytes > 0) hay.set(f.clave, { nombre: a.nombre, frames: f.frames });
+  }
+  const estan = pedidas.filter((k) => hay.has(k));
+  const urls = await enlaces(estan.map((k) => `${ruta.fuentes(m.proyecto.id)}/${hay.get(k)!.nombre}`));
+  const fuera: Record<string, { url: string; frames: number }> = {};
+  estan.forEach((k, i) => {
+    if (urls[i]) fuera[k] = { url: urls[i]!, frames: hay.get(k)!.frames };
+  });
+  return respuesta({ urls: fuera });
 }

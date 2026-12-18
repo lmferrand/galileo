@@ -104,6 +104,8 @@ export interface TomasDeCancion {
     compartir: (id: string) => Promise<string | null>;
     /** Tomas del proyecto que no caben (la canción ya tiene `tope`) */
     sinSitio: number;
+    /** Las tomas de la canción se comparten solas con el proyecto (lib/proyectos/useEdicion): sin «Compartir» a mano */
+    alDia?: boolean;
   };
 }
 
@@ -1228,7 +1230,7 @@ export default function ConsolaMesa({
         <button type="button" className="boton-secundario toma-boton" aria-pressed={t.silencio} onClick={() => tc.onSilencio(t.id)}>
           {t.silencio ? "Callada" : "Suena"}
         </button>
-        {tc.proyecto && !t.proyecto && (
+        {tc.proyecto && !tc.proyecto.alDia && !t.proyecto && (
           <button type="button" className="boton-secundario toma-boton toma-compartir" disabled={compartiendo !== null} onClick={() => void compartirAnadida(t.id)}>
             {compartiendo === t.id ? "Compartiendo…" : "Compartir con el proyecto"}
           </button>
@@ -1241,9 +1243,9 @@ export default function ConsolaMesa({
             type="button"
             className={`boton-texto peligro toma-boton${borrarArmado === t.id ? " armado" : ""}`}
             onClick={() => borrarAnadida(t.id)}
-            aria-label={borrarArmado === t.id ? (t.proyecto ? `Sí, borrar ${t.nombre} de la canción y del proyecto` : `Sí, borrar ${t.nombre} de la canción`) : `Borrar ${t.nombre} de la canción`}
+            aria-label={borrarArmado === t.id ? (t.proyecto || tc.proyecto?.alDia ? `Sí, borrar ${t.nombre} de la canción y del proyecto` : `Sí, borrar ${t.nombre} de la canción`) : `Borrar ${t.nombre} de la canción`}
           >
-            {borrarArmado === t.id ? (t.proyecto ? "¿Seguro? Se borra para todos" : "¿Seguro? Borrar") : "Borrar"}
+            {borrarArmado === t.id ? (t.proyecto || tc.proyecto?.alDia ? "¿Seguro? Se borra para todos" : "¿Seguro? Borrar") : "Borrar"}
           </button>
         )}
       </span>
@@ -1315,9 +1317,9 @@ export default function ConsolaMesa({
             type="button"
             className={`boton-texto peligro toma-boton${borrarArmado === t.id ? " armado" : ""}`}
             onClick={() => borrarAnadida(t.id)}
-            aria-label={borrarArmado === t.id ? (t.proyecto ? `Sí, borrar ${t.nombre} de la canción y del proyecto` : `Sí, borrar ${t.nombre} de la canción`) : `Borrar ${t.nombre} de la canción`}
+            aria-label={borrarArmado === t.id ? (t.proyecto || tc.proyecto?.alDia ? `Sí, borrar ${t.nombre} de la canción y del proyecto` : `Sí, borrar ${t.nombre} de la canción`) : `Borrar ${t.nombre} de la canción`}
           >
-            {borrarArmado === t.id ? (t.proyecto ? "¿Seguro? Se borra para todos" : "¿Seguro? Borrar") : "Borrar"}
+            {borrarArmado === t.id ? (t.proyecto || tc.proyecto?.alDia ? "¿Seguro? Se borra para todos" : "¿Seguro? Borrar") : "Borrar"}
           </button>
         )}
       </span>
@@ -2484,7 +2486,10 @@ export default function ConsolaMesa({
                     aparte, sin borrarse: «Escuchar» la pone a sonar y «★ Que sea la buena» la deja. Con «Otra capa encima» suenan todas (una voz, luego una guitarra…); «Que suene también» hace lo
                     mismo con una apartada. Con un trozo repitiéndose (Bucle), REC graba una toma en cada vuelta. Suenan {pistas.tomas.tope} a la vez como mucho y se guardan {MAX_TOMAS_GUARDADAS}.
                     Llevan los efectos con que las grabaste. Si una se oye tarde, «◀ Antes»; si se adelanta, «Después ▶» (de 10 en 10 ms, con la canción sonando). Toca su nombre para cambiarlo.
-                    {pistas.tomas.proyecto && " «Compartir con el proyecto» se la manda a los demás músicos; las que compartan ellos llegan solas."}
+                    {pistas.tomas.proyecto &&
+                      (pistas.tomas.proyecto.alDia
+                        ? " En un proyecto, tus tomas se comparten solas: los demás músicos las oyen y las editan contigo al momento (y tú las suyas)."
+                        : " «Compartir con el proyecto» se la manda a los demás músicos; las que compartan ellos llegan solas.")}
                   </p>
                 </section>
               )}

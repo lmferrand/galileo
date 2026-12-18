@@ -68,6 +68,19 @@ export const borrarProyecto = (pid: string) => proyectos("borrar", { pid });
 /** La mezcla de la Mesa guardada en el proyecto (sin revisar: ver sanearMezcla en lib/mesa/compartida) */
 export const leerMezclaProyecto = async (pid: string) => (await proyectos<{ mezcla: unknown }>("mezcla", { pid })).mezcla;
 export const guardarMezclaProyecto = (pid: string, mezcla: object) => proyectos("guardarMezcla", { pid, mezcla });
+/** La edición compartida de la canción (lib/proyectos/edicionPiezas): las piezas guardadas */
+export const leerEdicionProyecto = async (pid: string) => (await proyectos<{ piezas: unknown }>("edicion", { pid })).piezas;
+export const guardarEdicionProyecto = (pid: string, piezas: object) => proyectos("guardarEdicion", { pid, piezas });
+/** Los sonidos de la edición que ya están en el proyecto (clave → largo en fotogramas) */
+export const fuentesDelProyecto = async (pid: string) => (await proyectos<{ fuentes: Record<string, number> }>("fuentes", { pid })).fuentes ?? {};
+export const enlacesDeFuentes = async (pid: string, claves: string[]) =>
+  (await proyectos<{ urls: Record<string, { url: string; frames: number }> }>("bajarFuentes", { pid, claves })).urls ?? {};
+/** Sube un sonido de la edición (MP3) con su clave y su largo */
+export async function subirFuenteProyecto(pid: string, clave: string, frames: number, mp3: Blob) {
+  const p = await proyectos<{ bucket: string; path: string; token: string }>("subirFuente", { pid, clave, frames, bytes: mp3.size });
+  const { error } = await nube().storage.from(p.bucket).uploadToSignedUrl(p.path, p.token, mp3, { contentType: "audio/mpeg", upsert: true });
+  if (error) throw new Error("No se ha podido subir. Comprueba la conexión.");
+}
 
 // ---------- Lo que sube cada uno: partituras, propuestas y tomas ----------
 interface DeAlguien {
