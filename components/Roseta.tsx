@@ -110,8 +110,11 @@ export default function Roseta({ cents, afinada, brillo, apagada, children }: Pr
   // se mueven en cada fotograma sin pasar por React; el mosaico solo cambia cuando
   // se enciende o se apaga una tesela.
   const objetivo = useRef<number | null>(c);
+  /** Vuelve a mover la manecilla (el bucle se duerme cuando ya está donde tiene que estar) */
+  const despertar = useRef<() => void>(() => {});
   useEffect(() => {
     objetivo.current = c;
+    despertar.current();
   }, [c]);
   const mostrada = useRef(0);
   const aguja = useRef<SVGGElement>(null);
@@ -143,7 +146,8 @@ export default function Roseta({ cents, afinada, brillo, apagada, children }: Pr
       }
       const v = mostrada.current;
       if (v === pintada) {
-        raf = requestAnimationFrame(paso);
+        // (quieta: no se pide otro fotograma hasta que cambie la nota)
+        raf = 0;
         return;
       }
       pintada = v;
@@ -158,8 +162,16 @@ export default function Roseta({ cents, afinada, brillo, apagada, children }: Pr
       }
       raf = requestAnimationFrame(paso);
     };
+    despertar.current = () => {
+      if (raf) return;
+      antes = performance.now();
+      raf = requestAnimationFrame(paso);
+    };
     raf = requestAnimationFrame(paso);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      despertar.current = () => {};
+    };
   }, []);
 
   const encendida = (centro: number) => {

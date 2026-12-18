@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
+import Abriendo, { bajarCuandoPuedas } from "./Abriendo";
 import Roseta from "./Roseta";
 import Pala from "./Pala";
 import Hoja from "./Hoja";
@@ -13,9 +15,6 @@ import FondoEstudio, { pedirPermisoMovimiento } from "./FondoEstudio";
 import ElegirInstrumento from "./ElegirInstrumento";
 import BarraAbajo from "./BarraAbajo";
 import MetronomoPanel from "./MetronomoPanel";
-import Grabadora from "./Grabadora";
-import LooperPanel from "./LooperPanel";
-import Equipo from "./Equipo";
 import { leerAjusteRetraso, Looper, type EstadoLooper, type ModoLooper } from "@/lib/looper";
 import { guardarAjustesMetronomo, leerAjustesMetronomo, Metronomo, type AjustesMetronomo, type Compas } from "@/lib/metronomo";
 import { afinacionesDe, estandarDe, familiaDe, ESTANDAR, type Afinacion } from "@/lib/afinaciones";
@@ -32,6 +31,12 @@ import { tocarArpegio, tocarNota } from "@/lib/tono";
 import type { EquipoId } from "@/lib/ampli/ajustes";
 import { usePestanaVisible } from "@/lib/pestana";
 import { guardarPreferencias, leerPreferencias, PREFERENCIAS_INICIALES, type Preferencias } from "@/lib/preferencias";
+
+// (los amplis y pedales, el looper y la grabadora se bajan al abrirlos)
+const cargarEquipo = () => import("./Equipo");
+const Equipo = dynamic(cargarEquipo, { ssr: false, loading: () => <Abriendo /> });
+const LooperPanel = dynamic(() => import("./LooperPanel"), { ssr: false });
+const Grabadora = dynamic(() => import("./Grabadora"), { ssr: false });
 
 const TOLERANCIA = 4; // cents
 const TIEMPO_AFINADA = 350; // ms seguidos dentro de la tolerancia
@@ -310,8 +315,11 @@ export default function Afinador() {
   // el ampli con su pedalera (Equipo). El afinador deja de escuchar (el ampli abre la entrada por su
   // cuenta al encenderlo). Al volver, la pala sube otra vez.
   const equipoDe: EquipoId | null = instrumento.id === "electrica" || instrumento.id === "acustica" ? instrumento.id : null;
+  // (con guitarra, el ampli se baja en cuanto el aparato está libre; y si no, mientras baja la pala)
+  useEffect(() => (equipoDe ? bajarCuandoPuedas(cargarEquipo) : undefined), [equipoDe]);
   const abrirEquipo = () => {
     if (!equipoDe || equipo !== "no" || cambiandoA) return;
+    void cargarEquipo();
     parar();
     setHoja(null);
     setEquipo("yendo");

@@ -33,6 +33,15 @@ const MUSICA_BPS = 128_000;
 const VIDEO: MediaTrackConstraints = { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15 }, facingMode: "user" };
 /** Lo que gasta como mucho el vídeo que mandas a cada uno */
 const VIDEO_BPS = 300_000;
+/**
+ * El vídeo que mandas, según a cuántos: cada uno recibe el suyo, así que con muchos en la llamada
+ * se manda más ligero (menos datos, menos imágenes por segundo y, con 6 o más, más pequeño)
+ */
+function videoSegun(otros: number) {
+  if (otros >= 5) return { bps: 120_000, fps: 10, escala: 1.5 };
+  if (otros >= 3) return { bps: 200_000, fps: 12, escala: 1 };
+  return { bps: VIDEO_BPS, fps: 15, escala: 1 };
+}
 
 async function servidoresIce(): Promise<RTCIceServer[]> {
   try {
@@ -158,11 +167,29 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     for (const s of pc.getSenders()) {
       const p = s.getParameters();
       if (!p.encodings?.length || !s.track) continue;
-      if (s.track.kind === "video") p.encodings[0].maxBitrate = VIDEO_BPS;
-      else if (musicaAhora.current) p.encodings[0].maxBitrate = MUSICA_BPS;
+      if (s.track.kind === "video") {
+        const v = videoSegun(conexiones.current.size);
+        p.encodings[0].maxBitrate = v.bps;
+        p.encodings[0].maxFramerate = v.fps;
+        p.encodings[0].scaleResolutionDownBy = v.escala;
+        // (si el navegador no admite alguno, al menos el límite de datos)
+        void s.setParameters(p).catch(() => {
+          const q = s.getParameters();
+          if (!q.encodings?.length) return;
+          q.encodings[0].maxBitrate = v.bps;
+          return s.setParameters(q).catch(() => undefined);
+        });
+        continue;
+      }
+      if (musicaAhora.current) p.encodings[0].maxBitrate = MUSICA_BPS;
       else delete p.encodings[0].maxBitrate;
       void s.setParameters(p).catch(() => undefined);
     }
+  };
+
+  /** Al entrar o salir alguien, el vídeo de todas las conexiones se ajusta a cuántos sois */
+  const limitarTodas = () => {
+    for (const c of conexiones.current.values()) if (c.pc.connectionState === "connected") limitar(c.pc);
   };
 
   const cerrar = (ap: string) => {
@@ -171,6 +198,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
     if (c.t) clearTimeout(c.t);
     c.pc.close();
     conexiones.current.delete(ap);
+    limitarTodas();
   };
 
   const crear = (ap: string, ofrezco: boolean, e: Entrada): Conexion => {
@@ -212,7 +240,7 @@ export function useLlamada({ pid, estado, aparatos, enviarLlamada, escucharLlama
       const s = pc.connectionState;
       if (s === "connected") {
         ponerRemoto(ap, { estado: "bien" });
-        limitar(pc);
+        limitarTodas();
       } else if (s === "failed") {
         // Se vuelve a buscar camino (solo al fallar: «disconnected» se arregla solo)
         ponerRemoto(ap, { estado: "fallo" });

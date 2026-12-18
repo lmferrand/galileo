@@ -2475,3 +2475,36 @@ html {
   position: absolute;
   inset: -8px -7px;
 }
+
+/* Mientras se baja una parte de Galileo que aún no estaba (components/Abriendo.tsx) */
+.abriendo {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--laton-claro, #e8c98a);
+  font-size: 15px;
+  background: color-mix(in oklab, #120a05 55%, transparent);
+  pointer-events: none;
+}
+.abriendo-rueda {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in oklab, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  animation: abriendo-gira 0.9s linear infinite;
+}
+@keyframes abriendo-gira {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .abriendo-rueda {
+    animation-duration: 2.4s;
+  }
+}

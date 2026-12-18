@@ -1,17 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import dynamic from "next/dynamic";
 import Navegacion from "./Navegacion";
-import Reproduccion from "./Reproduccion";
 import FondoEstudio from "./FondoEstudio";
-import Nube from "./Nube";
-import Proyectos from "./Proyectos";
+import Abriendo, { bajarCuandoPuedas } from "./Abriendo";
 import Hoja from "./Hoja";
 import JuntarPistas from "./JuntarPistas";
 import EstudioEncargos from "./EstudioEncargos";
 import ParaTocar from "./ParaTocar";
 import Repertorio from "./Repertorio";
-import Directo from "./Directo";
 import type { Repertorio as TipoRepertorio } from "@/lib/pistas/repertorio";
 import { estudioEncendido, mandarAlEstudio, type EstadoEstudio } from "@/lib/estudio/cliente";
 import { ErrorNube, nubeDisponible, separarEnLaNube, type FaseNube } from "@/lib/estudio/nube";
@@ -23,6 +21,14 @@ import { formatoMB, formatoTiempo, PISTAS, type Cancion } from "@/lib/pistas/tip
 import { mantenerPantalla, type BloqueoPantalla } from "@/lib/pantalla";
 import { usePestanaVisible } from "@/lib/pestana";
 import { cargarEjemplo, ID_EJEMPLO, PESO_EJEMPLO } from "@/lib/pistas/ejemplo";
+
+// (las partes grandes se bajan al abrirlas, o antes, cuando el aparato está libre)
+const cargarReproduccion = () => import("./Reproduccion");
+const cargarProyectos = () => import("./Proyectos");
+const Reproduccion = dynamic(cargarReproduccion, { ssr: false, loading: () => <Abriendo /> });
+const Proyectos = dynamic(cargarProyectos, { ssr: false, loading: () => <Abriendo /> });
+const Nube = dynamic(() => import("./Nube"), { ssr: false, loading: () => <Abriendo /> });
+const Directo = dynamic(() => import("./Directo"), { ssr: false, loading: () => <Abriendo /> });
 
 const IDS = PISTAS.map((p) => p.id);
 
@@ -38,6 +44,8 @@ const TEXTO_FASE: Record<FaseMandando, string> = {
 const PESO_MODELO = "285 MB";
 
 export default function Pistas() {
+  // (la canción y los equipos, que es lo que se abre casi siempre, se bajan en cuanto el aparato está libre)
+  useEffect(() => bajarCuandoPuedas(cargarReproduccion, cargarProyectos), []);
   const [canciones, setCanciones] = useState<Cancion[] | null>(null);
   const [abierta, setAbierta] = useState<Cancion | null>(null);
   // La clave del reproductor mientras se cambia de canción desde la Mesa (null: la de la canción)

@@ -4,10 +4,11 @@
 // rápidas, velocidad sin cambiar el tono, repetir un trozo y guardar la mezcla.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import dynamic from "next/dynamic";
 import Navegacion from "./Navegacion";
+import Abriendo, { bajarCuandoPuedas } from "./Abriendo";
 import { EditorCaratula, FundaCaratula, rehacerConNombre } from "./Caratula";
 import Escenario from "./Escenario";
-import EstudioMesa from "./EstudioMesa";
 import type { PistasMesa } from "./ConsolaMesa";
 import { useHorizontal } from "@/lib/horizontal";
 import {
@@ -61,7 +62,6 @@ import {
 } from "@/lib/pistas/tipos";
 import { tomaA, type Toma } from "@/lib/mesa/toma";
 import { ondaDe, ondasDe, type Ondas } from "@/lib/pistas/onda";
-import VistaPistas from "./VistaPistas";
 import type { DatosNotas } from "./EditorNotas";
 import { conMaestros, EVENTO_AJUSTES, generalCancion, guardarAjustesMesa, guardarAjustesPistas, leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 import { IconoMarca } from "./TransporteMesa";
@@ -114,6 +114,12 @@ import {
 } from "@/lib/proyectos/cliente";
 import { bajarToma, compartirToma } from "@/lib/proyectos/tomas";
 import { useLlamada } from "@/lib/proyectos/llamada";
+
+// (la Mesa y la vista de pistas son lo más grande: se bajan al abrirlas, o antes, cuando el aparato está libre)
+const cargarMesa = () => import("./EstudioMesa");
+const cargarVista = () => import("./VistaPistas");
+const EstudioMesa = dynamic(cargarMesa, { ssr: false, loading: () => <Abriendo /> });
+const VistaPistas = dynamic(cargarVista, { ssr: false, loading: () => <Abriendo /> });
 
 /** Lo compartido en la sesión de un proyecto, siempre en el mismo orden (para compararlo como texto) */
 const compartidoDe = (a: Compartido): Compartido => ({
@@ -245,6 +251,7 @@ function TiempoAhora({ posicion }: { posicion: Posicion }) {
 
 export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEntrar = false, canciones, onAbrirOtra, onCambiadas, soloMesa = false, alMesa }: Props) {
   const rep = useRef<Reproductor | null>(null);
+  useEffect(() => bajarCuandoPuedas(cargarMesa, cargarVista), []);
   const [cargando, setCargando] = useState(true);
   // Separada en el PC con BS-RoFormer (ya reparte bien los graves) o tus pistas: no se limpia el bajo
   const sinLimpiar = sinLimpiarBajo(cancion);
