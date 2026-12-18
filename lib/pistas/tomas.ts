@@ -11,7 +11,7 @@
 import { tomaInt16, type Toma } from "../mesa/toma";
 import { guardarTomaCancion, leerAudioToma, leerCancion } from "./almacen";
 import { BORDE_CLIP } from "./clips";
-import { fuenteDeToma, FRECUENCIA, grupoDeToma, lecturaDeToma, vozDe, type TomaCancion } from "./tipos";
+import { fuenteDeToma, FRECUENCIA, grupoDeToma, lecturaDeToma, vozDe, type MusicoToma, type TomaCancion } from "./tipos";
 import { crearWav, leerWav } from "./wav";
 
 /** Cuántas suenan a la vez (las apartadas de cada grupo no cuentan) */
@@ -140,7 +140,7 @@ export async function guardarTomaGrabada(
   id: string,
   toma: Toma,
   lista: TomaCancion[],
-  { capa, mia, grupo: aEse, voz = 0 }: { capa: boolean; mia: (t: TomaCancion) => boolean; grupo?: string; voz?: number },
+  { capa, mia, grupo: aEse, voz = 0, musico }: { capa: boolean; mia: (t: TomaCancion) => boolean; grupo?: string; voz?: number; musico?: MusicoToma },
 ): Promise<TomaLista & { apartadas: string[]; enTrozo: boolean }> {
   if (toma.desde === null) throw new Error("Esta toma se grabó sin canción: no se puede guardar con una.");
   const datos = tomaInt16(toma, FRECUENCIA);
@@ -165,6 +165,7 @@ export async function guardarTomaGrabada(
     ...(grupo ? { grupo } : {}),
     ...(enTrozo ? { aparte: true } : {}),
     ...(voz > 0 ? { voz } : {}),
+    ...(musico ? { musico: { ...musico } } : {}),
   };
   const apartar = (t: TomaCancion) => grupo !== null && !enTrozo && !t.aparte && grupoDeToma(t) === grupo;
   const apartadas = lista.filter(apartar).map((t) => t.id);

@@ -41,6 +41,9 @@ import { limpiarAutomatizacion, type Automatizacion } from "@/lib/pistas/automat
 import { sinLimpiarBajo } from "@/lib/pistas/importar";
 import { describirMezcla, guardarArchivo, mezclarCancion, nombreArchivo } from "@/lib/pistas/exportar";
 import { textoMedida, useVolumenFinal, type VolumenFinal } from "@/lib/pistas/volumenFinal";
+import { sesionActual } from "@/lib/nube/cliente";
+import { leerMiInstrumento } from "@/lib/miInstrumento";
+import { claveMusico, deMiInstrumento, instrumentoValido, nombrePistaMusico, pistaDe, repartirPistas, vozDeMusico } from "@/lib/pistas/musicos";
 import SelectorVolumen from "./SelectorVolumen";
 import {
   conArticuloDePista,
@@ -56,6 +59,8 @@ import {
   PISTAS,
   pistaVacia,
   vozDe,
+  type InstrumentoPista,
+  type MusicoToma,
   type Cancion,
   type ClipPista,
   type Pista,
@@ -209,6 +214,8 @@ const mandarAuto = (r: Reproductor | null | undefined, a: Automatizacion) =>
 /** Los clips de cada fila (orden de PISTAS), como los quiere el reproductor */
 const porFilas = clipsPorFila;
 /** Lo que decide cómo suena una toma (si cambia, hay que volver a darle su sonido al reproductor) */
+/** Con qué graba este aparato en las canciones de equipo (su pista «Marta · Bajo») */
+const CLAVE_INSTRUMENTO_EQUIPO = "galileo:equipo:instrumento";
 const claveSonido = (t: TomaCancion) => `${fuenteDeToma(t)}|${lecturaDeToma(t)}|${t.frames}|${t.ver ?? ""}|${vozDe(t)}`;
 /** Sus fundidos de entrada y salida, para el reproductor (lib/pistas/fundidos) */
 const fundidosDeToma = (t: TomaCancion): Fundidos => ({ fe: t.fe, fs: t.fs, ce: t.ce, cs: t.cs });
@@ -298,6 +305,16 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   /** Las voces (Voz 1 a 4): cada una con sus tomas y sus carpetas; REC graba en `vozRec` */
   const [voces, setVoces] = useState<VozCancion[]>(inicial.voces);
   const [vozRec, setVozRec] = useState(inicial.vozRec);
+  /** En una canción de equipo, con qué grabas (tu pista «Marta · Bajo»): el último que elegiste en este aparato o el tuyo de Galileo */
+  const [instrumentoRec, setInstrumentoRec] = useState<InstrumentoPista>(() => {
+    try {
+      const g = localStorage.getItem(CLAVE_INSTRUMENTO_EQUIPO);
+      if (instrumentoValido(g) && g !== "otro") return g;
+    } catch {
+      /* sin almacenamiento */
+    }
+    return deMiInstrumento(leerMiInstrumento());
+  });
   const [click, setClick] = useState<ClickCancion | null>(inicial.click);
   const [oirClick, setOirClick] = useState(false);
   const [buscandoPulso, setBuscandoPulso] = useState<"no" | "buscando" | "sin">("no");
@@ -802,8 +819,19 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     const id = cancion.id;
     soltarFichas();
     try {
-      const yo = cosasProyecto?.yo;
-      const { ficha, datos, apartadas, enTrozo } = await guardarTomaGrabada(id, toma, tomasAhora.current, { capa, grupo, voz: vozRec, mia: (t) => !t.proyecto || t.proyecto.autor === yo });
+      const yo = miMusico?.uid ?? cosasProyecto?.yo;
+      // En un equipo, a tu pista: si aún no la tienes con este instrumento, sale ahora
+      let voz = vozRec;
+      if (miMusico) {
+        voz = pistaDe(vocesTodas, miMusico.uid, miMusico.instrumento);
+        if (voz < 0) {
+          if (vocesTodas.length >= MAX_VOCES) return { error: `Ya hay ${MAX_VOCES} pistas en la canción: graba en una tuya (en la Mesa, la tecla de REC «¿Qué grabas?»).` };
+          voz = vocesTodas.length;
+          setVoces([...vocesTodas, vozDeMusico(miMusico)]);
+        }
+      }
+      const mia = (t: TomaCancion) => (t.musico ? t.musico.uid === yo : !t.proyecto || t.proyecto.autor === yo);
+      const { ficha, datos, apartadas, enTrozo } = await guardarTomaGrabada(id, toma, tomasAhora.current, { capa, grupo, voz, mia, musico: miMusico ?? undefined });
       if (idVivo.current !== id) return { enGrupo: false, grupo: grupoDeToma(ficha), enTrozo: false, aviso: null };
       for (const a of apartadas) rep.current?.quitarToma(a);
       if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha), fundidos: fundidosDeToma(ficha) });
@@ -1178,6 +1206,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       const lista = vocesTodas;
       if (i < 0 || i >= lista.length) return null;
       if (bloqueadas.includes(`v:${i}`)) return `«${nombreVoz(i)}» tiene el candado puesto: quítalo para borrarla.`;
+      // (en un equipo, la pista de otro músico solo la borra él)
+      const de = lista[i].musico;
+      if (de && miMusico && de.uid !== miMusico.uid) return `«${nombreVoz(i)}» es la pista de ${de.nombre.split(" ")[0] || "otro músico"}: solo la puede borrar quien la grabó.`;
       const sola = lista.length === 1;
       /** La clave de una fila de voz, una más arriba si estaba debajo de la borrada (null: la borrada) */
       const subir = (k: string): string | null => {
@@ -1927,14 +1958,24 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // pasar a otra canción del equipo desde la Mesa) y sus canciones. Mientras se abre otra canción se
   // queda el de antes: si es del mismo equipo, nada cambia.
   const proyectoCancion = conSala ? (cancion.proyecto ?? null) : null;
-  const [equipoCancion, setEquipoCancion] = useState<{ id: string; nombre: string; canciones: ProyectoEquipo[]; terminado: number | null; obra: boolean } | null>(null);
+  const [equipoCancion, setEquipoCancion] = useState<{
+    id: string;
+    nombre: string;
+    canciones: ProyectoEquipo[];
+    terminado: number | null;
+    obra: boolean;
+    /** Tú en el equipo (tu cuenta y tu nombre en él): para tu pista */
+    yo: { uid: string; nombre: string } | null;
+  } | null>(null);
   useEffect(() => {
     if (!proyectoCancion) return;
     let vivo = true;
-    verProyecto(proyectoCancion)
-      .then((v) => {
+    Promise.all([verProyecto(proyectoCancion), sesionActual().catch(() => null)])
+      .then(([v, sesion]) => {
         const e = v.equipo ?? v.proyecto;
-        if (vivo) setEquipoCancion({ id: e.id, nombre: e.nombre, canciones: v.canciones ?? [v.proyecto], terminado: e.terminado ?? null, obra: !!e.obra });
+        const uid = sesion?.user.id ?? null;
+        const yo = uid ? { uid, nombre: v.miembros.find((m) => m.uid === uid)?.nombre ?? "" } : null;
+        if (vivo) setEquipoCancion({ id: e.id, nombre: e.nombre, canciones: v.canciones ?? [v.proyecto], terminado: e.terminado ?? null, obra: !!e.obra, yo });
       })
       .catch(() => undefined);
     return () => {
@@ -1948,6 +1989,44 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     cerradoRef.current = terminado;
   }, [terminado]);
   const salaEquipo = useSala(pidEquipo, { equipo: true, cancion: proyectoCancion });
+
+  // ---- La pista de cada músico (lib/pistas/musicos) ----
+  // En una canción de equipo, lo que grabas va a TU pista («Marta · Bajo»): la primera vez que grabas
+  // con un instrumento, sale sola. Solo grabas en las tuyas.
+  const yoEnEquipo = proyectoCancion && equipoCancion?.yo ? equipoCancion.yo : null;
+  const miMusico: MusicoToma | null = yoEnEquipo ? { uid: yoEnEquipo.uid, nombre: yoEnEquipo.nombre || "Yo", instrumento: instrumentoRec } : null;
+  /** Tu pista con ese instrumento (su número de voz), o −1 si aún no la tienes */
+  const miPistaCon = (i: InstrumentoPista) => (miMusico ? pistaDe(vocesTodas, miMusico.uid, i) : -1);
+  const miPista = miMusico ? miPistaCon(miMusico.instrumento) : -1;
+  /** Dónde graba REC: en un equipo, tu pista (o la que se va a crear, la siguiente a la última) */
+  const vozRecAhora = miMusico ? (miPista >= 0 ? miPista : vocesTodas.length) : vozRec;
+  const vozMia = (v: number) => !!miMusico && vocesTodas[v]?.musico?.uid === miMusico.uid;
+  const elegirInstrumentoRec = (i: InstrumentoPista) => {
+    setInstrumentoRec(i);
+    if (i === "otro") return;
+    try {
+      localStorage.setItem(CLAVE_INSTRUMENTO_EQUIPO, i);
+    } catch {
+      /* sin almacenamiento */
+    }
+  };
+  /** En la vista: grabar en una de tus pistas */
+  const elegirVozRecAqui = (v: number) => {
+    if (!miMusico) return elegirVozRec(v);
+    const m = vocesTodas[v]?.musico;
+    if (m && m.uid === miMusico.uid) setInstrumentoRec(m.instrumento);
+  };
+  const musicoMesa = miMusico
+    ? {
+        instrumento: miMusico.instrumento,
+        onInstrumento: elegirInstrumentoRec,
+        pista: (i: InstrumentoPista) => {
+          const v = miPistaCon(i);
+          return { nombre: v >= 0 ? vocesTodas[v].nombre : nombrePistaMusico({ ...miMusico, instrumento: i }), tomas: v >= 0 ? tomasCancion.filter((t) => vozDe(t) === v).length : -1 };
+        },
+        llena: vocesTodas.length >= MAX_VOCES,
+      }
+    : undefined;
   const escucharSala = sala.escuchar;
   useEffect(() => {
     escucharSala(recibirDeSala);
@@ -2105,6 +2184,30 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     editPrevio.current = ahora;
     avisarCambio();
   }, [tomasCancion, clipsPistas, auto, bloqueadas, quitadas, juntos, voces, marcas, inicio, letra, avisarCambio]);
+  // Cada toma de un músico, en su pista (lib/pistas/musicos): si dos crearon su pista a la vez y se
+  // perdió una, vuelve; las tomas compartidas de antes van a la de su autor. Cuando ya se ha leído lo
+  // de todos (si no, se arreglaría lo que aún no ha llegado). Todos los aparatos acaban igual.
+  const repartir = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    repartir.current = () => {
+      const r = repartirPistas(vocesTodas, tomasAhora.current);
+      if (!r) return;
+      if (r.voces !== vocesTodas) setVoces(r.voces);
+      if (r.tomas === tomasAhora.current) return;
+      const vs = r.voces;
+      void enCola(async () => {
+        const otra = repartirPistas(vs, tomasAhora.current);
+        if (otra && otra.tomas !== tomasAhora.current) await sincronizarTomas(otra.tomas);
+      }).catch(() => undefined);
+    };
+  });
+  const claveReparto =
+    proyectoCancion && edicion.alDia && !terminado && !cargando
+      ? `${vocesTodas.map((v) => (v.musico ? claveMusico(v.musico) : "-")).join(",")}|${tomasCancion.map((t) => `${t.id}:${vozDe(t)}:${t.musico ? claveMusico(t.musico) : (t.proyecto?.autor ?? "")}`).join(",")}`
+      : null;
+  useEffect(() => {
+    if (claveReparto) repartir.current();
+  }, [claveReparto]);
   // La videollamada: es del equipo (va por su canal)
   const llamada = useLlamada({
     pid: pidEquipo,
@@ -2813,9 +2916,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       lista: tomasCancion,
       tope: MAX_TOMAS_CANCION,
       voces: vocesTodas,
-      vozRec,
+      vozRec: vozRecAhora,
       canales: canalesVoces,
       onVozRec: elegirVozRec,
+      musico: musicoMesa,
       grabar: grabarToma,
       sinGrabar: terminado ? "Equipo terminado: ya no se graba" : undefined,
       elegir: (idToma: string) => sonarToma(idToma, true),
@@ -2975,8 +3079,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         marcaVale={marcaVale}
         onMarca={pulsarMarca}
         voces={vocesTodas}
-        vozRec={vozRec}
-        onVozRec={elegirVozRec}
+        vozRec={vozRecAhora}
+        onVozRec={elegirVozRecAqui}
+        vozMia={miMusico ? vozMia : undefined}
         onVoz={cambiarVoz}
         onBorrarVoz={borrarVoz}
         onBorrarPista={(id) => borrarPista(id as Pista)}

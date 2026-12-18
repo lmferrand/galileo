@@ -3,7 +3,7 @@
 // volver a abrirla (o en el repertorio de un concierto), suena como la dejaste.
 
 import { limpiarLetra, type LineaLetra } from "./letra";
-import { MAX_VOCES } from "./tipos";
+import { MAX_VOCES, type MusicoToma } from "./tipos";
 
 export interface Marca {
   /** Segundo de la canción */
@@ -30,6 +30,8 @@ export interface ClickCancion {
 /** Una voz de la canción (Voz 1 a Voz 4): sus tomas suenan con su volumen, a su lado, o calladas */
 export interface VozCancion {
   nombre: string;
+  /** En una canción de equipo: de quién es esta pista y con qué instrumento graba en ella (lib/pistas/musicos) */
+  musico?: MusicoToma;
   /** De 0 a 1,5 (1 = como se grabó) */
   volumen: number;
   /** De −1 (izquierda) a 1 (derecha) */
@@ -105,16 +107,27 @@ export function leerAjustesCancion(id: string, n: number): AjustesCancion {
   }
 }
 
+const INSTRUMENTOS = ["voz", "acustica", "electrica", "bajo", "piano", "bateria", "otro"];
+/** El dueño de una pista o una toma, revisado (de lo guardado o de lo que llega de otro aparato) */
+export function musicoLimpio(x: unknown): MusicoToma | undefined {
+  if (!x || typeof x !== "object") return undefined;
+  const o = x as Record<string, unknown>;
+  if (typeof o.uid !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(o.uid) || typeof o.instrumento !== "string" || !INSTRUMENTOS.includes(o.instrumento)) return undefined;
+  return { uid: o.uid, nombre: typeof o.nombre === "string" ? o.nombre.slice(0, 60) : "", instrumento: o.instrumento as MusicoToma["instrumento"] };
+}
+
 function leerVoces(v: unknown, rec: unknown): { voces: VozCancion[]; vozRec: number } {
   const lista = Array.isArray(v) ? v.slice(0, MAX_VOCES) : [];
   const voces = lista.map((x, i) => {
     const o = (x && typeof x === "object" ? x : {}) as Partial<VozCancion>;
     const numero = (n: unknown, min: number, max: number, def: number) => (typeof n === "number" && Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def);
+    const m = musicoLimpio(o.musico);
     return {
-      nombre: typeof o.nombre === "string" && o.nombre.trim() ? o.nombre.slice(0, 20) : `Voz ${i + 1}`,
+      nombre: typeof o.nombre === "string" && o.nombre.trim() ? o.nombre.slice(0, 30) : `Voz ${i + 1}`,
       volumen: numero(o.volumen, 0, 1.5, 1),
       pan: numero(o.pan, -1, 1, 0),
       silencio: o.silencio === true,
+      ...(m ? { musico: m } : {}),
     };
   });
   if (!voces.length) voces.push(vozNueva(0));

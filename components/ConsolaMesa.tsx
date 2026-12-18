@@ -19,7 +19,8 @@ import AyudaMesa from "./AyudaMesa";
 import GrabadoraMesa, { ALTO_CINTA, anguloVu, VU_REPOSO, VUS, ZONA_CINTA, ZONA_SELECTOR } from "./GrabadoraMesa";
 import type { CancionesPlaca } from "./PlacaCanciones";
 import VersionesMezcla, { type MezclasMesa, type ParAB } from "./VersionesMezcla";
-import type { Cancion, TomaCancion } from "@/lib/pistas/tipos";
+import type { Cancion, InstrumentoPista, TomaCancion } from "@/lib/pistas/tipos";
+import { datosInstrumento, INSTRUMENTOS_PISTA } from "@/lib/pistas/musicos";
 import { type Transporte } from "./TransporteMesa";
 import {
   AJUSTES_INICIALES,
@@ -76,6 +77,18 @@ export interface TomasDeCancion {
   canales: number[];
   /** Grabar en esa voz (si es la siguiente a la última, se añade) */
   onVozRec: (i: number) => void;
+  /**
+   * En una canción de equipo: cada músico graba en SU pista («Marta · Bajo», lib/pistas/musicos), que
+   * sale sola la primera vez que graba con ese instrumento. Aquí se elige con qué grabas.
+   */
+  musico?: {
+    instrumento: InstrumentoPista;
+    onInstrumento: (i: InstrumentoPista) => void;
+    /** El nombre de tu pista con ese instrumento («Marta · Bajo») y cuántas tomas tiene (−1: aún no existe) */
+    pista: (i: InstrumentoPista) => { nombre: string; tomas: number };
+    /** No caben más pistas (8): con un instrumento nuevo no se puede grabar */
+    llena: boolean;
+  };
   /** Las partes marcadas de la canción (para nombrar los grupos de tomas) */
   partes: Marca[];
   /** Guarda con la canción una toma grabada con ella (`capa`: suena con las demás aunque sea de la misma parte; `grupo`: a ese, sin mirar) */
@@ -1235,7 +1248,11 @@ export default function ConsolaMesa({
         </button>
       )}
       <span className="toma-dur">
-        {t.proyecto && <span className={`toma-de${t.proyecto.autor === tc.proyecto?.yo ? " tuya" : ""}`}>{t.proyecto.autor === tc.proyecto?.yo ? "Compartida" : `de ${t.proyecto.autorNombre}`}</span>}
+        {t.musico && t.musico.uid !== tc.proyecto?.yo ? (
+          <span className="toma-de">de {t.musico.nombre.split(" ")[0] || "otro músico"}</span>
+        ) : (
+          t.proyecto && <span className={`toma-de${t.proyecto.autor === tc.proyecto?.yo ? " tuya" : ""}`}>{t.proyecto.autor === tc.proyecto?.yo ? "Compartida" : `de ${t.proyecto.autorNombre}`}</span>
+        )}
         desde {formatoTiempo(t.desde / FRECUENCIA)} · dura {formatoTiempo(t.frames / FRECUENCIA)}
       </span>
       <span className="toma-botones">
@@ -1918,8 +1935,10 @@ export default function ConsolaMesa({
       : null,
     voz: pistas
       ? {
-          texto: `V${pistas.tomas.vozRec + 1}`,
-          nombre: pistas.tomas.voces[pistas.tomas.vozRec]?.nombre || `Voz ${pistas.tomas.vozRec + 1}`,
+          texto: pistas.tomas.musico ? datosInstrumento(pistas.tomas.musico.instrumento).corto : `V${pistas.tomas.vozRec + 1}`,
+          nombre: pistas.tomas.musico
+            ? pistas.tomas.musico.pista(pistas.tomas.musico.instrumento).nombre
+            : pistas.tomas.voces[pistas.tomas.vozRec]?.nombre || `Voz ${pistas.tomas.vozRec + 1}`,
           libre: !grabando && cuenta === null,
           onAbrir: () => setVerVoces(true),
         }
@@ -2332,7 +2351,56 @@ export default function ConsolaMesa({
         </div>
       )}
 
-      {verVoces && pistas && (
+      {verVoces && pistas?.tomas.musico && (
+        <div className="hoja-fondo" onClick={() => setVerVoces(false)}>
+          <div className="hoja" role="dialog" aria-modal="true" aria-label="Qué grabas" onClick={(e) => e.stopPropagation()}>
+            <div className="hoja-asa" aria-hidden="true" />
+            <header className="hoja-cabecera">
+              <h2>¿Qué grabas?</h2>
+              <button type="button" className="boton-texto" onClick={() => setVerVoces(false)}>
+                Listo
+              </button>
+            </header>
+            <div className="hoja-cuerpo modo-hoja">
+              {INSTRUMENTOS_PISTA.map((ins) => {
+                const m = pistas.tomas.musico!;
+                const tuya = m.pista(ins.id);
+                const elegido = m.instrumento === ins.id;
+                const nueva = tuya.tomas < 0;
+                return (
+                  <button
+                    key={ins.id}
+                    type="button"
+                    className="modo-opcion voz-opcion"
+                    aria-pressed={elegido}
+                    disabled={nueva && m.llena}
+                    onClick={() => {
+                      m.onInstrumento(ins.id);
+                      setVerVoces(false);
+                      leer("REC", `Grabas en ${tuya.nombre}`);
+                    }}
+                  >
+                    <strong>
+                      <span className="voz-punto" aria-hidden="true" />
+                      {ins.nombre}
+                    </strong>
+                    <span>
+                      {nueva ? (m.llena ? "Ya hay 8 pistas en la canción" : `Se crea «${tuya.nombre}» al grabar`) : `«${tuya.nombre}» · ${tuya.tomas === 1 ? "1 toma" : `${tuya.tomas} tomas`}`}
+                      {elegido ? " · REC graba aquí" : ""}
+                    </span>
+                  </button>
+                );
+              })}
+              <p className="toma-ayuda">
+                En un equipo, cada uno graba en su pista, con su nombre y su instrumento: lo tuyo nunca se mezcla con lo de los demás. Cada pista tiene sus tomas, sus carpetas y su «Lo mejor», y la ven
+                y la oyen todos.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {verVoces && pistas && !pistas.tomas.musico && (
         <div className="hoja-fondo" onClick={() => setVerVoces(false)}>
           <div className="hoja" role="dialog" aria-modal="true" aria-label="En qué voz grabas" onClick={(e) => e.stopPropagation()}>
             <div className="hoja-asa" aria-hidden="true" />

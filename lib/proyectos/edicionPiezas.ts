@@ -14,7 +14,7 @@
 // contado dentro de un sonido (cortes, notas del afinador) no se toca: el sonido llega clavado.
 
 import { limpiarAutomatizacion, type Automatizacion } from "@/lib/pistas/automatizacion";
-import type { Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
+import { musicoLimpio, type Marca, type VozCancion } from "@/lib/pistas/ajustesCancion";
 import { limpiarLetra, type LineaLetra } from "@/lib/pistas/letra";
 import { FRECUENCIA, MAX_VOCES, PISTAS, type ClipPista, type Pista, type RecetaAfinar, type TomaCancion } from "@/lib/pistas/tipos";
 
@@ -143,6 +143,7 @@ export function tomaAComun(t: TomaCancion, d: number): Record<string, unknown> {
     grupo: t.grupo,
     aparte: t.aparte ? true : undefined,
     voz: t.voz,
+    musico: t.musico ? { ...t.musico } : undefined,
     proyecto: t.proyecto ? { id: t.proyecto.id, autor: t.proyecto.autor, autorNombre: t.proyecto.autorNombre, creada: t.proyecto.creada } : undefined,
     trozos: t.trozos?.map((z) => ({ toma: z.toma, desde: z.desde - d, hasta: z.hasta - d })),
     igualado: t.igualado,
@@ -198,6 +199,7 @@ export function tomaALocal(x: unknown, d: number): TomaCancion | null {
     grupo: idDe(o.grupo),
     aparte: o.aparte === true ? true : undefined,
     voz: entero(o.voz, 0, MAX_VOCES - 1),
+    musico: musicoLimpio(o.musico),
     proyecto,
     trozos: trozos?.length ? trozos : undefined,
     igualado: typeof o.igualado === "boolean" ? o.igualado : undefined,
@@ -318,13 +320,15 @@ export function autoALocal(x: unknown, d: number): Automatizacion {
   return limpiarAutomatizacion(corrida);
 }
 
-export const vocesAComun = (v: VozCancion[]) => v.map((x) => ({ nombre: x.nombre, volumen: x.volumen, pan: x.pan, silencio: !!x.silencio }));
+export const vocesAComun = (v: VozCancion[]) =>
+  v.map((x) => sinHuecos({ nombre: x.nombre, volumen: x.volumen, pan: x.pan, silencio: !!x.silencio, musico: x.musico ? { ...x.musico } : undefined }));
 export function vocesALocal(x: unknown): VozCancion[] | null {
   if (!Array.isArray(x) || !x.length) return null;
   const v = x.slice(0, MAX_VOCES).flatMap((y, i) => {
     if (!y || typeof y !== "object") return [];
     const o = y as Record<string, unknown>;
-    return [{ nombre: texto(o.nombre, 30)?.trim() || `Voz ${i + 1}`, volumen: numero(o.volumen, 0, 1.5) ?? 1, pan: numero(o.pan, -1, 1) ?? 0, silencio: o.silencio === true }];
+    const m = musicoLimpio(o.musico);
+    return [{ nombre: texto(o.nombre, 30)?.trim() || `Voz ${i + 1}`, volumen: numero(o.volumen, 0, 1.5) ?? 1, pan: numero(o.pan, -1, 1) ?? 0, silencio: o.silencio === true, ...(m ? { musico: m } : {}) }];
   });
   return v.length ? v : null;
 }

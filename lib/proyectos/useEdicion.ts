@@ -7,7 +7,7 @@
 // Lo de antes de compartir (tomas grabadas solo en este aparato) se comparte al entrar, pero pierde
 // siempre frente a lo que alguien haya tocado ya en el proyecto.
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import type { Automatizacion } from "@/lib/pistas/automatizacion";
 import type { LineaLetra } from "@/lib/pistas/letra";
@@ -156,6 +156,8 @@ const visto = (s: number) => {
 
 export function useEdicion(o: Opciones) {
   const op = useRef(o);
+  /** Ya ha leído lo que hay en el proyecto (la canción con lo de todos): la canción en la que está */
+  const [alDia, setAlDia] = useState<string | null>(null);
   useEffect(() => {
     op.current = o;
   });
@@ -586,6 +588,7 @@ export function useEdicion(o: Opciones) {
       s.iniciada = true;
       guardarSellos();
       await ponerseAlDia();
+      if (s.vivo) setAlDia(`${pid}|${cancionId}`);
       // (lo que se cambió mientras tanto, y otra lectura al rato: los que ya estaban guardan al verte entrar)
       void op.current.enCola(revisar).catch(() => undefined);
       if (s.vivo) s.relojes.leer = setTimeout(() => void ponerseAlDia(), 3500);
@@ -628,6 +631,8 @@ export function useEdicion(o: Opciones) {
   }, [enviarYa, guardarYa]);
 
   return {
+    /** Ya tiene lo de todos (se ha leído el proyecto al entrar en la canción) */
+    alDia: !!o.pid && alDia === `${o.pid}|${o.cancionId}`,
     /** Algo ha cambiado en la canción de este aparato (llamarlo tras cada pintada en que cambie) */
     cambio: useCallback(() => {
       if (est.current?.iniciada) void op.current.enCola(revisar).catch(() => undefined);

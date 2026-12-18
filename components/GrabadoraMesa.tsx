@@ -282,7 +282,7 @@ export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, 
   ) : null;
   // La voz en que graba REC: un micro con su número debajo (V1 a V4)
   const teclaVoz: ReactNode = voz ? (
-    <button type="button" className="tecla pc-tecla gm-tecla-voz" onClick={voz.onAbrir} disabled={!voz.libre} aria-label={`Grabas en ${voz.nombre}: toca para elegir otra voz`}>
+    <button type="button" className="tecla pc-tecla gm-tecla-voz" onClick={voz.onAbrir} disabled={!voz.libre} aria-label={`Grabas en ${voz.nombre}: toca para elegir dónde grabas`}>
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <rect x="9" y="2.5" width="6" height="11" rx="3" />
         <path d="M5.5 11a6.5 6.5 0 0 0 13 0" />

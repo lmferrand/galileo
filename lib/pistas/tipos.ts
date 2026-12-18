@@ -43,6 +43,8 @@ export interface TomaCancion extends Fundidos {
   aparte?: boolean;
   /** En qué voz se grabó (0 = Voz 1, hasta MAX_VOCES): cada voz tiene sus tomas y sus carpetas; sin el dato, la Voz 1 */
   voz?: number;
+  /** En una canción de equipo: quién la grabó y con qué (va en su pista: lib/pistas/musicos) */
+  musico?: MusicoToma;
   /** Compartida en el proyecto de la canción (tuya) o llegada de otro músico (lib/proyectos/tomas) */
   proyecto?: { id: string; autor: string; autorNombre: string; creada: number };
   /** «Lo mejor» de su carpeta: hecha con estos trozos de las demás tomas (lib/pistas/comp) */
@@ -155,8 +157,17 @@ export interface Trozo {
 export const MAX_TOMAS_GUARDADAS = 40;
 /** Las tomas de la misma parte van juntas: el grupo de una (las de antes no tenían, cada una el suyo) */
 export const grupoDeToma = (t: TomaCancion) => t.grupo ?? t.id;
-/** Cuántas voces puede tener una canción (Voz 1 a Voz 4): cada una con sus tomas, como varias pistas de voz */
-export const MAX_VOCES = 4;
+/** Cuántas voces puede tener una canción (Voz 1 a Voz 8): cada una con sus tomas, como varias pistas de voz (en un equipo, la de cada músico) */
+export const MAX_VOCES = 8;
+
+/** El instrumento de la pista de un músico («otro»: no se sabe, una toma de antes compartida a mano) */
+export type InstrumentoPista = "voz" | "acustica" | "electrica" | "bajo" | "piano" | "bateria" | "otro";
+/** De quién es una pista o una toma en una canción de equipo */
+export interface MusicoToma {
+  uid: string;
+  nombre: string;
+  instrumento: InstrumentoPista;
+}
 /** La voz de una toma (0 = Voz 1) */
 export const vozDe = (t: Pick<TomaCancion, "voz">) => (typeof t.voz === "number" && t.voz >= 0 && t.voz < MAX_VOCES ? Math.floor(t.voz) : 0);
 

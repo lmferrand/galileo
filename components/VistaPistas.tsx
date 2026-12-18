@@ -183,6 +183,8 @@ interface Props {
   vozRec: number;
   /** Grabar en esa voz (si es la siguiente a la última, se añade) */
   onVozRec: (i: number) => void;
+  /** En una canción de equipo: si esa pista es tuya (solo grabas en las tuyas; las de cada uno salen solas al grabar) */
+  vozMia?: (i: number) => boolean;
   onVoz: (i: number, cambio: Partial<VozCancion>) => void;
   /** Borrar una voz con sus tomas (las de debajo suben; la única se queda vacía); se puede deshacer; el motivo si no se puede */
   onBorrarVoz: (i: number) => Promise<string | null>;
@@ -242,7 +244,7 @@ const COLOR_TIPO: Record<TipoPista, string> = {
   resto: "#3f8f96",
   cinta: "#c0703a",
 };
-const COLOR_VOZ = ["#5a86c4", "#3d9a8b", "#c56b3c", "#b0607e"];
+const COLOR_VOZ = ["#5a86c4", "#3d9a8b", "#c56b3c", "#b0607e", "#8a7a3a", "#6b62b8", "#4f8f4a", "#a5533f"];
 const colorVoz = (v: number) => COLOR_VOZ[v % COLOR_VOZ.length];
 
 /** Qué es una pista: por su nombre si es tuya (el del archivo) y, si no, por la pista de la que sale */
@@ -257,6 +259,10 @@ function tipoDePista(id: string, nombre: string): TipoPista {
   if (propio && propio.nombre === nombre) return id as TipoPista;
   return "cinta";
 }
+
+/** El icono de una voz: en un equipo, el del instrumento de su músico (lib/pistas/musicos) */
+const ICONO_INSTRUMENTO: Record<string, TipoPista> = { voz: "voz", acustica: "guitarra", electrica: "guitarra", bajo: "bajo", piano: "piano", bateria: "bateria", otro: "cinta" };
+const iconoDeVoz = (v: VozCancion | undefined): TipoPista => (v?.musico ? (ICONO_INSTRUMENTO[v.musico.instrumento] ?? "voz") : "voz");
 
 /** El icono de cada clase de pista (dibujado a trazo, como grabado en una placa) */
 function IconoPista({ tipo }: { tipo: TipoPista }) {
@@ -891,6 +897,7 @@ export default function VistaPistas({
   voces,
   vozRec,
   onVozRec,
+  vozMia,
   onVoz,
   onBorrarVoz,
   onBorrarPista,
@@ -4894,11 +4901,12 @@ export default function VistaPistas({
                 >
                   <span className="vp-cab-num">{pistas.length + f.voz + 1}</span>
                   <span className="vp-cab-icono">
-                    <IconoPista tipo="voz" />
+                    <IconoPista tipo={iconoDeVoz(voces[f.voz])} />
                   </span>
                   <button
                     type="button"
                     className="vp-cab-nombre vp-cab-boton"
+                    title={nombreVoz(f.voz)}
                     onClick={() => {
                       elegirVoz(f.voz);
                       elegirCanal({ k: "voz", v: f.voz });
@@ -4922,6 +4930,7 @@ export default function VistaPistas({
                     <button
                       type="button"
                       className="vp-ms r"
+                      hidden={vozMia ? !vozMia(f.voz) : undefined}
                       aria-pressed={vozRec === f.voz}
                       onClick={() => {
                         onVozRec(f.voz);
@@ -4942,7 +4951,7 @@ export default function VistaPistas({
                 </div>
               ),
             )}
-            {voces.length < MAX_VOCES && (
+            {voces.length < MAX_VOCES && !vozMia && (
               <div className="vp-anadir-hueco">
                 <button
                   type="button"
@@ -5535,7 +5544,7 @@ export default function VistaPistas({
               {vozRec === vozSel ? " · REC graba aquí" : ""}
             </p>
             <div className="vp-pie-botones">
-              {vozRec !== vozSel && (
+              {vozRec !== vozSel && (!vozMia || vozMia(vozSel)) && (
                 <button type="button" className="boton-principal" onClick={() => onVozRec(vozSel)}>
                   ● Grabar en esta voz
                 </button>

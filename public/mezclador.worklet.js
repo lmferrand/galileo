@@ -143,8 +143,11 @@ function conBucle(c, largo) {
 }
 const MASCARA = FIFO - 1;
 
-/** La voz de una toma (0 a 3; sin dato, la 1.ª) */
-const voz = (v) => (typeof v === "number" && v >= 0 && v < 4 ? v | 0 : 0);
+/** Cuántas voces (lib/pistas/tipos, MAX_VOCES): en un equipo, la pista de cada músico */
+const VOCES = 8;
+const UNA_POR_VOZ = Array.from({ length: VOCES }, (_, i) => i);
+/** La voz de una toma (0 a VOCES − 1; sin dato, la 1.ª) */
+const voz = (v) => (typeof v === "number" && v >= 0 && v < VOCES ? v | 0 : 0);
 
 const VENTANA = new Float32Array(N);
 for (let i = 0; i < N; i++) VENTANA[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
@@ -162,10 +165,10 @@ class MezcladorPistas extends AudioWorkletProcessor {
     this.salidaTomas = conTomas && NS > 1 ? NS - 1 : -1;
     this.tomas = []; // { id, datos, frames, desde, g, gObjetivo, v, inicio, largo, fe, fs, ce, cs, encima }
     this.juntos = false; // donde dos trozos de una fila se pisan: false, suena el de encima; true, se suman
-    // Las voces (Voz 1 a 4): cada toma suena con el volumen y el lado de la suya
-    this.voces = [0, 1, 2, 3].map(() => ({ l: 1, r: 1, lObjetivo: 1, rObjetivo: 1 }));
+    // Las voces (Voz 1 a 8): cada toma suena con el volumen y el lado de la suya
+    this.voces = UNA_POR_VOZ.map(() => ({ l: 1, r: 1, lObjetivo: 1, rObjetivo: 1 }));
     // El canal (la salida de una pista libre) por el que va cada voz, con sus efectos; −1: con las demás tomas
-    this.canalVoz = [-1, -1, -1, -1];
+    this.canalVoz = UNA_POR_VOZ.map(() => -1);
     this.segFifo = new Float32Array(FIFO); // el segundo de la canción de cada muestra que sale
     this.click = { activo: false, golpes: new Float64Array(0), uno: 0, compas: 4 };
     this.golpe = null; // cuántos golpes de la lista han pasado ya
@@ -203,10 +206,10 @@ class MezcladorPistas extends AudioWorkletProcessor {
     this.trozoR = varias(N);
     // La automatización de volumen de cada fila (pistas) y de cada voz: null, sin puntos
     this.autoFila = [];
-    this.autoVoz = [null, null, null, null];
+    this.autoVoz = UNA_POR_VOZ.map(() => null);
     this.envFila = new Float32Array(N);
-    this.envVoz = [0, 1, 2, 3].map(() => new Float32Array(N));
-    this.hayEnvVoz = [false, false, false, false];
+    this.envVoz = UNA_POR_VOZ.map(() => new Float32Array(N));
+    this.hayEnvVoz = UNA_POR_VOZ.map(() => false);
     this.ref = new Float32Array(HS);
     this.region = new Float32Array(2 * DELTA + HS + 2 * DEC);
     this.bloques = 0;
@@ -251,7 +254,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
         break;
       case "voces":
         // Cuánto suena cada voz (g) y a qué lado (p, de −1 a 1)
-        (m.lista || []).slice(0, 4).forEach((x, i) => {
+        (m.lista || []).slice(0, VOCES).forEach((x, i) => {
           const g = Math.max(0, Number(x.g) || 0);
           const p = Math.max(-1, Math.min(1, Number(x.p) || 0));
           this.voces[i].lObjetivo = g * (p > 0 ? 1 - p : 1);
@@ -260,7 +263,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
         break;
       case "canales-voces":
         // Cada voz por el canal de una pista libre (−1: junto a las demás tomas)
-        for (let v = 0; v < 4; v++) {
+        for (let v = 0; v < VOCES; v++) {
           const c = (m.lista || [])[v];
           this.canalVoz[v] = typeof c === "number" && c >= 0 && c < this.ns && c !== this.salidaTomas ? c | 0 : -1;
         }
@@ -338,7 +341,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
       case "auto":
         // La automatización de volumen: la de cada fila de pistas y la de cada voz
         this.autoFila = Array.isArray(m.filas) ? m.filas.map(limpiarAuto) : [];
-        this.autoVoz = [0, 1, 2, 3].map((v) => (Array.isArray(m.voces) ? limpiarAuto(m.voces[v]) : null));
+        this.autoVoz = UNA_POR_VOZ.map((v) => (Array.isArray(m.voces) ? limpiarAuto(m.voces[v]) : null));
         break;
       case "unidas":
         this.baseUnidas = m.base | 0;
@@ -510,7 +513,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
     const r = this.r;
     const F = this.frames;
     // (la automatización de cada voz en este trozo, para sus tomas)
-    for (let v = 0; v < 4; v++) {
+    for (let v = 0; v < VOCES; v++) {
       const a = this.autoVoz[v];
       this.hayEnvVoz[v] = !!a;
       if (a) this.llenarAuto(a, n0, cuantos, this.envVoz[v]);
