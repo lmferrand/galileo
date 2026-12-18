@@ -67,12 +67,19 @@ export const MAX_CANCIONES_EQUIPO = 40;
  * alguien se va (`sal`), para que quien ya no es del proyecto deje de oírlo.
  */
 export function canalDe(p: Proyecto): string {
+  return secretoDe(`${p.id}:${p.sal ?? ""}`);
+}
+/**
+ * El canal del EQUIPO entero (quién está en qué canción y las señales de la videollamada, que es del
+ * equipo y no se corta al pasar de una canción a otra): otro secreto, que cambia igual con `sal`.
+ */
+export function canalDelEquipo(equipo: Proyecto): string {
+  return secretoDe(`equipo:${equipo.id}:${equipo.sal ?? ""}`);
+}
+function secretoDe(texto: string): string {
   const clave = process.env.GALILEO_CANAL_SECRETO || process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!clave) throw new Error("Falta la clave del servidor.");
-  return createHmac("sha256", `galileo-canal:${clave}`)
-    .update(`${p.id}:${p.sal ?? ""}`)
-    .digest("hex")
-    .slice(0, 40);
+  return createHmac("sha256", `galileo-canal:${clave}`).update(texto).digest("hex").slice(0, 40);
 }
 export type Rol = "dueno" | "musico";
 export interface Miembro {

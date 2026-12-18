@@ -14,6 +14,7 @@ import {
   borrarLaCancion,
   caducada,
   canalDeCancion,
+  canalDelEquipo,
   cancionesDelEquipo,
   equipoDe,
   MAX_CANCIONES_EQUIPO,
@@ -202,6 +203,7 @@ async function ver(uid: string, c: Cuerpo) {
     miembros: miembros.sort((a, b) => a.desde - b.desde),
     invitaciones,
     canal: await canalDeCancion(proyecto, equipo),
+    canalEquipo: canalDelEquipo(equipo),
   });
 }
 

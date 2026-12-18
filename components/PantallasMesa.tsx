@@ -5,6 +5,7 @@
 // su inicial con su color. Se entra solo en la llamada, sin cámara ni micro (lo pone Reproduccion);
 // debajo, «Cámara» y «Micro» para encender lo tuyo. Tocar una pantalla la agranda.
 // Los vídeos van callados: el sonido de la llamada lo pone AudiosLlamada.
+// La llamada es del equipo: salen también los que están en otra de sus canciones («En «…»»).
 
 import { useEffect, useState, type CSSProperties } from "react";
 import { colorDe, iniciales } from "@/lib/proyectos/sala";
@@ -83,10 +84,15 @@ export default function PantallasMesa({ sala }: { sala: VistaSala }) {
     localStorage.setItem(CLAVE_OCULTA, o ? "1" : "0");
   };
 
-  // Los de la sesión que no se ven en una pantalla: fuera de la llamada (en el reproductor, o que han
+  // Los del equipo que no se ven en una pantalla: fuera de la llamada (en el reproductor, o que han
   // colgado) o, si el que ha colgado eres tú, todos
   const enLlamada = new Set(l.ventanas.map((v) => v.uid));
-  const fuera = sala.gente.filter((p) => !p.yo && !enLlamada.has(p.uid) && (!l.dentro || !p.llamada));
+  const eq = sala.equipo;
+  const fuera = (eq?.gente ?? sala.gente).filter((p) => !p.yo && !enLlamada.has(p.uid) && (!l.dentro || !p.llamada));
+  /** La canción del equipo en la que está otro, si no es esta */
+  const otraCancion = (pid: string | null | undefined) =>
+    eq && pid && pid !== eq.actual ? (eq.canciones.find((c) => c.id === pid)?.cancion.nombre ?? "otra canción") : null;
+  const otraDe = (aparato: string) => otraCancion(eq?.aparatos.find((a) => a.aparato === aparato)?.cancion);
   const verGrande = l.ventanas.find((v) => v.aparato === grande) ?? null;
   const estilo = { "--pm-ancho": `${sitio.ancho}px`, "--pm-alto": `${sitio.alto}px` } as CSSProperties;
 
@@ -97,7 +103,7 @@ export default function PantallasMesa({ sala }: { sala: VistaSala }) {
           <ul className="pm-pantallas">
             {l.ventanas.map((v) => (
               <li key={v.aparato}>
-                <Pantalla v={v} onToque={() => setGrande(v.aparato)} />
+                <Pantalla v={v} otra={v.yo ? null : otraDe(v.aparato)} onToque={() => setGrande(v.aparato)} />
               </li>
             ))}
             {fuera.map((p) => (
@@ -107,7 +113,7 @@ export default function PantallasMesa({ sala }: { sala: VistaSala }) {
                     {iniciales(p.nombre)}
                   </span>
                   <span className="pm-nombre">{p.nombre}</span>
-                  <span className="pm-estado">{p.llamada ? "En la llamada" : "Fuera de la llamada"}</span>
+                  <span className="pm-estado">{otraCancion(p.cancion) ? `En «${otraCancion(p.cancion)}»` : p.llamada ? "En la llamada" : "Fuera de la llamada"}</span>
                 </div>
               </li>
             ))}
@@ -199,7 +205,7 @@ export default function PantallasMesa({ sala }: { sala: VistaSala }) {
 
       {verGrande && (
         <div className="pm-grande" role="dialog" aria-label={`${verGrande.yo ? "Tu cámara" : verGrande.nombre}, en grande`} onClick={() => setGrande(null)}>
-          <Pantalla v={verGrande} grande onToque={() => setGrande(null)} />
+          <Pantalla v={verGrande} otra={verGrande.yo ? null : otraDe(verGrande.aparato)} grande onToque={() => setGrande(null)} />
           <p className="pm-grande-pie">Toca para volver</p>
         </div>
       )}
@@ -207,7 +213,7 @@ export default function PantallasMesa({ sala }: { sala: VistaSala }) {
   );
 }
 
-function Pantalla({ v, grande = false, onToque }: { v: Ventana; grande?: boolean; onToque: () => void }) {
+function Pantalla({ v, otra = null, grande = false, onToque }: { v: Ventana; otra?: string | null; grande?: boolean; onToque: () => void }) {
   const conVideo = !!v.stream && v.cam && v.stream.getVideoTracks().length > 0;
   const nombre = v.yo ? "Tú" : v.nombre;
   return (
@@ -218,7 +224,7 @@ function Pantalla({ v, grande = false, onToque }: { v: Ventana; grande?: boolean
         e.stopPropagation();
         onToque();
       }}
-      aria-label={`${nombre}${v.cam ? "" : ", sin cámara"}${v.mic ? "" : ", sin micro"}${v.grabando ? ", grabando" : ""}. ${grande ? "Volver" : "Ver en grande"}`}
+      aria-label={`${nombre}${otra ? `, en «${otra}»` : ""}${v.cam ? "" : ", sin cámara"}${v.mic ? "" : ", sin micro"}${v.grabando ? ", grabando" : ""}. ${grande ? "Volver" : "Ver en grande"}`}
     >
       {/* (callado: el sonido lo pone AudiosLlamada; otra vez al llegar la cámara) */}
       {conVideo && (
@@ -247,10 +253,16 @@ function Pantalla({ v, grande = false, onToque }: { v: Ventana; grande?: boolean
           REC
         </span>
       )}
-      {!v.yo && v.estado !== "bien" && (
+      {!v.yo && v.estado !== "bien" ? (
         <span className="pm-estado" aria-hidden="true">
           {v.estado === "fallo" ? "Sin conexión" : "Conectando…"}
         </span>
+      ) : (
+        otra && (
+          <span className="pm-estado pm-otra" aria-hidden="true">
+            En «{otra}»
+          </span>
+        )
       )}
     </button>
   );

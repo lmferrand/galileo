@@ -99,7 +99,19 @@ import AudiosLlamada from "./AudiosLlamada";
 import RatonesLlamada from "./RatonesLlamada";
 import PanelProyecto, { type VistaProyecto } from "./PanelProyecto";
 import { useCosasProyecto } from "@/lib/proyectos/cosas";
-import { guardarMezclaProyecto, leerMezclaProyecto, proponer, quitarDelProyecto, subirPartitura, type CosasProyecto, type TipoCosa } from "@/lib/proyectos/cliente";
+import {
+  bajarBase,
+  guardarMezclaProyecto,
+  idLocal,
+  leerMezclaProyecto,
+  proponer,
+  quitarDelProyecto,
+  subirPartitura,
+  verProyecto,
+  type CosasProyecto,
+  type Proyecto as ProyectoEquipo,
+  type TipoCosa,
+} from "@/lib/proyectos/cliente";
 import { bajarToma, compartirToma } from "@/lib/proyectos/tomas";
 import { useLlamada } from "@/lib/proyectos/llamada";
 
@@ -1873,6 +1885,26 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // Las propuestas, las partituras y las tomas del proyecto
   const { cosas: cosasProyecto, error: errorCosas, recargar: recargarCosas } = useCosasProyecto(pidSala);
   const sala = useSala(pidSala);
+  // El equipo de la canción: su canal (quién está en qué canción y la videollamada, que no se corta al
+  // pasar a otra canción del equipo desde la Mesa) y sus canciones. Mientras se abre otra canción se
+  // queda el de antes: si es del mismo equipo, nada cambia.
+  const proyectoCancion = conSala ? (cancion.proyecto ?? null) : null;
+  const [equipoCancion, setEquipoCancion] = useState<{ id: string; nombre: string; canciones: ProyectoEquipo[] } | null>(null);
+  useEffect(() => {
+    if (!proyectoCancion) return;
+    let vivo = true;
+    verProyecto(proyectoCancion)
+      .then((v) => {
+        const e = v.equipo ?? v.proyecto;
+        if (vivo) setEquipoCancion({ id: e.id, nombre: e.nombre, canciones: v.canciones ?? [v.proyecto] });
+      })
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, [proyectoCancion]);
+  const pidEquipo = proyectoCancion ? (equipoCancion?.id ?? null) : null;
+  const salaEquipo = useSala(pidEquipo, { equipo: true, cancion: proyectoCancion });
   const escucharSala = sala.escuchar;
   useEffect(() => {
     escucharSala(recibirDeSala);
@@ -2025,32 +2057,38 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     editPrevio.current = ahora;
     avisarCambio();
   }, [tomasCancion, clipsPistas, auto, bloqueadas, quitadas, juntos, voces, marcas, inicio, avisarCambio]);
-  // La videollamada del proyecto (va por la misma sala)
+  // La videollamada: es del equipo (va por su canal)
   const llamada = useLlamada({
-    pid: pidSala,
-    estado: sala.estado,
-    aparatos: sala.aparatos,
-    enviarLlamada: sala.enviarLlamada,
-    escucharLlamada: sala.escucharLlamada,
-    ponerLlamada: sala.ponerLlamada,
+    pid: pidEquipo,
+    estado: salaEquipo.estado,
+    aparatos: salaEquipo.aparatos,
+    enviarLlamada: salaEquipo.enviarLlamada,
+    escucharLlamada: salaEquipo.escucharLlamada,
+    ponerLlamada: salaEquipo.ponerLlamada,
   });
-  // Grabas con REC en la Mesa: lo ven todos; al acabar, el micro de la llamada vuelve si lo perdió
+  // Grabas con REC en la Mesa: lo ven todos (los de la canción y la llamada del equipo); al acabar,
+  // el micro de la llamada vuelve si lo perdió
   const ponerGrabando = sala.ponerGrabando;
+  const ponerGrabandoEquipo = salaEquipo.ponerGrabando;
   const revisarMicro = llamada.revisarMicro;
   const alGrabar = useCallback(
     (si: boolean) => {
       ponerGrabando(si);
+      ponerGrabandoEquipo(si);
       if (!si) revisarMicro();
     },
-    [ponerGrabando, revisarMicro],
+    [ponerGrabando, ponerGrabandoEquipo, revisarMicro],
   );
+  // Los ratones, solo de los que están en esta misma canción
+  const enEstaCancion = new Set(salaEquipo.aparatos.filter((a) => a.cancion === proyectoCancion).map((a) => a.aparato));
+  const ventanasAqui = llamada.ventanas.filter((v) => v.yo || enEstaCancion.has(v.aparato));
   // La Mesa en pantalla (la de aquí o la pestaña «Mesa»): allí se entra solo en la llamada, sin cámara
   // ni micro, salvo que hayas colgado en ella (hasta que salgas de la Mesa)
   const enLaMesa = soloMesa || verMesa;
   const colgasteEnMesa = useRef(false);
   const vistaLlamada: VistaLlamada = {
     ...llamada,
-    enLlamada: sala.gente.filter((p) => p.llamada && !p.yo).map((p) => p.nombre),
+    enLlamada: salaEquipo.gente.filter((p) => p.llamada && !p.yo).map((p) => p.nombre),
     entrar: () => void llamada.entrar(),
     entrarCallado: () => {
       colgasteEnMesa.current = false;
@@ -2062,15 +2100,16 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     },
   };
   const enDirecto = pidSala !== null && sala.estado === "directo";
+  const equipoEnDirecto = pidEquipo !== null && salaEquipo.estado === "directo";
   const entrarLlamada = llamada.entrar;
   useEffect(() => {
     if (!enLaMesa) {
       colgasteEnMesa.current = false;
       return;
     }
-    if (!enDirecto || llamada.dentro || llamada.entrando || colgasteEnMesa.current) return;
+    if (!equipoEnDirecto || llamada.dentro || llamada.entrando || colgasteEnMesa.current) return;
     void entrarLlamada(true);
-  }, [enLaMesa, enDirecto, llamada.dentro, llamada.entrando, entrarLlamada]);
+  }, [enLaMesa, equipoEnDirecto, llamada.dentro, llamada.entrando, entrarLlamada]);
   // El sonido de la llamada (siempre el mismo, vayas donde vayas) y, fuera de la Mesa (o con la vista
   // de pistas encima de ella), las ventanitas
   // (el sonido de la llamada y los ratones de los demás, siempre los mismos mientras se está en ella)
@@ -2078,7 +2117,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     conSala && llamada.dentro ? (
       <>
         <AudiosLlamada ventanas={llamada.ventanas} />
-        <RatonesLlamada ventanas={llamada.ventanas} mandar={llamada.mandarDatos} escuchar={llamada.escucharDatos} />
+        <RatonesLlamada ventanas={ventanasAqui} mandar={llamada.mandarDatos} escuchar={llamada.escucharDatos} />
       </>
     ) : null;
   const ventanitas = conSala && (!enLaMesa || verFilas) && (llamada.dentro || llamada.invitacion) ? <Llamada llamada={vistaLlamada} /> : null;
@@ -2264,10 +2303,29 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   }, [cosasProyecto, cargando, error]);
 
   // (Solo se enseña con `conSala`)
+  // (quién está en la llamada lo dice el canal del equipo)
+  const enLaLlamada = new Set(salaEquipo.gente.filter((p) => p.llamada).map((p) => p.uid));
   const vistaSala: VistaSala = {
     proyecto: vistaProyecto,
     llamada: vistaLlamada,
-    gente: sala.gente,
+    gente: sala.gente.map((p) => ({ ...p, llamada: enLaLlamada.has(p.uid) })),
+    equipo:
+      equipoCancion && pidEquipo
+        ? {
+            nombre: equipoCancion.nombre,
+            canciones: equipoCancion.canciones,
+            gente: salaEquipo.gente,
+            aparatos: salaEquipo.aparatos,
+            actual: proyectoCancion,
+            abrir: async (c, alProgreso) => {
+              if (!onAbrirOtra) return;
+              const ya = canciones?.find((x) => x.id === idLocal(c.id));
+              const nueva = ya ?? (await bajarBase(c, alProgreso, equipoCancion.nombre));
+              if (!ya) onCambiadas?.();
+              onAbrirOtra(nueva);
+            },
+          }
+        : undefined,
     estado: pidSala ? sala.estado : "conectando",
     aviso: avisoSala,
     sinSonido,

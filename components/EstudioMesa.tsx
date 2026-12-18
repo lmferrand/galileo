@@ -17,6 +17,7 @@ import Navegacion from "./Navegacion";
 import SalaProyecto, { type VistaSala } from "./SalaProyecto";
 import PantallasMesa from "./PantallasMesa";
 import PanelProyecto from "./PanelProyecto";
+import CancionesEquipo from "./CancionesEquipo";
 import Hoja from "./Hoja";
 import { colorDe, iniciales } from "@/lib/proyectos/sala";
 import type { Cancion } from "@/lib/pistas/tipos";
@@ -265,7 +266,9 @@ export default function EstudioMesa({
       {sala && <PantallasMesa sala={sala} />}
 
       {sala && (
-        <Hoja abierta={verProyecto} titulo="El proyecto" onCerrar={cerrarProyecto}>
+        <Hoja abierta={verProyecto} titulo={sala.equipo ? "El equipo" : "El proyecto"} onCerrar={cerrarProyecto}>
+          {sala.equipo && sala.equipo.canciones.length > 1 && <CancionesEquipo equipo={sala.equipo} onAbierta={cerrarProyecto} />}
+          {sala.equipo && <p className="ce-titulo">En esta canción</p>}
           <ul className="pp-gente" aria-label="En la sesión ahora">
             {sala.gente.map((p) => (
               <li key={p.uid}>
@@ -294,7 +297,18 @@ function Arriba({ onCerrar, onEstudio, sala, onAbrirSala }: { onCerrar?: () => v
           Salir del estudio
         </button>
       )}
-      {/* La sesión en directo del proyecto: a la derecha (a la izquierda queda «Salir del estudio») */}
+      {/* Las canciones del equipo (cambiar de canción sin salir del estudio) y la sesión en directo:
+          a la derecha (a la izquierda queda «Salir del estudio») */}
+      {sala?.equipo && sala.equipo.canciones.length > 1 && onAbrirSala && (
+        <button type="button" className="estudio-boton estudio-canciones" onClick={onAbrirSala}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 18V6l10-2v12" />
+            <circle cx="6.5" cy="18" r="2.5" />
+            <circle cx="16.5" cy="16" r="2.5" />
+          </svg>
+          Canciones
+        </button>
+      )}
       {sala && <SalaProyecto sala={sala} compacta onAbrir={onAbrirSala} />}
       {onCerrar && (
         <button type="button" className="estudio-boton estudio-cerrar" onClick={onCerrar} aria-label="Cerrar la Mesa">

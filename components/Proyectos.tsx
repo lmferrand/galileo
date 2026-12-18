@@ -10,6 +10,7 @@ import { entrar, nube, salir, sesionActual } from "@/lib/nube/cliente";
 import { subirCancion } from "@/lib/nube/subir";
 import { ID_EJEMPLO } from "@/lib/pistas/ejemplo";
 import { formatoTiempo, type Cancion } from "@/lib/pistas/tipos";
+import { colorDe, iniciales, useGenteEquipo } from "@/lib/proyectos/sala";
 import {
   anadirCancionAlEquipo,
   anularInvitacion,
@@ -38,7 +39,7 @@ interface Props {
 }
 
 type Vista = { tipo: "lista" } | { tipo: "nuevo" } | { tipo: "proyecto"; pid: string };
-type Detalle = { proyecto: Proyecto; equipo?: Proyecto; canciones?: Proyecto[]; miembros: Miembro[]; invitaciones: Invitacion[] };
+type Detalle = { proyecto: Proyecto; equipo?: Proyecto; canciones?: Proyecto[]; miembros: Miembro[]; invitaciones: Invitacion[]; canalEquipo?: string };
 
 const fecha = (t: number) => new Date(t).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
 
@@ -315,6 +316,8 @@ function DeProyecto({
   useEffect(() => {
     void cargar();
   }, [cargar]);
+  // Quién está ahora en el equipo y en qué canción (se escucha su canal, sin entrar uno mismo)
+  const conectados = useGenteEquipo(d?.canalEquipo ?? null);
 
   if (!d) {
     return (
@@ -332,6 +335,9 @@ function DeProyecto({
   const p = d.equipo ?? d.proyecto;
   const lasCanciones = d.canciones ?? (p.sinCancion ? [] : [p]);
   const soyDueno = p.dueno === yo;
+  /** Los que están dentro de cada canción (una vez cada uno, aunque tenga dos aparatos) */
+  const dentroDe = (pid: string) => [...new Map(conectados.filter((a) => a.cancion === pid).map((a) => [a.uid, a])).values()];
+  const conectado = new Set(conectados.map((a) => a.uid));
 
   const abrir = async (c: Proyecto) => {
     setError(null);
@@ -382,6 +388,7 @@ function DeProyecto({
         {lasCanciones.map((c) => {
           const enAparato = canciones.some((x) => x.id === idLocal(c.id));
           const esta = bajando?.pid === c.id;
+          const dentro = dentroDe(c.id);
           return (
             <li key={c.id}>
               <div className="equipo-cancion">
@@ -399,6 +406,15 @@ function DeProyecto({
                         : `${formatoTiempo(c.cancion.duracion)} · ${enAparato ? "en tu aparato" : "se baja al abrirla"}`}
                     </span>
                   </span>
+                  {dentro.length > 0 && (
+                    <span className="ce-caras" aria-label={`Dentro ahora: ${dentro.map((a) => (a.uid === yo ? "tú" : a.nombre)).join(", ")}`}>
+                      {dentro.map((a) => (
+                        <span key={a.uid} className="sala-cara" style={{ background: colorDe(a.uid) }} title={a.uid === yo ? "Tú" : a.nombre} aria-hidden="true">
+                          {iniciales(a.nombre)}
+                        </span>
+                      ))}
+                    </span>
+                  )}
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="m9 6 6 6-6 6" />
                   </svg>
@@ -465,7 +481,10 @@ function DeProyecto({
                 {m.nombre}
                 {m.uid === yo ? " (tú)" : ""}
               </span>
-              <span className="nube-datos">{m.rol === "dueno" ? "Creó el equipo" : `Desde el ${fecha(m.desde)}`}</span>
+              <span className="nube-datos">
+                {m.rol === "dueno" ? "Creó el equipo" : `Desde el ${fecha(m.desde)}`}
+                {conectado.has(m.uid) && <span className="equipo-conectado"> · conectado ahora</span>}
+              </span>
             </span>
           </li>
         ))}

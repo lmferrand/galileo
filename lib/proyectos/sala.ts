@@ -10,6 +10,10 @@
 //
 // El que más tiempo lleva conectado hace de reloj: cuenta cómo va todo al que entra y, mientras suena,
 // cada pocos segundos dice por dónde va (los demás se corrigen solo si se han separado).
+//
+// EQUIPOS: además, cada equipo tiene su canal («equipo:<secreto>», useSala con `equipo`): en su
+// presencia, en qué canción está cada aparato (las caras junto a cada canción) y por él va la
+// videollamada, que es del equipo: no se corta al pasar de una canción a otra desde la Mesa.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
@@ -61,6 +65,8 @@ export interface Persona {
   uid: string;
   nombre: string;
   yo: boolean;
+  /** (canal del equipo) La canción que tiene abierta (su pid) */
+  cancion: string | null;
   /** Está en la videollamada (desde alguno de sus aparatos) */
   llamada: boolean;
   /** Está grabando con REC en la Mesa */
@@ -84,6 +90,8 @@ export interface Aparato {
   yo: boolean;
   llamada: EnLlamada | null;
   grabando: boolean;
+  /** (canal del equipo) La canción que tiene abierta (su pid) */
+  cancion: string | null;
 }
 
 /** Las señales de la videollamada (lib/proyectos/llamada): van por el mismo canal, a un aparato */
@@ -148,6 +156,7 @@ interface Presente {
   desde: number;
   llamada?: EnLlamada;
   grabando?: boolean;
+  cancion?: string;
 }
 
 const AGRUPAR_MS = 120;
@@ -162,7 +171,15 @@ function aparatosDe(estado: Record<string, Presente[]>, miAparato: string): Apar
       return p ? [{ clave, p }] : [];
     })
     .sort((a, b) => a.p.desde - b.p.desde)
-    .map(({ clave, p }) => ({ aparato: clave, uid: p.uid, nombre: p.nombre, yo: clave === miAparato, llamada: p.llamada ?? null, grabando: !!p.grabando }));
+    .map(({ clave, p }) => ({
+      aparato: clave,
+      uid: p.uid,
+      nombre: p.nombre,
+      yo: clave === miAparato,
+      llamada: p.llamada ?? null,
+      grabando: !!p.grabando,
+      cancion: typeof p.cancion === "string" ? p.cancion : null,
+    }));
 }
 
 function genteDe(aparatos: Aparato[], miUid: string): Persona[] {
@@ -172,7 +189,8 @@ function genteDe(aparatos: Aparato[], miUid: string): Persona[] {
     if (ya) {
       ya.llamada ||= !!a.llamada;
       ya.grabando ||= a.grabando;
-    } else vistos.set(a.uid, { uid: a.uid, nombre: a.nombre, yo: a.uid === miUid, llamada: !!a.llamada, grabando: a.grabando });
+      ya.cancion ??= a.cancion;
+    } else vistos.set(a.uid, { uid: a.uid, nombre: a.nombre, yo: a.uid === miUid, llamada: !!a.llamada, grabando: a.grabando, cancion: a.cancion });
   }
   const lista = [...vistos.values()];
   return [...lista.filter((p) => p.yo), ...lista.filter((p) => !p.yo)];
@@ -182,8 +200,10 @@ function genteDe(aparatos: Aparato[], miUid: string): Persona[] {
  * Entra en la sesión del proyecto `pid` (con `null`, fuera). Lo que hacen los demás (nunca lo que
  * manda este mismo aparato) llega a la función que se dé con `escuchar` (desde un efecto, en cada
  * pintada: así está siempre al día), con la sala para responder.
+ * Con `equipo`, en el canal del equipo de `pid` (que entonces es el del equipo), diciendo en qué
+ * `cancion` estás: cambiarla no vuelve a conectar.
  */
-export function useSala(pid: string | null) {
+export function useSala(pid: string | null, { equipo = false, cancion = null }: { equipo?: boolean; cancion?: string | null } = {}) {
   const [estado, setEstado] = useState<{ pid: string; gente: Persona[]; aparatos: Aparato[]; estado: EstadoSala } | null>(null);
   const canal = useRef<RealtimeChannel | null>(null);
   const yo = useRef<{ aparato: string; nombre: string } | null>(null);
@@ -197,13 +217,19 @@ export function useSala(pid: string | null) {
   const escucharLlamada = useCallback((f: (m: MensajeLlamada) => void) => {
     receptorLlamada.current = f;
   }, []);
-  const presencia = useRef<{ yo: Presente | null; llamada: EnLlamada | null; grabando: boolean }>({ yo: null, llamada: null, grabando: false });
+  const presencia = useRef<{ yo: Presente | null; llamada: EnLlamada | null; grabando: boolean; cancion: string | null }>({ yo: null, llamada: null, grabando: false, cancion: null });
   const presentarse = useCallback(() => {
     const ch = canal.current;
-    const { yo: p, llamada, grabando } = presencia.current;
+    const { yo: p, llamada, grabando, cancion: c } = presencia.current;
     if (!ch || !p) return Promise.resolve();
-    return ch.track({ ...p, ...(llamada ? { llamada } : {}), ...(grabando ? { grabando } : {}) }).then(() => undefined);
+    return ch.track({ ...p, ...(llamada ? { llamada } : {}), ...(grabando ? { grabando } : {}), ...(c ? { cancion: c } : {}) }).then(() => undefined);
   }, []);
+  // (canal del equipo) Otra canción: se vuelve a presentar con ella, sin salir del canal
+  useEffect(() => {
+    if (presencia.current.cancion === cancion) return;
+    presencia.current.cancion = cancion;
+    void presentarse().catch(() => undefined);
+  }, [cancion, presentarse]);
   /** Estás grabando con REC (o dejas de grabar): lo ven todos */
   const ponerGrabando = useCallback(
     (si: boolean) => {
@@ -303,7 +329,7 @@ export function useSala(pid: string | null) {
       try {
         const v = await verProyecto(pid);
         nombre = v.miembros.find((m) => m.uid === uid)?.nombre ?? "";
-        secreto = v.canal ?? "";
+        secreto = (equipo ? v.canalEquipo : v.canal) ?? "";
       } catch {
         return poner({ estado: "fallo" });
       }
@@ -314,7 +340,7 @@ export function useSala(pid: string | null) {
       yo.current = { aparato, nombre: nombre || "Alguien" };
       const sala: Sala = { enviar, soyElPrimero, aparato };
       const desde = horaComun();
-      ch = nube().channel(`proyecto:${secreto}`, { config: { presence: { key: aparato }, broadcast: { self: false } } });
+      ch = nube().channel(`${equipo ? "equipo" : "proyecto"}:${secreto}`, { config: { presence: { key: aparato }, broadcast: { self: false } } });
       ch.on("presence", { event: "sync" }, () => {
         if (!ch) return;
         presentes.current = ch.presenceState<Presente>();
@@ -336,7 +362,8 @@ export function useSala(pid: string | null) {
           canal.current = ch;
           poner({ estado: "directo" });
           presencia.current.yo = { uid, nombre: yo.current?.nombre ?? "", desde };
-          void presentarse().then(() => enviar({ tipo: "hola" }));
+          // (en el del equipo no se toca: nadie tiene que contarte cómo va)
+          void presentarse().then(() => (equipo ? undefined : enviar({ tipo: "hola" })));
         } else if (s === "CHANNEL_ERROR" || s === "TIMED_OUT" || s === "CLOSED") {
           canal.current = null;
           poner({ estado: "fallo" });
@@ -349,12 +376,12 @@ export function useSala(pid: string | null) {
       for (const g of esperando.values()) if (g.t) clearTimeout(g.t);
       esperando.clear();
       presentes.current = {};
-      presencia.current = { yo: null, llamada: null, grabando: false };
+      presencia.current = { yo: null, llamada: null, grabando: false, cancion: presencia.current.cancion };
       canal.current = null;
       yo.current = null;
       if (ch) void nube().removeChannel(ch);
     };
-  }, [pid, enviar, soyElPrimero, presentarse]);
+  }, [pid, equipo, enviar, soyElPrimero, presentarse]);
 
   const actual = pid && estado?.pid === pid ? estado : null;
   return {
@@ -372,6 +399,28 @@ export function useSala(pid: string | null) {
     ponerLlamada,
     ponerGrabando,
   };
+}
+
+/**
+ * Quién está ahora en el equipo y en qué canción, sin entrar uno mismo (la pantalla del equipo, en
+ * «Equipos»): se escucha la presencia del canal del equipo (`canal`: su secreto, de «ver»).
+ */
+export function useGenteEquipo(canal: string | null): Aparato[] {
+  const [aparatos, setAparatos] = useState<{ canal: string; lista: Aparato[] } | null>(null);
+  useEffect(() => {
+    if (!canal) return;
+    let vivo = true;
+    const ch = nube().channel(`equipo:${canal}`, { config: { presence: { key: `mira-${crypto.randomUUID()}` } } });
+    ch.on("presence", { event: "sync" }, () => {
+      if (vivo) setAparatos({ canal, lista: aparatosDe(ch.presenceState<Presente>(), "") });
+    });
+    ch.subscribe();
+    return () => {
+      vivo = false;
+      void nube().removeChannel(ch);
+    };
+  }, [canal]);
+  return canal && aparatos?.canal === canal ? aparatos.lista : NINGUNO;
 }
 
 /** Las iniciales de un nombre («Marta López» → «ML») */

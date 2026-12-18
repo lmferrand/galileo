@@ -5,9 +5,24 @@
 // Si llega un play y este aparato aún no puede sonar (el iPhone necesita un toque), un botón para oír.
 // En la Mesa va pequeña, arriba a la derecha (`compacta`); en el reproductor, bajo el título.
 
-import { colorDe, iniciales, type EstadoSala, type Persona } from "@/lib/proyectos/sala";
+import { colorDe, iniciales, type Aparato, type EstadoSala, type Persona } from "@/lib/proyectos/sala";
+import type { Proyecto } from "@/lib/proyectos/cliente";
 import type { VistaProyecto } from "./PanelProyecto";
 import type { VistaLlamada } from "./Llamada";
+
+/** El equipo de la canción (lib/proyectos/sala, canal del equipo): sus canciones y quién está en cuál */
+export interface VistaEquipo {
+  nombre: string;
+  canciones: Proyecto[];
+  /** Quién está ahora en el equipo, cada uno con la canción que tiene abierta */
+  gente: Persona[];
+  /** Lo mismo por aparato (las pantallas de la llamada son de aparato a aparato) */
+  aparatos: Aparato[];
+  /** La canción abierta aquí (su pid) */
+  actual: string | null;
+  /** Abrir otra canción del equipo sin salir de la Mesa (si no está en el aparato, se baja antes) */
+  abrir: (c: Proyecto, alProgreso: (f: number) => void) => Promise<void>;
+}
 
 export interface VistaSala {
   gente: Persona[];
@@ -18,8 +33,9 @@ export interface VistaSala {
   onOir: () => void;
   /** Las propuestas y las partituras del proyecto (PanelProyecto) */
   proyecto: VistaProyecto;
-  /** La videollamada (components/Llamada) */
+  /** La videollamada (components/Llamada), que es del equipo */
   llamada: VistaLlamada;
+  equipo?: VistaEquipo;
 }
 
 const enLista = (nombres: string[]) => (nombres.length < 2 ? nombres.join("") : `${nombres.slice(0, -1).join(", ")} y ${nombres[nombres.length - 1]}`);

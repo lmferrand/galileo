@@ -65,12 +65,36 @@ export interface InfoInvitacion {
   caducada: boolean;
 }
 
-const proyectos = <T>(accion: string, datos: Record<string, unknown> = {}) => llamar<T>("/api/proyectos", { accion, ...datos });
+// Al abrir una canción del equipo, varias partes lo piden a la vez (su sesión, la del equipo, sus
+// canciones): las que llegan seguidas comparten una sola llamada
+const vistos = new Map<string, { t: number; p: Promise<VistaDeProyecto> }>();
+const VISTO_MS = 4000;
+const proyectos = <T>(accion: string, datos: Record<string, unknown> = {}) => {
+  // (lo que cambia algo deja sin valor lo último que se vio)
+  if (accion !== "ver" && accion !== "lista") vistos.clear();
+  return llamar<T>("/api/proyectos", { accion, ...datos });
+};
 
 export const listarProyectos = async () => (await proyectos<{ proyectos: ProyectoEnLista[] }>("lista")).proyectos;
 export const crearProyecto = async (nombre: string, cancionId: string, miNombre: string) => (await proyectos<{ proyecto: Proyecto }>("crear", { nombre, cancionId, miNombre })).proyecto;
-export const verProyecto = (pid: string) =>
-  proyectos<{ proyecto: Proyecto; equipo?: Proyecto; canciones?: Proyecto[]; miembros: Miembro[]; invitaciones: Invitacion[]; canal?: string }>("ver", { pid });
+export interface VistaDeProyecto {
+  proyecto: Proyecto;
+  equipo?: Proyecto;
+  canciones?: Proyecto[];
+  miembros: Miembro[];
+  invitaciones: Invitacion[];
+  /** El canal en directo de la canción y el del equipo (lib/proyectos/sala) */
+  canal?: string;
+  canalEquipo?: string;
+}
+export const verProyecto = (pid: string): Promise<VistaDeProyecto> => {
+  const ya = vistos.get(pid);
+  if (ya && Date.now() - ya.t < VISTO_MS) return ya.p;
+  const p = proyectos<VistaDeProyecto>("ver", { pid });
+  vistos.set(pid, { t: Date.now(), p });
+  p.catch(() => vistos.delete(pid));
+  return p;
+};
 /** El dueño añade otra canción de su nube al equipo */
 export const anadirCancionAlEquipo = async (pid: string, cancionId: string) => (await proyectos<{ proyecto: Proyecto }>("anadirCancion", { pid, cancionId })).proyecto;
 /** El dueño quita una canción del equipo (con sus tomas, partituras, mezcla…) */

@@ -1,4 +1,4 @@
-// La videollamada de un proyecto: los que tienen abierta la canción se ven y se oyen (hasta 4 o 5),
+// La videollamada de un equipo: los que tienen abierta una de sus canciones se ven y se oyen (hasta 4 o 5),
 // con conexiones directas de aparato a aparato (WebRTC, sin servidor de vídeo: gratis). Se avisan por
 // el canal de la sesión en directo (lib/proyectos/sala): quién está en la llamada va en su presencia
 // y las señales para conectarse, a cada aparato. De cada pareja ofrece la conexión el aparato de id
@@ -7,8 +7,9 @@
 // El micro va tal cual (con el quitaecos del navegador), nunca pasado por el audio de la app. Con el
 // «modo música», sin quitaecos ni quitarruidos y con más calidad: para que se oiga bien un instrumento
 // (con auriculares, o se acopla). El vídeo es pequeño (320×240, 15 imágenes por segundo): son
-// ventanitas. Al dejar la pantalla (otra pestaña, otra canción) se sale de la llamada y se apagan
-// cámara y micro.
+// ventanitas. Al dejar la pantalla (otra pestaña, o una canción de otro equipo) se sale de la llamada y
+// se apagan cámara y micro; pasar a otra canción del mismo equipo desde la Mesa no la corta (va por el
+// canal del equipo, useSala con `equipo`).
 //
 // En la Mesa se entra solo y «callado» (sin pedir cámara ni micro): ves y oyes a los demás, y cada uno
 // enciende lo suyo si quiere. Las conexiones dejan sitio desde el principio para mandar sonido y vídeo,
