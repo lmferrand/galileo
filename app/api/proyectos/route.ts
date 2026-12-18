@@ -7,6 +7,8 @@ import { claveValida, entradaValida, fuentesDePiezas, gana, limpiarPiezas, type 
 import {
   anadirMiembro,
   archivosConFecha,
+  bloqueoDe,
+  faltaDonacion,
   archivosDe,
   claveFuenteValida,
   fuenteDeNombre,
@@ -46,6 +48,7 @@ import {
   type Miembro,
   type Proyecto,
 } from "@/lib/proyectos/servidor";
+import { VERSION_DONACION } from "@/lib/legal";
 
 type Cuerpo = Record<string, unknown>;
 
@@ -104,6 +107,12 @@ export async function POST(req: Request) {
         return await subirFuente(usuario.id, cuerpo);
       case "bajarFuentes":
         return await bajarFuentes(usuario.id, cuerpo);
+      case "obra":
+        return await obra(usuario.id, cuerpo);
+      case "aceptarDonacion":
+        return await aceptarDonacion(usuario.id, cuerpo);
+      case "terminar":
+        return await terminar(usuario.id, cuerpo);
       default:
         return respuesta({ error: "No entiendo qué quieres hacer." }, 400);
     }
@@ -187,7 +196,10 @@ async function ver(uid: string, c: Cuerpo) {
   if (!pidValido(c.pid)) return respuesta({ error: "Proyecto no válido." }, 400);
   const proyecto = await leerJson<Proyecto>(ruta.proyecto(c.pid));
   const equipo = proyecto ? await equipoDe(proyecto) : null;
-  if (!proyecto || !equipo || !(await miembroDe(c.pid, uid))) return respuesta({ error: "Este equipo no existe o ya no estás en él." }, 404);
+  const yo = proyecto ? await miembroDe(c.pid, uid) : null;
+  if (!proyecto || !equipo || !yo) return respuesta({ error: "Este equipo no existe o ya no estás en él." }, 404);
+  // (sin aceptar la donación de una obra voluntaria: qué equipo es y qué se dona, sin sus canales en directo)
+  const donacionPendiente = faltaDonacion(equipo, yo);
   const [miembros, canciones] = await Promise.all([listarJson<Miembro>(ruta.miembros(equipo.id)), cancionesDelEquipo(equipo)]);
   const invitaciones =
     equipo.dueno === uid
@@ -202,24 +214,80 @@ async function ver(uid: string, c: Cuerpo) {
     canciones: canciones.map(sinSal),
     miembros: miembros.sort((a, b) => a.desde - b.desde),
     invitaciones,
-    canal: await canalDeCancion(proyecto, equipo),
-    canalEquipo: canalDelEquipo(equipo),
+    ...(donacionPendiente ? { donacionPendiente: true } : { canal: await canalDeCancion(proyecto, equipo), canalEquipo: canalDelEquipo(equipo) }),
   });
 }
 
-/** Lo que solo puede hacer quien creó el equipo (si llega una canción del equipo, vale su equipo) */
-async function deDueno(uid: string, pid: unknown): Promise<Proyecto | Response> {
+/** El dueño marca (o desmarca) el equipo como obra voluntaria: lo que se grabe en él se dona */
+async function obra(uid: string, c: Cuerpo) {
+  const equipo = await deDueno(uid, c.pid, true);
+  if (equipo instanceof Response) return equipo;
+  const nuevo: Proyecto = { ...equipo };
+  if (c.voluntaria === true) nuevo.obra = { desde: Date.now(), version: VERSION_DONACION };
+  else delete nuevo.obra;
+  await escribirJson(ruta.proyecto(equipo.id), nuevo);
+  // (quien lo crea es quien dona: queda apuntado que lo aceptó, como los demás)
+  const yo = await miembroDe(equipo.id, uid);
+  if (yo && nuevo.obra) await escribirJson(ruta.miembro(equipo.id, uid), { ...yo, donacion: { version: VERSION_DONACION, fecha: new Date().toISOString() } });
+  return respuesta({ equipo: sinSal(nuevo) });
+}
+
+/** Un músico acepta la donación del equipo de obra voluntaria (para entrar o para seguir dentro) */
+async function aceptarDonacion(uid: string, c: Cuerpo) {
+  if (!pidValido(c.pid)) return respuesta({ error: "Equipo no válido." }, 400);
+  if (c.version !== VERSION_DONACION) return respuesta({ error: "El texto de la donación ha cambiado: vuelve a abrir el equipo." }, 409);
+  const leido = await leerJson<Proyecto>(ruta.proyecto(c.pid));
+  const equipo = leido ? await equipoDe(leido) : null;
+  const yo = equipo ? await miembroDe(equipo.id, uid) : null;
+  if (!equipo || !yo) return respuesta({ error: "Este equipo no existe o ya no estás en él." }, 404);
+  if (!equipo.obra) return respuesta({ ok: true });
+  await escribirJson(ruta.miembro(equipo.id, uid), { ...yo, donacion: { version: VERSION_DONACION, fecha: new Date().toISOString() } });
+  return respuesta({ ok: true });
+}
+
+/**
+ * El dueño da el equipo por terminado, para siempre: ya no se graba, ni se edita, ni se añade ni se quita
+ * nada (se sigue viendo y oyendo), las invitaciones sin usar se anulan y, si es obra voluntaria, lo
+ * grabado queda cedido.
+ */
+async function terminar(uid: string, c: Cuerpo) {
+  const equipo = await deDueno(uid, c.pid, true);
+  if (equipo instanceof Response) return equipo;
+  if (c.confirmar !== "TERMINAR") return respuesta({ error: "Escribe TERMINAR para confirmar." }, 400);
+  // (en una obra voluntaria, nadie cede lo suyo sin haberlo aceptado)
+  if (equipo.obra) {
+    const faltan = (await listarJson<Miembro>(ruta.miembros(equipo.id))).filter((m) => faltaDonacion(equipo, m));
+    if (faltan.length)
+      return respuesta(
+        { error: `Falta que acepten la donación: ${faltan.map((m) => m.nombre || "un músico").join(", ")}. Hasta que la acepten o salgan del equipo, no se puede dar por terminado.` },
+        409,
+      );
+  }
+  const nuevo: Proyecto = { ...equipo, terminado: Date.now() };
+  await escribirJson(ruta.proyecto(equipo.id), nuevo);
+  const invitaciones = await listarJson<Invitacion>(ruta.invitacionesDe(equipo.id));
+  const sinUsar = invitaciones.filter((i) => !i.usada);
+  if (sinUsar.length) await borrar(sinUsar.flatMap((i) => [ruta.invitacion(i.token), ruta.invitacionDe(equipo.id, i.token)]));
+  return respuesta({ equipo: sinSal(nuevo) });
+}
+
+/**
+ * Lo que solo puede hacer quien creó el equipo (si llega una canción del equipo, vale su equipo). Si
+ * `cambia` (añadir o quitar canciones, invitar, marcar la obra, terminarlo), no con el equipo terminado.
+ */
+async function deDueno(uid: string, pid: unknown, cambia = false): Promise<Proyecto | Response> {
   if (!pidValido(pid)) return respuesta({ error: "Equipo no válido." }, 400);
   const leido = await leerJson<Proyecto>(ruta.proyecto(pid));
   const p = leido ? await equipoDe(leido) : null;
   if (!p) return respuesta({ error: "Este equipo ya no existe." }, 404);
   if (p.dueno !== uid) return respuesta({ error: "Solo quien creó el equipo puede hacer esto." }, 403);
+  if (cambia && p.terminado) return respuesta({ error: "Este equipo está terminado: ya no se puede cambiar.", motivo: "terminado" }, 423);
   return p;
 }
 
 /** El dueño añade al equipo otra de sus canciones (de su nube): una canción más, con todo lo suyo */
 async function anadirCancion(uid: string, c: Cuerpo) {
-  const equipo = await deDueno(uid, c.pid);
+  const equipo = await deDueno(uid, c.pid, true);
   if (equipo instanceof Response) return equipo;
   const ya = await archivosDe(ruta.canciones(equipo.id));
   if (ya.length + 1 >= MAX_CANCIONES_EQUIPO) return respuesta({ error: `Un equipo puede tener hasta ${MAX_CANCIONES_EQUIPO} canciones.` }, 400);
@@ -235,7 +303,7 @@ async function anadirCancion(uid: string, c: Cuerpo) {
 
 /** El dueño quita una canción del equipo (con todo lo suyo: tomas, partituras, mezcla…). La última no: se borra el equipo */
 async function quitarCancion(uid: string, c: Cuerpo) {
-  const equipo = await deDueno(uid, c.pid);
+  const equipo = await deDueno(uid, c.pid, true);
   if (equipo instanceof Response) return equipo;
   if (!pidValido(c.cancion)) return respuesta({ error: "Canción no válida." }, 400);
   const canciones = await cancionesDelEquipo(equipo);
@@ -249,7 +317,7 @@ async function quitarCancion(uid: string, c: Cuerpo) {
 
 /** Una invitación personal (un enlace para una persona) */
 async function invitar(uid: string, c: Cuerpo) {
-  const p = await deDueno(uid, c.pid);
+  const p = await deDueno(uid, c.pid, true);
   if (p instanceof Response) return p;
   const yo = await miembroDe(p.id, uid);
   const token = nuevoToken();
@@ -279,7 +347,8 @@ async function anular(uid: string, c: Cuerpo) {
 /** Enlaces para bajar la canción base */
 async function base(uid: string, c: Cuerpo) {
   if (!pidValido(c.pid)) return respuesta({ error: "Proyecto no válido." }, 400);
-  if (!(await miembroDe(c.pid, uid))) return respuesta({ error: "No estás en este equipo." }, 403);
+  const m = await deMiembro(uid, c.pid);
+  if (m instanceof Response) return m;
   const urls = await enlacesBase(c.pid);
   if (Object.keys(urls).length !== PISTAS_NUBE.length) return respuesta({ error: "A la canción base le faltan pistas." }, 404);
   return respuesta({ urls });
@@ -332,11 +401,17 @@ const TOPE: Record<TipoCosa, number> = { partitura: 60, propuesta: 300, toma: 60
 const PESO_MAX: Record<string, number> = { pdf: 25e6, jpg: 15e6, png: 15e6, webp: 15e6, mp3: 45e6 };
 const MIME: Record<string, string> = { pdf: "application/pdf", jpg: "image/jpeg", png: "image/png", webp: "image/webp", mp3: "audio/mpeg" };
 
-/** Es del proyecto: el proyecto y cómo le llaman en él */
-async function deMiembro(uid: string, pid: unknown): Promise<{ proyecto: Proyecto; yo: Miembro } | Response> {
+/**
+ * Es del proyecto: el proyecto y cómo le llaman en él. Sin aceptar la donación de un equipo de obra
+ * voluntaria, nada; si `cambia` y el equipo está terminado, tampoco (solo se ve y se oye).
+ */
+async function deMiembro(uid: string, pid: unknown, cambia = false): Promise<{ proyecto: Proyecto; yo: Miembro } | Response> {
   if (!pidValido(pid)) return respuesta({ error: "Proyecto no válido." }, 400);
   const [proyecto, yo] = await Promise.all([leerJson<Proyecto>(ruta.proyecto(pid)), miembroDe(pid, uid)]);
-  if (!proyecto || !yo) return respuesta({ error: "Este equipo no existe o ya no estás en él." }, 404);
+  const equipo = proyecto ? await equipoDe(proyecto) : null;
+  if (!proyecto || !yo || !equipo) return respuesta({ error: "Este equipo no existe o ya no estás en él." }, 404);
+  const b = bloqueoDe(equipo, yo, cambia);
+  if (b) return respuesta({ error: b.error, motivo: b.motivo }, b.estado);
   return { proyecto, yo };
 }
 
@@ -362,7 +437,7 @@ async function cosas(uid: string, c: Cuerpo) {
 
 /** Permiso para subir el archivo de una partitura o de una toma (luego se guarda su ficha) */
 async function subir(uid: string, c: Cuerpo) {
-  const m = await deMiembro(uid, c.pid);
+  const m = await deMiembro(uid, c.pid, true);
   if (m instanceof Response) return m;
   const tipo = c.tipo === "toma" ? "toma" : c.tipo === "partitura" ? "partitura" : null;
   const ext = tipo === "toma" ? "mp3" : typeof c.ext === "string" ? c.ext : "";
@@ -385,7 +460,7 @@ async function pesoDe(pid: string, tipo: TipoCosa, id: string, ext: string): Pro
 }
 
 async function guardarPartitura(uid: string, c: Cuerpo) {
-  const m = await deMiembro(uid, c.pid);
+  const m = await deMiembro(uid, c.pid, true);
   if (m instanceof Response) return m;
   const ext = typeof c.ext === "string" && PESO_MAX[c.ext] && c.ext !== "mp3" ? c.ext : null;
   if (!idCosaValido(c.id) || !ext) return respuesta({ error: "Partitura no válida." }, 400);
@@ -406,7 +481,7 @@ async function guardarPartitura(uid: string, c: Cuerpo) {
 }
 
 async function guardarToma(uid: string, c: Cuerpo) {
-  const m = await deMiembro(uid, c.pid);
+  const m = await deMiembro(uid, c.pid, true);
   if (m instanceof Response) return m;
   const desde = Number(c.desde);
   const frames = Math.round(Number(c.frames));
@@ -430,7 +505,7 @@ async function guardarToma(uid: string, c: Cuerpo) {
 
 /** Una propuesta en un punto de la canción («aquí, la guitarra entra antes») */
 async function proponer(uid: string, c: Cuerpo) {
-  const m = await deMiembro(uid, c.pid);
+  const m = await deMiembro(uid, c.pid, true);
   if (m instanceof Response) return m;
   const texto =
     typeof c.texto === "string"
@@ -451,7 +526,7 @@ async function proponer(uid: string, c: Cuerpo) {
 
 /** Quitar una partitura, una propuesta o una toma (quien la subió o quien creó el proyecto) */
 async function quitar(uid: string, c: Cuerpo) {
-  const m = await deMiembro(uid, c.pid);
+  const m = await deMiembro(uid, c.pid, true);
   if (m instanceof Response) return m;
   const tipo = c.tipo === "toma" || c.tipo === "partitura" || c.tipo === "propuesta" ? (c.tipo as TipoCosa) : null;
   if (!tipo || !idCosaValido(c.id)) return respuesta({ error: "No se sabe qué quitar." }, 400);
@@ -476,7 +551,7 @@ async function mezcla(uid: string, c: Cuerpo) {
  * pequeña y tenga forma de mezcla: cada aparato la revisa al leerla (lib/mesa/compartida).
  */
 async function guardarMezcla(uid: string, c: Cuerpo) {
-  const m = await deMiembro(uid, c.pid);
+  const m = await deMiembro(uid, c.pid, true);
   if (m instanceof Response) return m;
   const x = c.mezcla as Record<string, unknown> | null;
   const texto = JSON.stringify(x ?? null);
@@ -516,7 +591,7 @@ async function edicion(uid: string, c: Cuerpo) {
  * mira que tengan forma de pieza y no sean enormes: cada aparato revisa cada campo al recibirlas.
  */
 async function guardarEdicion(uid: string, c: Cuerpo) {
-  const m = await deMiembro(uid, c.pid);
+  const m = await deMiembro(uid, c.pid, true);
   if (m instanceof Response) return m;
   const llegan = c.piezas;
   if (!llegan || typeof llegan !== "object" || Array.isArray(llegan)) return respuesta({ error: "Edición no válida." }, 400);
@@ -571,7 +646,7 @@ async function fuentes(uid: string, c: Cuerpo) {
 
 /** Permiso para subir el sonido de una toma (o de algo editado) al proyecto */
 async function subirFuente(uid: string, c: Cuerpo) {
-  const m = await deMiembro(uid, c.pid);
+  const m = await deMiembro(uid, c.pid, true);
   if (m instanceof Response) return m;
   const frames = Number(c.frames);
   const bytes = Number(c.bytes);

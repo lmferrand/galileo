@@ -2,13 +2,15 @@
 // y «aceptar» (con tu sesión, o creando tu cuenta con el propio enlace: nombre, correo y
 // contraseña, sin correos de confirmación). Cada enlace vale para una sola persona. Para aceptar hay que
 // aceptar también las condiciones y la privacidad de ahora (`acepto`: su versión), y con ellas el permiso
-// de compartir con el equipo: queda apuntado en la cuenta (lib/cuenta/servidor).
+// de compartir con el equipo: queda apuntado en la cuenta (lib/cuenta/servidor). En un equipo de obra
+// voluntaria, además, la donación (`donacion`: su versión; queda en su ficha de músico). A un equipo
+// terminado ya no entra nadie.
 
 import { asegurarBucket, falloServidor, respuesta, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
-import { anadirMiembro, caducada, cancionesDelEquipo, escribirJson, leerJson, miembroDe, nombreDe, ruta, textoCorto, tokenValido, type Invitacion, type Proyecto } from "@/lib/proyectos/servidor";
+import { anadirMiembro, caducada, cancionesDelEquipo, escribirJson, leerJson, miembroDe, nombreDe, ruta, textoCorto, tokenValido, type Invitacion, type Miembro, type Proyecto } from "@/lib/proyectos/servidor";
 import type { User } from "@supabase/supabase-js";
 import { aceptarCondiciones, galileoNuevo } from "@/lib/cuenta/servidor";
-import { VERSION_CONDICIONES } from "@/lib/legal";
+import { VERSION_CONDICIONES, VERSION_DONACION } from "@/lib/legal";
 
 const CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -31,11 +33,16 @@ export async function POST(req: Request) {
         para: inv.para,
         usada: !!inv.usada,
         caducada: caducada(inv),
+        obra: !!proyecto.obra,
+        terminado: !!proyecto.terminado,
       });
     }
     if (c.accion !== "aceptar") return respuesta({ error: "No entiendo qué quieres hacer." }, 400);
     if (caducada(inv)) return respuesta({ error: "Esta invitación ha caducado: pide otra a quien te invitó." }, 410);
+    if (proyecto.terminado) return respuesta({ error: "Este equipo ya está terminado: no entra nadie más." }, 423);
     if (c.acepto !== VERSION_CONDICIONES) return respuesta({ error: "Para entrar tienes que aceptar las condiciones de uso y la privacidad." }, 400);
+    if (proyecto.obra && c.donacion !== VERSION_DONACION) return respuesta({ error: "Este equipo es una obra voluntaria: para entrar tienes que aceptar la donación." }, 400);
+    const donacion = proyecto.obra ? { version: VERSION_DONACION, fecha: new Date().toISOString() } : undefined;
 
     // Con sesión: es esa persona. Sin sesión: se crea su cuenta con el enlace.
     let usuario: User | null = await usuarioDe(req);
@@ -67,8 +74,13 @@ export async function POST(req: Request) {
     if (inv.usada && inv.usada.uid !== usuario.id) return respuesta({ error: "Esta invitación ya la ha usado otra persona." }, 409);
     if (!cuentaNueva) await aceptarCondiciones(usuario.id, ["equipo"]);
 
-    if (!(await miembroDe(proyecto.id, usuario.id))) {
-      await anadirMiembro(proyecto, { uid: usuario.id, nombre: nombre || nombreDe(usuario), rol: "musico", desde: Date.now() });
+    const ya = await miembroDe(proyecto.id, usuario.id);
+    if (!ya) {
+      const nuevo: Miembro = { uid: usuario.id, nombre: nombre || nombreDe(usuario), rol: "musico", desde: Date.now() };
+      if (donacion) nuevo.donacion = donacion;
+      await anadirMiembro(proyecto, nuevo);
+    } else if (donacion && ya.rol !== "dueno") {
+      await escribirJson(ruta.miembro(proyecto.id, usuario.id), { ...ya, donacion });
     }
     if (!inv.usada) {
       const usada: Invitacion = { ...inv, usada: { uid: usuario.id, cuando: Date.now() } };

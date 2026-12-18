@@ -22,6 +22,7 @@
 // Nadie llega a estos archivos desde el navegador: todo pasa por /api/proyectos/* y
 // /api/invitacion/*, que miran quién es y si es del proyecto.
 
+import { VERSION_DONACION } from "@/lib/legal";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { User } from "@supabase/supabase-js";
 import { BUCKET, PISTAS_NUBE, supabaseAdmin } from "@/lib/nube/servidor";
@@ -51,6 +52,13 @@ export interface Proyecto {
   equipo?: string;
   /** El dueño quitó la primera canción del equipo (el equipo sigue con las demás) */
   sinCancion?: boolean;
+  /**
+   * Solo en el equipo: obra voluntaria (lib/legal: DONACION). Lo que se graba y se crea en él se dona; cada
+   * músico lo acepta (Miembro.donacion) para entrar o para seguir dentro.
+   */
+  obra?: { desde: number; version: string };
+  /** Solo en el equipo: cuándo lo dio por terminado su dueño. Ya no se cambia nada (y, si es obra, queda cedido) */
+  terminado?: number;
 }
 
 /** Lo que se apunta de cada canción añadida a un equipo */
@@ -88,6 +96,8 @@ export interface Miembro {
   nombre: string;
   rol: Rol;
   desde: number;
+  /** Aceptó la donación del equipo de obra voluntaria: qué texto (VERSION_DONACION) y cuándo */
+  donacion?: { version: string; fecha: string };
 }
 export interface Invitacion {
   token: string;
@@ -236,6 +246,23 @@ export async function miembroDe(pid: string, uid: string): Promise<Miembro | nul
   if (m) return m;
   const p = await leerJson<Proyecto>(ruta.proyecto(pid));
   return p?.equipo && pidValido(p.equipo) ? leerJson<Miembro>(ruta.miembro(p.equipo, uid)) : null;
+}
+
+/** Si tiene que aceptar la donación para entrar o seguir en el equipo (quien lo creó, no: es quien dona) */
+export const faltaDonacion = (equipo: Proyecto, yo: Miembro) => !!equipo.obra && yo.rol !== "dueno" && yo.donacion?.version !== VERSION_DONACION;
+
+/**
+ * Lo que impide trabajar en un equipo (null = nada): sin aceptar la donación no se ve ni se cambia nada;
+ * terminado, se ve y se oye, pero no se cambia.
+ */
+export function bloqueoDe(equipo: Proyecto, yo: Miembro, cambia: boolean): { error: string; estado: number; motivo: "donacion" | "terminado" } | null {
+  if (faltaDonacion(equipo, yo)) {
+    return { error: "Este equipo es una obra voluntaria: para entrar tienes que aceptar la donación.", estado: 403, motivo: "donacion" };
+  }
+  if (cambia && equipo.terminado) {
+    return { error: "Este equipo está terminado: ya no se puede grabar, editar, añadir ni quitar nada.", estado: 423, motivo: "terminado" };
+  }
+  return null;
 }
 
 /** El equipo de un proyecto: él mismo, o el equipo al que se añadió la canción */

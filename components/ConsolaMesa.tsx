@@ -90,6 +90,8 @@ export interface TomasDeCancion {
   leer: (id: string) => Promise<Toma>;
   /** Abre la vista de pistas (tus tomas en carpetas, como en un estudio) encima de la Mesa */
   filas?: () => void;
+  /** Si no se puede grabar (equipo terminado): por qué. REC lo dice y no graba */
+  sinGrabar?: string;
   onVolumen: (id: string, v: number) => void;
   onSilencio: (id: string) => void;
   /** Moverla `ms` milisegundos (positivo: suena después; 0: a donde se grabó) */
@@ -914,6 +916,7 @@ export default function ConsolaMesa({
   const pulsarRec = async (elegido = false) => {
     if (grabando) return parar();
     if (cuenta !== null) return cancelarCuenta();
+    if (ultimasPistas.current?.tomas?.sinGrabar) return avisarRec(ultimasPistas.current.tomas.sinGrabar);
     if (mesa.estado !== "encendida") {
       if (!elegido && !modo) return setPideModo({ que: "rec" });
       const r = await mesa.encender(conSolo(ajustes), { unaEntrada: conUnaEntrada(leerModoGrabar()) });

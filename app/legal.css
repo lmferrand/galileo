@@ -284,3 +284,49 @@ p.aviso-cuenta-enlaces {
 .nube-cabeza > .nube-titulo {
   flex: 1;
 }
+
+/* ---- Obra voluntaria y equipos terminados (Proyectos, Invitacion, Reproduccion) ---- */
+.invitacion-obra,
+.equipo-estado {
+  margin: 10px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in oklab, var(--laton) 55%, transparent);
+  border-radius: 14px;
+  background: color-mix(in oklab, var(--laton) 12%, transparent);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.invitacion-obra p,
+.equipo-estado p {
+  margin: 0;
+}
+.invitacion-obra p + p,
+.equipo-estado p + p {
+  margin-top: 6px;
+}
+.invitacion-obra-titulo {
+  font-weight: 700;
+  color: var(--laton);
+}
+.equipo-estado.cerrado {
+  border-color: var(--linea);
+  background: color-mix(in oklab, var(--texto) 6%, transparent);
+}
+.equipo-obra {
+  margin-bottom: 6px;
+}
+.equipo-terminar {
+  margin-top: 4px;
+}
+.cancion-terminada {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--texto) 8%, transparent);
+  font-size: 14px;
+  text-align: center;
+}
+/* (al saltar a un apartado, que la barra de arriba no tape su título) */
+.legal-texto h2 {
+  scroll-margin-top: 84px;
+}

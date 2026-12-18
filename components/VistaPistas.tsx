@@ -94,6 +94,8 @@ interface Props {
   auto: Automatizacion;
   /** Las filas con candado ("p:0"…, "v:0"…): nada de ellas cambia */
   bloqueadas: string[];
+  /** Equipo terminado: todas las filas con candado, que no se quita (solo se ve y se oye) */
+  terminado?: boolean;
   onBloquear: (fila: string, si: boolean) => void;
   posicion: Posicion;
   tocando: boolean;
@@ -880,19 +882,25 @@ export default function VistaPistas({
   mezcla,
   onCerrar,
   auto,
-  bloqueadas,
+  bloqueadas: bloqueadasFuera,
   onBloquear,
+  terminado = false,
 }: Props) {
   // (por encima de todo lo de la Mesa: se puede abrir encima de ella)
   usePasoAtras(true, 7, onCerrar);
 
   // ---- El candado: en una fila con candado no cambia nada (ni sus trozos, ni sus tomas, ni su automatización) ----
+  // (con el equipo terminado, todas: las pistas, las voces y lo que tenga automatización)
+  const bloqueadas = terminado
+    ? [...PISTAS.map((_, i) => `p:${i}`), ...Array.from({ length: Math.max(4, voces.length) }, (_, i) => `v:${i}`), ...Object.keys(auto)]
+    : bloqueadasFuera;
   const nombreFila = (k: string) => {
     const n = Number(k.slice(2));
     if (k[0] === "v") return voces[n]?.nombre.trim() || `Voz ${n + 1}`;
     return pistas.find((p) => PISTAS.findIndex((x) => x.id === p.id) === n)?.nombre ?? `Pista ${n + 1}`;
   };
-  const avisoCandado = (k: string) => `«${nombreFila(k)}» tiene el candado puesto: ahí no se cambia nada. Quítalo en su cabecera y vuelve a probar.`;
+  const avisoCandado = (k: string) =>
+    terminado ? "Este equipo está terminado: ya no se puede cambiar nada." : `«${nombreFila(k)}» tiene el candado puesto: ahí no se cambia nada. Quítalo en su cabecera y vuelve a probar.`;
   const filaDeToma = (id: string) => {
     const t = tomas.find((x) => x.id === id);
     return t ? `v:${vozDe(t)}` : null;
@@ -3179,6 +3187,7 @@ export default function VistaPistas({
         type="button"
         className="vp-ms candado"
         aria-pressed={si}
+        disabled={terminado}
         onClick={() => {
           onBloquear(fila, !si);
           setAviso(null);

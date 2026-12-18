@@ -5,7 +5,7 @@
 
 import { esCaratula } from "@/lib/pistas/caratula";
 import { asegurarPermiso } from "@/lib/cuenta/cliente";
-import { VERSION_CONDICIONES } from "@/lib/legal";
+import { VERSION_CONDICIONES, VERSION_DONACION } from "@/lib/legal";
 import { llamar, nube, sesionActual } from "@/lib/nube/cliente";
 import { importarPistas } from "@/lib/pistas/importar";
 import { listarCanciones } from "@/lib/pistas/almacen";
@@ -34,6 +34,10 @@ export interface Proyecto {
   equipo?: string;
   /** El dueño quitó la primera canción del equipo */
   sinCancion?: boolean;
+  /** Solo en el equipo: obra voluntaria (lo grabado se dona: lib/legal DONACION) */
+  obra?: { desde: number; version: string };
+  /** Solo en el equipo: cuándo se dio por terminado (ya no se cambia nada) */
+  terminado?: number;
 }
 export interface ProyectoEnLista extends Proyecto {
   musicos: number;
@@ -45,6 +49,8 @@ export interface Miembro {
   nombre: string;
   rol: "dueno" | "musico";
   desde: number;
+  /** Aceptó la donación (obra voluntaria) */
+  donacion?: { version: string; fecha: string };
 }
 export interface Invitacion {
   token: string;
@@ -65,6 +71,10 @@ export interface InfoInvitacion {
   para: string;
   usada: boolean;
   caducada: boolean;
+  /** Obra voluntaria: para entrar hay que aceptar la donación */
+  obra?: boolean;
+  /** Terminado: ya no entra nadie */
+  terminado?: boolean;
 }
 
 // Al abrir una canción del equipo, varias partes lo piden a la vez (su sesión, la del equipo, sus
@@ -90,15 +100,50 @@ export interface VistaDeProyecto {
   /** El canal en directo de la canción y el del equipo (lib/proyectos/sala) */
   canal?: string;
   canalEquipo?: string;
+  /** Obra voluntaria sin aceptar la donación: sin canales ni nada más hasta aceptarla */
+  donacionPendiente?: boolean;
 }
+
+// ---------- La donación de los equipos de obra voluntaria ----------
+/** components/AvisosCuenta pinta la pregunta: true = la acepta */
+type PedidorDonacion = (equipo: Proyecto) => Promise<boolean>;
+let pedidorDonacion: PedidorDonacion | null = null;
+export function registrarPedidorDonacion(f: PedidorDonacion | null) {
+  pedidorDonacion = f;
+}
+/** Una sola pregunta aunque varias partes abran el equipo a la vez */
+const donacionEnCurso = new Map<string, Promise<void>>();
+function pedirDonacion(pid: string, equipo: Proyecto): Promise<void> {
+  const ya = donacionEnCurso.get(equipo.id);
+  if (ya) return ya;
+  const p = (async () => {
+    const si = pedidorDonacion ? await pedidorDonacion(equipo) : false;
+    if (!si) throw new Error("Este equipo es una obra voluntaria: para entrar tienes que aceptar la donación.");
+    await proyectos("aceptarDonacion", { pid, version: VERSION_DONACION });
+  })();
+  donacionEnCurso.set(equipo.id, p);
+  void p.finally(() => donacionEnCurso.delete(equipo.id)).catch(() => undefined);
+  return p;
+}
+
 export const verProyecto = (pid: string): Promise<VistaDeProyecto> => {
   const ya = vistos.get(pid);
   if (ya && Date.now() - ya.t < VISTO_MS) return ya.p;
-  const p = proyectos<VistaDeProyecto>("ver", { pid });
+  const p = (async () => {
+    const v = await proyectos<VistaDeProyecto>("ver", { pid });
+    if (!v.donacionPendiente) return v;
+    // (obra voluntaria: primero aceptar la donación, y luego ya se ve entero)
+    await pedirDonacion(pid, v.equipo ?? v.proyecto);
+    return proyectos<VistaDeProyecto>("ver", { pid });
+  })();
   vistos.set(pid, { t: Date.now(), p });
   p.catch(() => vistos.delete(pid));
   return p;
 };
+/** El dueño marca (o desmarca) el equipo como obra voluntaria */
+export const marcarObra = async (pid: string, voluntaria: boolean) => (await proyectos<{ equipo: Proyecto }>("obra", { pid, voluntaria })).equipo;
+/** El dueño da el equipo por terminado, para siempre (hay que escribir TERMINAR) */
+export const terminarEquipo = async (pid: string, confirmar: string) => (await proyectos<{ equipo: Proyecto }>("terminar", { pid, confirmar })).equipo;
 /** El dueño añade otra canción de su nube al equipo */
 export const anadirCancionAlEquipo = async (pid: string, cancionId: string) => (await proyectos<{ proyecto: Proyecto }>("anadirCancion", { pid, cancionId })).proyecto;
 /** El dueño quita una canción del equipo (con sus tomas, partituras, mezcla…) */
@@ -237,9 +282,9 @@ async function invitacion<T>(datos: Record<string, unknown>): Promise<T> {
   return r;
 }
 export const verInvitacion = (token: string) => invitacion<InfoInvitacion>({ accion: "ver", token });
-/** Aceptar la invitación es aceptar también las condiciones y la privacidad de ahora */
-export const aceptarInvitacion = (token: string, cuenta?: { nombre: string; correo: string; contrasena: string }) =>
-  invitacion<{ pid: string; cuentaNueva: boolean }>({ accion: "aceptar", token, acepto: VERSION_CONDICIONES, ...cuenta });
+/** Aceptar la invitación es aceptar también las condiciones y la privacidad de ahora (y, en una obra voluntaria, la donación) */
+export const aceptarInvitacion = (token: string, cuenta?: { nombre: string; correo: string; contrasena: string }, donacion = false) =>
+  invitacion<{ pid: string; cuentaNueva: boolean }>({ accion: "aceptar", token, acepto: VERSION_CONDICIONES, ...(donacion ? { donacion: VERSION_DONACION } : {}), ...cuenta });
 
 // ---------- La canción base en el aparato ----------
 export const idLocal = (pid: string) => `p-${pid}`;

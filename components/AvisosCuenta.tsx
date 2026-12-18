@@ -3,7 +3,8 @@
 // Lo que se pregunta a la cuenta, en cualquier pantalla de Galileo:
 // - aceptar las condiciones y la privacidad de ahora, una vez (si no, se sale de la cuenta);
 // - cada permiso la primera vez que hace falta (lib/cuenta/cliente: asegurarPermiso), diciendo qué sale
-//   del aparato y quién lo verá.
+//   del aparato y quién lo verá;
+// - la donación de un equipo de obra voluntaria, al abrirlo sin haberla aceptado (lib/proyectos/cliente).
 // En /condiciones, /privacidad y /invitacion no se pregunta nada (ahí se leen o se aceptan).
 
 import Link from "next/link";
@@ -12,7 +13,8 @@ import { useEffect, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { nube, salir, sesionActual } from "@/lib/nube/cliente";
 import { aceptarCondiciones, haAceptado, registrarPedidor } from "@/lib/cuenta/cliente";
-import type { Permiso } from "@/lib/legal";
+import { DONACION, TEXTO_DONACION, type Permiso } from "@/lib/legal";
+import { registrarPedidorDonacion, type Proyecto } from "@/lib/proyectos/cliente";
 
 const TEXTO: Record<Permiso, { titulo: string; cuerpo: string[]; casilla?: string; si: string }> = {
   nube: {
@@ -50,6 +52,7 @@ export default function AvisosCuenta() {
   const ruta = usePathname() ?? "/";
   const [usuario, setUsuario] = useState<User | null>(null);
   const [pregunta, setPregunta] = useState<{ permiso: Permiso; responder: (si: boolean) => void } | null>(null);
+  const [donacion, setDonacion] = useState<{ equipo: Proyecto; responder: (si: boolean) => void } | null>(null);
 
   useEffect(() => {
     let vivo = true;
@@ -65,7 +68,11 @@ export default function AvisosCuenta() {
 
   useEffect(() => {
     registrarPedidor((permiso) => new Promise<boolean>((responder) => setPregunta({ permiso, responder })));
-    return () => registrarPedidor(null);
+    registrarPedidorDonacion((equipo) => new Promise<boolean>((responder) => setDonacion({ equipo, responder })));
+    return () => {
+      registrarPedidor(null);
+      registrarPedidorDonacion(null);
+    };
   }, []);
 
   if (LIBRE.test(ruta)) return null;
@@ -78,6 +85,17 @@ export default function AvisosCuenta() {
         responder={(si) => {
           pregunta.responder(si);
           setPregunta(null);
+        }}
+      />
+    );
+  if (donacion)
+    return (
+      <PedirDonacion
+        key={donacion.equipo.id}
+        equipo={donacion.equipo}
+        responder={(si) => {
+          donacion.responder(si);
+          setDonacion(null);
         }}
       />
     );
@@ -109,6 +127,7 @@ function Aceptar() {
       <ul>
         <li>Lo que subes y grabas es tuyo. Lo ves tú y, si lo haces en un equipo, sus músicos. Nadie más.</li>
         <li>Lo de un equipo es confidencial: no sale de él.</li>
+        <li>En un equipo de obra voluntaria, lo que grabes se dona a {DONACION.entidad}. Se te pregunta antes de entrar.</li>
         <li>Antes de subir a tu nube, entrar en un equipo o encender la cámara, se te pide permiso.</li>
         <li>No hay publicidad y no se vende nada tuyo.</li>
         <li>Puedes descargar tus datos o borrar tu cuenta cuando quieras, en Ajustes.</li>
@@ -175,6 +194,43 @@ function PedirPermiso({ permiso, responder }: { permiso: Permiso; responder: (si
       </p>
       <button type="button" className="boton-principal ancho" disabled={!casilla} onClick={() => responder(true)}>
         {t.si}
+      </button>
+      <button type="button" className="boton-texto suave ancho" onClick={() => responder(false)}>
+        Ahora no
+      </button>
+    </Ventana>
+  );
+}
+
+/** La donación de un equipo de obra voluntaria: sin aceptarla no se entra */
+function PedirDonacion({ equipo, responder }: { equipo: Proyecto; responder: (si: boolean) => void }) {
+  const [casilla, setCasilla] = useState(false);
+  useEffect(() => {
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key === "Escape") responder(false);
+    };
+    document.addEventListener("keydown", tecla);
+    return () => document.removeEventListener("keydown", tecla);
+  }, [responder]);
+  return (
+    <Ventana titulo="Obra voluntaria">
+      <p>
+        «{equipo.nombre}» es una obra voluntaria: todo lo que se graba y se crea en este equipo se dona, sin cobrar, a {DONACION.entidad} ({DONACION.comun}), para que lo use sin ánimo de lucro.
+      </p>
+      <p>Cuando quien creó el equipo lo dé por terminado, lo grabado quedará cedido y ya no se podrá cambiar.</p>
+      <label className="aceptar-casilla">
+        <input type="checkbox" checked={casilla} onChange={(e) => setCasilla(e.target.checked)} />
+        <span>{TEXTO_DONACION}</span>
+      </label>
+      <p className="aviso-cuenta-enlaces">
+        Todo el detalle en{" "}
+        <a href="/condiciones#obra-voluntaria" target="_blank" rel="noopener">
+          Condiciones de uso
+        </a>
+        .
+      </p>
+      <button type="button" className="boton-principal ancho" disabled={!casilla} onClick={() => responder(true)}>
+        Acepto y entro
       </button>
       <button type="button" className="boton-texto suave ancho" onClick={() => responder(false)}>
         Ahora no

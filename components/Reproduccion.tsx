@@ -768,12 +768,15 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     cambiarToma(idToma, (t) => ({ ...t, desde, movida }), 400);
     rep.current?.moverToma(idToma, desde);
   };
+  /** El equipo de la canción está terminado: ya no se graba ni se cambia nada (se pone al saberlo, más abajo) */
+  const cerradoRef = useRef(false);
   /**
    * Guarda con la canción una toma grabada con ella. Si se pisa con lo tuyo que suena (y no es otra capa),
    * va a su carpeta: si lo tapa entero, como «la buena» (lo de antes se aparta, sin borrarse); si solo un
    * trozo, «Lo mejor» se compone con la nueva en su trozo y lo de antes en lo demás (como en Logic).
    */
   const grabarToma = async (toma: Toma, capa: boolean, grupo?: string): Promise<{ error: string } | { enGrupo: boolean; grupo: string; enTrozo: boolean; aviso: string | null }> => {
+    if (cerradoRef.current) return { error: "Este equipo está terminado: ya no se puede grabar." };
     const id = cancion.id;
     soltarFichas();
     try {
@@ -1765,7 +1768,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     if (g.pid) void guardarMezclaProyecto(g.pid, { ...mezclaMesaAhora(PISTAS.length), volumen: g.volumen, silencio: g.silencio }).catch(() => undefined);
   };
   const guardarMezclaPronto = () => {
-    if (!pidSala) return;
+    if (!pidSala || cerradoRef.current) return;
     const g = paraGuardar.current;
     g.pid = pidSala;
     if (g.t) clearTimeout(g.t);
@@ -1775,7 +1778,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   useEffect(() => () => guardarMezclaYa(), []);
   /** Has movido algo de la Mesa: sale para los demás y se guarda en el proyecto */
   const compartirMesa = (que: number | "general") => {
-    if (!pidSala) return;
+    if (!pidSala || cerradoRef.current) return;
     mezclaTocada.current = true;
     guardarMezclaPronto();
     if (sala.estado !== "directo") return;
@@ -1889,14 +1892,14 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // pasar a otra canción del equipo desde la Mesa) y sus canciones. Mientras se abre otra canción se
   // queda el de antes: si es del mismo equipo, nada cambia.
   const proyectoCancion = conSala ? (cancion.proyecto ?? null) : null;
-  const [equipoCancion, setEquipoCancion] = useState<{ id: string; nombre: string; canciones: ProyectoEquipo[] } | null>(null);
+  const [equipoCancion, setEquipoCancion] = useState<{ id: string; nombre: string; canciones: ProyectoEquipo[]; terminado: number | null; obra: boolean } | null>(null);
   useEffect(() => {
     if (!proyectoCancion) return;
     let vivo = true;
     verProyecto(proyectoCancion)
       .then((v) => {
         const e = v.equipo ?? v.proyecto;
-        if (vivo) setEquipoCancion({ id: e.id, nombre: e.nombre, canciones: v.canciones ?? [v.proyecto] });
+        if (vivo) setEquipoCancion({ id: e.id, nombre: e.nombre, canciones: v.canciones ?? [v.proyecto], terminado: e.terminado ?? null, obra: !!e.obra });
       })
       .catch(() => undefined);
     return () => {
@@ -1904,6 +1907,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     };
   }, [proyectoCancion]);
   const pidEquipo = proyectoCancion ? (equipoCancion?.id ?? null) : null;
+  /** Terminado: se ve y se oye, pero no se graba, ni se edita, ni se añade ni se quita nada */
+  const terminado = !!proyectoCancion && !!equipoCancion?.terminado;
+  useEffect(() => {
+    cerradoRef.current = terminado;
+  }, [terminado]);
   const salaEquipo = useSala(pidEquipo, { equipo: true, cancion: proyectoCancion });
   const escucharSala = sala.escuchar;
   useEffect(() => {
@@ -2039,6 +2047,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     aplicar: aplicarEdicion,
     enCola,
     enviar: enviarSala,
+    soloLeer: terminado,
   });
   useEffect(() => {
     edicionSala.current = edicion;
@@ -2180,16 +2189,19 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     onIr: (s) => ir(s),
     onProponer: async (segundo, texto) => {
       if (!cancion.proyecto) return;
+      if (cerradoRef.current) throw new Error("Este equipo está terminado: ya no se puede cambiar nada.");
       await proponer(cancion.proyecto, segundo, texto);
       cambiado(`ha propuesto algo en el ${formatoTiempo(segundo)}`);
     },
     onSubirPartitura: async (archivo) => {
       if (!cancion.proyecto) return;
+      if (cerradoRef.current) throw new Error("Este equipo está terminado: ya no se puede cambiar nada.");
       await subirPartitura(cancion.proyecto, archivo);
       cambiado("ha subido una partitura");
     },
     onQuitar: async (tipo, id) => {
       if (!cancion.proyecto) return;
+      if (cerradoRef.current) throw new Error("Este equipo está terminado: ya no se puede cambiar nada.");
       await quitarDelProyecto(cancion.proyecto, tipo, id);
       const t = tipo === "toma" && cosasProyecto ? tomasAhora.current.find((x) => x.proyecto?.id === id) : undefined;
       if (t && cosasProyecto) await fueraDelProyecto(t, cosasProyecto.yo);
@@ -2209,6 +2221,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     const id = cancion.id;
     const t = tomasAhora.current.find((x) => x.id === idToma);
     if (!pid || !t || t.proyecto) return null;
+    if (cerradoRef.current) return "Este equipo está terminado: ya no se puede compartir nada.";
     soltarFichas();
     try {
       const subida = await compartirToma(pid, id, t);
@@ -2630,6 +2643,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       canales: canalesVoces,
       onVozRec: elegirVozRec,
       grabar: grabarToma,
+      sinGrabar: terminado ? "Equipo terminado: ya no se graba" : undefined,
       elegir: (idToma: string) => sonarToma(idToma, true),
       tambien: (idToma: string) => sonarToma(idToma, false),
       // La canción, desde un poco antes de donde empieza esa toma
@@ -2726,6 +2740,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onCambiar={cambiarEstado}
         auto={auto}
         bloqueadas={bloqueadas}
+        terminado={terminado}
         onBloquear={bloquearFila}
         posicion={posicion}
         tocando={tocando}
@@ -2931,6 +2946,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         />
 
         {conSala && <SalaProyecto sala={vistaSala} />}
+        {terminado && (
+          <p className="cancion-terminada" role="status">
+            Equipo terminado{equipoCancion?.obra ? " y cedido" : ""}: solo para escuchar.
+          </p>
+        )}
 
         {!error && (
           <section className="transporte" aria-label="Reproducción">

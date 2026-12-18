@@ -4,7 +4,7 @@
 
 import type { User } from "@supabase/supabase-js";
 import { BUCKET, PISTAS_NUBE, supabaseAdmin } from "@/lib/nube/servidor";
-import { VERSION_CONDICIONES, type CuentaGalileo, type Permiso } from "@/lib/legal";
+import { DONACION, VERSION_CONDICIONES, type CuentaGalileo, type Permiso } from "@/lib/legal";
 import {
   CARPETA_COSA,
   archivosDe,
@@ -112,6 +112,8 @@ export async function datosDe(u: User) {
       creadoPorTi: esDueno,
       tuNombreEnElEquipo: yo?.nombre ?? null,
       desde: yo?.desde ? new Date(yo.desde).toISOString() : null,
+      obraVoluntaria: p.obra ? { seDonaA: DONACION.entidad, aceptasteLaDonacion: yo?.donacion ?? null } : null,
+      terminado: p.terminado ? new Date(p.terminado).toISOString() : null,
       canciones: canciones.map((s) => s.cancion.nombre),
       loQueSubisteOEscribiste: mio.map(({ cancion, tipo, ficha }) => {
         const { autor: _a, autorNombre: _n, ...resto } = ficha;
@@ -154,6 +156,8 @@ export async function datosDe(u: User) {
 
 /** Borra la cuenta y todo lo suyo: su nube, los equipos que creó y lo suyo en los equipos de otros */
 export async function borrarCuenta(uid: string) {
+  /** Las canciones de obras voluntarias terminadas: lo suyo en ellas está cedido y se queda */
+  const cancionesCedidas = new Set<string>();
   // Los equipos
   for (const { pid } of await listarJson<{ pid: string }>(ruta.indices(uid))) {
     const p = await leerJson<Proyecto>(ruta.proyecto(pid));
@@ -165,7 +169,15 @@ export async function borrarCuenta(uid: string) {
       await borrarEquipoEntero(p);
       continue;
     }
+    // En una obra voluntaria ya terminada lo suyo está donado y cedido: se queda, sin decir de quién.
+    // En las demás, se borra.
+    const cedido = !!p.obra && !!p.terminado;
+    if (cedido) for (const s of await cancionesDelEquipo(p)) cancionesCedidas.add(s.id);
     for (const { cancion, tipo, ficha } of await loMioEnElEquipo(p, uid)) {
+      if (cedido) {
+        await escribirJson(ruta.cosa(cancion.id, tipo, ficha.id), { ...ficha, autor: "", autorNombre: "Músico (cuenta borrada)" });
+        continue;
+      }
       const ext = archivoDeCosa(tipo, ficha);
       await borrar([ruta.cosa(cancion.id, tipo, ficha.id), ...(ext ? [ruta.cosa(cancion.id, tipo, ficha.id, ext)] : [])]);
     }
@@ -183,7 +195,10 @@ export async function borrarCuenta(uid: string) {
   // Los sonidos de la edición que subió (en los equipos de otros)
   const sonidos = await listarJson<{ pid: string; clave: string; frames: number }>(ruta.sonidosDe(uid));
   const fichasSonidos = await archivosDe(ruta.sonidosDe(uid));
-  const rutas = sonidos.map((x) => ruta.fuente(x.pid, x.clave, x.frames)).concat(fichasSonidos.map((f) => `${ruta.sonidosDe(uid)}/${f.nombre}`));
+  const rutas = sonidos
+    .filter((x) => !cancionesCedidas.has(x.pid))
+    .map((x) => ruta.fuente(x.pid, x.clave, x.frames))
+    .concat(fichasSonidos.map((f) => `${ruta.sonidosDe(uid)}/${f.nombre}`));
   for (let i = 0; i < rutas.length; i += 100) await borrar(rutas.slice(i, i + 100));
   // Su nube
   for (const id of await cancionesDeLaNube(uid)) {

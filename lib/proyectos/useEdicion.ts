@@ -95,6 +95,8 @@ interface Opciones {
   /** Para que lo que llega espere a lo que esté cambiando el sonido de las tomas (y al revés) */
   enCola: <T>(hacer: () => Promise<T>) => Promise<T>;
   enviar: (o: Orden) => void;
+  /** El equipo está terminado: se lee lo guardado y lo que llega, pero no se manda ni se guarda nada */
+  soloLeer?: boolean;
 }
 
 interface Conocida extends Entrada {
@@ -270,7 +272,7 @@ export function useEdicion(o: Opciones) {
   const marcar = useCallback(
     (claves: string[]) => {
       const s = est.current;
-      if (!s || !claves.length) return;
+      if (!s || !claves.length || op.current.soloLeer) return;
       for (const k of claves) {
         s.sucias.add(k);
         s.porMandar.add(k);
@@ -307,7 +309,7 @@ export function useEdicion(o: Opciones) {
       if (hay && !s.servidor.has(clave)) subir.push([clave, tipo]);
       else if (!hay && s.servidor.has(clave)) bajar.push({ clave, tipo });
     }
-    for (const [clave, tipo] of subir) {
+    for (const [clave, tipo] of op.current.soloLeer ? [] : subir) {
       if (!s.vivo) return;
       try {
         const frames = await subirFuente(s.pid, s.cancionId, clave, tipo);

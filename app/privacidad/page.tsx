@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import DocumentoLegal, { Contacto } from "@/components/DocumentoLegal";
-import { RESPONSABLE } from "@/lib/legal";
+import { DONACION, RESPONSABLE } from "@/lib/legal";
 
 export const metadata: Metadata = {
   title: "Privacidad · Galileo",
@@ -34,7 +34,8 @@ export default function Privacidad() {
           <strong>Lo que subes a tu nube:</strong> tus canciones, sus pistas, sus nombres y sus carátulas.
         </li>
         <li>
-          <strong>Lo que haces en un equipo:</strong> las canciones del equipo, las tomas que grabas, las partituras, las propuestas, la mezcla y la edición.
+          <strong>Lo que haces en un equipo:</strong> las canciones del equipo, las tomas que grabas, las partituras, las propuestas, la mezcla y la edición. En un equipo
+          de obra voluntaria, también cuándo aceptaste la donación.
         </li>
         <li>
           <strong>En directo:</strong> quién está conectado y en qué canción, el puntero de cada uno y las videollamadas. La imagen y la voz de la videollamada van de un
@@ -58,6 +59,10 @@ export default function Privacidad() {
           retirarlo cuando quieras.
         </li>
         <li>Para mantener Galileo seguro (evitar abusos y entradas indebidas), solo con los datos técnicos. Es un interés legítimo.</li>
+        <li>
+          En un equipo de obra voluntaria, para entregar lo grabado (con tu voz) a {DONACION.entidad}, como aceptaste al entrar (ver las{" "}
+          <a href="/condiciones#obra-voluntaria">condiciones de uso</a>).
+        </li>
       </ul>
       <p>No hay publicidad. Tus datos no se venden, no se usan para hacer perfiles tuyos ni para entrenar inteligencia artificial.</p>
 
@@ -66,6 +71,10 @@ export default function Privacidad() {
         <li>Tu nube: solo tú.</li>
         <li>Un equipo: solo sus músicos, los que han aceptado una invitación. Si alguien sale, deja de verlo.</li>
         <li>La videollamada y los punteros: los del equipo que estén conectados en ese momento.</li>
+        <li>
+          En un equipo de obra voluntaria, lo grabado y creado en él también lo recibe {DONACION.entidad} ({DONACION.direccion}). Desde que lo recibe, la entidad es la
+          responsable de lo que haga con ello.
+        </li>
         <li>
           El responsable no mira lo que hay en tu nube ni en tus equipos. Solo entraría si la ley le obliga o para arreglar un fallo que tú le pidas arreglar.
         </li>
@@ -103,6 +112,10 @@ export default function Privacidad() {
         <li>
           Si borras tu cuenta se borra todo lo tuyo a la vez: la cuenta, tu nube, los equipos que creaste (con todo lo de dentro) y lo que subiste o grabaste en equipos de
           otros.
+        </li>
+        <li>
+          La excepción: lo grabado en una obra voluntaria ya terminada está cedido. Se queda en el equipo sin tu nombre, y lo ya entregado a la entidad lo guarda ella. Para
+          eso, pregunta a la propia entidad.
         </li>
         <li>Los registros técnicos de los proveedores se borran solos en pocos días.</li>
       </ul>

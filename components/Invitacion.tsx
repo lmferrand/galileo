@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import { entrar, nube, sesionActual } from "@/lib/nube/cliente";
 import { aceptarInvitacion, verInvitacion, type InfoInvitacion } from "@/lib/proyectos/cliente";
+import { DONACION, TEXTO_DONACION } from "@/lib/legal";
 
 type Modo = "nueva" | "entrar";
 
@@ -20,6 +21,8 @@ export default function Invitacion() {
   const [correo, setCorreo] = useState("");
   const [clave, setClave] = useState("");
   const [acepto, setAcepto] = useState(false);
+  /** En un equipo de obra voluntaria: la donación (segunda casilla) */
+  const [dono, setDono] = useState(false);
   const [haciendo, setHaciendo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fallo, setFallo] = useState<string | null>(null);
@@ -55,12 +58,12 @@ export default function Invitacion() {
     setError(null);
     try {
       if (correoSesion) {
-        await irAlProyecto((await aceptarInvitacion(token)).pid);
+        await irAlProyecto((await aceptarInvitacion(token, undefined, dono)).pid);
       } else if (modo === "entrar") {
         await entrar(correo, clave);
-        await irAlProyecto((await aceptarInvitacion(token)).pid);
+        await irAlProyecto((await aceptarInvitacion(token, undefined, dono)).pid);
       } else {
-        const r = await aceptarInvitacion(token, { nombre, correo, contrasena: clave });
+        const r = await aceptarInvitacion(token, { nombre, correo, contrasena: clave }, dono);
         await entrar(correo, clave);
         await irAlProyecto(r.pid);
       }
@@ -92,6 +95,11 @@ export default function Invitacion() {
               Ir a Galileo
             </a>
           </>
+        ) : info.terminado ? (
+          <>
+            <p className="nube-titulo">Este equipo ya está terminado</p>
+            <p className="nube-texto">{info.de} lo dio por terminado: ya no entra nadie más.</p>
+          </>
         ) : info.caducada ? (
           <>
             <p className="nube-titulo">Esta invitación ha caducado</p>
@@ -105,6 +113,14 @@ export default function Invitacion() {
               {(info.canciones ?? 1) > 1 ? `Tiene ${info.canciones} canciones. Podrás bajarlas` : `Canción: ${info.cancion}. Podrás bajarla`} a tu móvil u
               ordenador, grabar tu parte encima y escuchar lo que graban los demás.
             </p>
+            {info.obra && (
+              <div className="invitacion-obra">
+                <p className="invitacion-obra-titulo">Es una obra voluntaria</p>
+                <p>
+                  Todo lo que se graba y se crea en este equipo se dona, sin cobrar, a {DONACION.entidad} ({DONACION.comun}), para que lo use sin ánimo de lucro. Cuando {info.de} dé el equipo por terminado, quedará cedido y ya no se podrá cambiar.
+                </p>
+              </div>
+            )}
             <form
               className="nube-form"
               onSubmit={(e) => {
@@ -155,7 +171,19 @@ export default function Invitacion() {
                   verán sus músicos, y lo que vea del equipo no saldrá de él.
                 </span>
               </label>
-              <button type="submit" className="boton-principal ancho" disabled={haciendo || !acepto}>
+              {info.obra && (
+                <label className="aceptar-casilla">
+                  <input type="checkbox" checked={dono} onChange={(e) => setDono(e.target.checked)} required />
+                  <span>
+                    {TEXTO_DONACION}{" "}
+                    <a href="/condiciones#obra-voluntaria" target="_blank" rel="noopener">
+                      Más detalle
+                    </a>
+                    .
+                  </span>
+                </label>
+              )}
+              <button type="submit" className="boton-principal ancho" disabled={haciendo || !acepto || (!!info.obra && !dono)}>
                 {haciendo ? "Entrando en el equipo…" : correoSesion ? "Entrar en el equipo" : modo === "nueva" ? "Crear mi cuenta y entrar" : "Entrar en el equipo"}
               </button>
               {error && <p className="nube-error">{error}</p>}

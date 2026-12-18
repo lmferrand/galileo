@@ -21,14 +21,17 @@ import {
   idLocal,
   invitar,
   listarProyectos,
+  marcarObra,
   quitarCancionDelEquipo,
   salirDelProyecto,
+  terminarEquipo,
   verProyecto,
   type Invitacion,
   type Miembro,
   type Proyecto,
   type ProyectoEnLista,
 } from "@/lib/proyectos/cliente";
+import { DONACION, VERSION_DONACION } from "@/lib/legal";
 
 interface Props {
   canciones: Cancion[];
@@ -180,6 +183,8 @@ function Lista({ correo, onAbrir, onNuevo }: { correo: string; onAbrir: (pid: st
                     {p.canciones === 1 ? (p.sinCancion ? "1 canción" : p.cancion.nombre) : `${p.canciones ?? 1} canciones`} ·{" "}
                     {p.musicos === 1 ? "1 músico" : `${p.musicos} músicos`}
                     {p.rol === "dueno" ? " · tuyo" : ""}
+                    {p.obra ? " · obra voluntaria" : ""}
+                    {p.terminado ? " · terminado" : ""}
                   </span>
                 </span>
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -304,6 +309,12 @@ function DeProyecto({
   // Añadir otra canción (solo el dueño) y quitar una (con su confirmación)
   const [anadiendo, setAnadiendo] = useState(false);
   const [quitando, setQuitando] = useState<string | null>(null);
+  // Obra voluntaria y darlo por terminado (solo el dueño)
+  const [cambiandoObra, setCambiandoObra] = useState(false);
+  /** Lo que se acaba de tocar, mientras contesta el servidor (para que la casilla cambie al momento) */
+  const [obraTocada, setObraTocada] = useState<boolean | null>(null);
+  const [terminando, setTerminando] = useState(false);
+  const [palabra, setPalabra] = useState("");
 
   const cargar = useCallback(async () => {
     try {
@@ -335,6 +346,10 @@ function DeProyecto({
   const p = d.equipo ?? d.proyecto;
   const lasCanciones = d.canciones ?? (p.sinCancion ? [] : [p]);
   const soyDueno = p.dueno === yo;
+  /** Terminado: se ve y se oye, pero ya no se cambia nada */
+  const cerrado = !!p.terminado;
+  /** En una obra voluntaria: los músicos que aún no han aceptado la donación (sin ellos no se termina) */
+  const sinAceptar = p.obra ? miembros.filter((m) => m.rol !== "dueno" && m.donacion?.version !== VERSION_DONACION) : [];
   /** Los que están dentro de cada canción (una vez cada uno, aunque tenga dos aparatos) */
   const dentroDe = (pid: string) => [...new Map(conectados.filter((a) => a.cancion === pid).map((a) => [a.uid, a])).values()];
   const conectado = new Set(conectados.map((a) => a.uid));
@@ -381,6 +396,21 @@ function DeProyecto({
         ‹ Tus equipos
       </button>
       <p className="proyectos-titulo">{p.nombre}</p>
+      {(p.obra || cerrado) && (
+        <div className={`equipo-estado${cerrado ? " cerrado" : ""}`}>
+          {p.obra && (
+            <p>
+              <strong>Obra voluntaria.</strong> Lo que se graba y se crea aquí se dona a {DONACION.entidad}.
+            </p>
+          )}
+          {cerrado && (
+            <p>
+              <strong>Terminado el {fecha(p.terminado!)}.</strong> {p.obra ? "Lo grabado ya está cedido. " : ""}Se puede escuchar, pero ya no se graba, ni se edita, ni se añade ni se
+              quita nada.
+            </p>
+          )}
+        </div>
+      )}
       {error && <p className="nube-error">{error}</p>}
 
       <p className="proyectos-sub">Canciones</p>
@@ -419,7 +449,7 @@ function DeProyecto({
                     <path d="m9 6 6 6-6 6" />
                   </svg>
                 </button>
-                {soyDueno && lasCanciones.length > 1 && quitando !== c.id && (
+                {soyDueno && !cerrado && lasCanciones.length > 1 && quitando !== c.id && (
                   <button type="button" className="boton-texto suave equipo-quitar" onClick={() => setQuitando(c.id)} aria-label={`Quitar ${c.cancion.nombre} del equipo`}>
                     Quitar
                   </button>
@@ -453,6 +483,7 @@ function DeProyecto({
         })}
       </ul>
       {soyDueno &&
+        !cerrado &&
         (anadiendo ? (
           <AnadirCancion
             canciones={canciones}
@@ -483,6 +514,7 @@ function DeProyecto({
               </span>
               <span className="nube-datos">
                 {m.rol === "dueno" ? "Creó el equipo" : `Desde el ${fecha(m.desde)}`}
+                {p.obra && m.rol !== "dueno" && (m.donacion?.version === VERSION_DONACION ? " · aceptó la donación" : " · falta que acepte la donación")}
                 {conectado.has(m.uid) && <span className="equipo-conectado"> · conectado ahora</span>}
               </span>
             </span>
@@ -490,7 +522,7 @@ function DeProyecto({
         ))}
       </ul>
 
-      {soyDueno && (
+      {soyDueno && !cerrado && (
         <>
           <p className="proyectos-sub">Invitar a un músico</p>
           <form
@@ -570,6 +602,94 @@ function DeProyecto({
                 ))}
               </ul>
             </>
+          )}
+        </>
+      )}
+
+      {soyDueno && !cerrado && (
+        <>
+          <p className="proyectos-sub">Obra voluntaria</p>
+          <label className="aceptar-casilla equipo-obra">
+            <input
+              type="checkbox"
+              checked={obraTocada ?? !!p.obra}
+              disabled={cambiandoObra}
+              onChange={async (e) => {
+                const si = e.target.checked;
+                setObraTocada(si);
+                setCambiandoObra(true);
+                setError(null);
+                try {
+                  await marcarObra(p.id, si);
+                  await cargar();
+                } catch (err) {
+                  setError((err as Error).message);
+                } finally {
+                  setObraTocada(null);
+                  setCambiandoObra(false);
+                }
+              }}
+            />
+            <span>
+              Lo que se grabe y se cree en este equipo se dona, sin cobrar, a {DONACION.entidad} ({DONACION.comun}). Cada músico tendrá que aceptarlo para entrar, y los que
+              ya están, al volver a abrirlo.
+            </span>
+          </label>
+
+          <p className="proyectos-sub">Dar por terminado</p>
+          {terminando && sinAceptar.length > 0 ? (
+            <div className="mis-datos-confirmar equipo-terminar">
+              <p className="nube-texto">
+                Falta que acepten la donación: {sinAceptar.map((m) => m.nombre || "un músico").join(", ")}. Lo verán al abrir el equipo. Hasta que la acepten o salgan del
+                equipo, no se puede dar por terminado: nadie cede lo suyo sin haberlo aceptado.
+              </p>
+              <button type="button" className="boton-texto suave ancho" onClick={() => setTerminando(false)}>
+                Entendido
+              </button>
+            </div>
+          ) : terminando ? (
+            <div className="mis-datos-confirmar equipo-terminar">
+              <p className="nube-texto">
+                Para todos y para siempre: ya no se podrá grabar, editar, añadir ni quitar nada, ni entrará nadie más (las invitaciones sin usar se anulan). Se podrá seguir
+                escuchando. {p.obra ? `Lo grabado quedará cedido a ${DONACION.entidad}.` : ""} No se puede deshacer.
+              </p>
+              <label className="campo">
+                <span>Escribe TERMINAR para confirmar</span>
+                <input value={palabra} onChange={(e) => setPalabra(e.target.value)} autoComplete="off" autoCapitalize="characters" />
+              </label>
+              <button
+                type="button"
+                className="boton-principal ancho mis-datos-peligro"
+                disabled={palabra.trim().toUpperCase() !== "TERMINAR"}
+                onClick={async () => {
+                  setError(null);
+                  try {
+                    await terminarEquipo(p.id, "TERMINAR");
+                    setTerminando(false);
+                    setPalabra("");
+                    await cargar();
+                  } catch (e) {
+                    setError((e as Error).message);
+                  }
+                }}
+              >
+                Dar el equipo por terminado
+              </button>
+              <button
+                type="button"
+                className="boton-texto suave ancho"
+                onClick={() => {
+                  setTerminando(false);
+                  setPalabra("");
+                }}
+              >
+                No, todavía no
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="boton-secundario ancho" onClick={() => setTerminando(true)}>
+              Dar el equipo por terminado…
+            </button>
           )}
         </>
       )}
