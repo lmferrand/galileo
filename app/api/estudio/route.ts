@@ -2,7 +2,7 @@
 // GET: tus encargos, tu puesto en la cola y si el estudio está encendido.
 // POST { accion: "nuevo" | "listo" | "bajar" | "recibido" | "quitar", id, ... }
 
-import { asegurarBucket, BUCKET, idValido, respuesta, supabaseAdmin } from "@/lib/nube/servidor";
+import { asegurarBucket, BUCKET, falloServidor, idValido, respuesta, supabaseAdmin } from "@/lib/nube/servidor";
 import {
   aparatoDe,
   aparatosConEncargos,
@@ -42,7 +42,7 @@ export async function GET(req: Request) {
     const visto = await ultimoLatido();
     return respuesta({ encargos, pcVistoHace: visto ? Date.now() - visto : null, limite: LIMITE_ACTIVOS, duracionMax: DURACION_MAX_S });
   } catch (e) {
-    return respuesta({ error: (e as Error).message || "El estudio no responde." }, 500);
+    return falloServidor(e, "El estudio no responde.");
   }
 }
 
@@ -99,6 +99,6 @@ export async function POST(req: Request) {
     }
     return respuesta({ error: "Acción no válida." }, 400);
   } catch (e) {
-    return respuesta({ error: (e as Error).message || "El estudio no responde." }, 500);
+    return falloServidor(e, "El estudio no responde.");
   }
 }

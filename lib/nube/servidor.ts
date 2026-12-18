@@ -56,6 +56,15 @@ export function respuesta(datos: unknown, estado = 200) {
   return Response.json(datos, { status: estado, headers: { "Cache-Control": "no-store" } });
 }
 
+/**
+ * Algo ha fallado dentro del servidor: el detalle se apunta en el registro de Vercel y al navegador solo
+ * le llega `texto`, sin nada de dentro (nombres de archivos, de tablas, de servicios…).
+ */
+export function falloServidor(e: unknown, texto: string, estado = 500) {
+  console.error(texto, e);
+  return respuesta({ error: texto }, estado);
+}
+
 export function sinPermiso() {
   return respuesta({ error: "Entra con tu cuenta para usar la nube." }, 401);
 }

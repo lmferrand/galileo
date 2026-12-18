@@ -60,7 +60,7 @@ const proyectos = <T>(accion: string, datos: Record<string, unknown> = {}) => ll
 
 export const listarProyectos = async () => (await proyectos<{ proyectos: ProyectoEnLista[] }>("lista")).proyectos;
 export const crearProyecto = async (nombre: string, cancionId: string, miNombre: string) => (await proyectos<{ proyecto: Proyecto }>("crear", { nombre, cancionId, miNombre })).proyecto;
-export const verProyecto = (pid: string) => proyectos<{ proyecto: Proyecto; miembros: Miembro[]; invitaciones: Invitacion[] }>("ver", { pid });
+export const verProyecto = (pid: string) => proyectos<{ proyecto: Proyecto; miembros: Miembro[]; invitaciones: Invitacion[]; canal?: string }>("ver", { pid });
 export const invitar = async (pid: string, para: string) => (await proyectos<{ invitacion: Invitacion }>("invitar", { pid, para })).invitacion;
 export const anularInvitacion = (pid: string, token: string) => proyectos("anular", { pid, token });
 export const salirDelProyecto = (pid: string) => proyectos("salir", { pid });

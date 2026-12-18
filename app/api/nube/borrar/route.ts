@@ -1,6 +1,6 @@
 // Borra una canción de la nube (sus 6 pistas y su info.json).
 
-import { asegurarBucket, BUCKET, idValido, PISTAS_NUBE, respuesta, sinPermiso, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
+import { asegurarBucket, BUCKET, falloServidor, idValido, PISTAS_NUBE, respuesta, sinPermiso, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
 
 export async function POST(req: Request) {
   const usuario = await usuarioDe(req);
@@ -14,6 +14,6 @@ export async function POST(req: Request) {
     if (error) throw error;
     return respuesta({ ok: true });
   } catch (e) {
-    return respuesta({ error: (e as Error).message || "No se ha podido borrar de la nube." }, 500);
+    return falloServidor(e, "No se ha podido borrar de la nube.");
   }
 }

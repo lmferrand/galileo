@@ -1,7 +1,7 @@
 // El PC del estudio (herramientas/separador/clavija-pc.mjs). Solo responde a su clave.
 // POST { accion: "siguiente" | "estado" | "subir" | "hecho", aparato, id, ... }
 
-import { asegurarBucket, BUCKET, idValido, respuesta, supabaseAdmin } from "@/lib/nube/servidor";
+import { asegurarBucket, BUCKET, falloServidor, idValido, respuesta, supabaseAdmin } from "@/lib/nube/servidor";
 import {
   aparatosConEncargos,
   aparatoValido,
@@ -93,6 +93,6 @@ export async function POST(req: Request) {
     }
     return respuesta({ error: "Acción no válida." }, 400);
   } catch (e) {
-    return respuesta({ error: (e as Error).message || "Error en el servidor." }, 500);
+    return falloServidor(e, "Error en el servidor.");
   }
 }

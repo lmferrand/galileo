@@ -2,20 +2,8 @@
 // y «aceptar» (con tu sesión, o creando tu cuenta con el propio enlace: nombre, correo y
 // contraseña, sin correos de confirmación). Cada enlace vale para una sola persona.
 
-import { asegurarBucket, respuesta, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
-import {
-  anadirMiembro,
-  caducada,
-  escribirJson,
-  leerJson,
-  miembroDe,
-  nombreDe,
-  ruta,
-  textoCorto,
-  tokenValido,
-  type Invitacion,
-  type Proyecto,
-} from "@/lib/proyectos/servidor";
+import { asegurarBucket, falloServidor, respuesta, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
+import { anadirMiembro, caducada, escribirJson, leerJson, miembroDe, nombreDe, ruta, textoCorto, tokenValido, type Invitacion, type Proyecto } from "@/lib/proyectos/servidor";
 import type { User } from "@supabase/supabase-js";
 
 const CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -81,6 +69,6 @@ export async function POST(req: Request) {
     }
     return respuesta({ pid: proyecto.id, cuentaNueva });
   } catch (e) {
-    return respuesta({ error: (e as Error).message || "No se ha podido abrir la invitación. Vuelve a probar en un momento." }, 500);
+    return falloServidor(e, "No se ha podido abrir la invitación. Vuelve a probar en un momento.");
   }
 }

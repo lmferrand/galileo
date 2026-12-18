@@ -1,7 +1,7 @@
 // Prepara la subida de una canción: devuelve un permiso de subida por archivo
 // (las 6 pistas en MP3 y el info.json). El navegador sube directo a Supabase.
 
-import { asegurarBucket, BUCKET, idValido, PISTAS_NUBE, respuesta, sinPermiso, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
+import { asegurarBucket, BUCKET, falloServidor, idValido, PISTAS_NUBE, respuesta, sinPermiso, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
 
 export async function POST(req: Request) {
   const usuario = await usuarioDe(req);
@@ -21,6 +21,6 @@ export async function POST(req: Request) {
     }
     return respuesta({ bucket: BUCKET, permisos });
   } catch (e) {
-    return respuesta({ error: (e as Error).message || "No se ha podido preparar la subida." }, 500);
+    return falloServidor(e, "No se ha podido preparar la subida.");
   }
 }

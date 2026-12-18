@@ -12,7 +12,7 @@
 // Nadie llega a estos archivos desde el navegador: todo pasa por /api/proyectos/* y
 // /api/invitacion/*, que miran quién es y si es del proyecto.
 
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { User } from "@supabase/supabase-js";
 import { BUCKET, PISTAS_NUBE, supabaseAdmin } from "@/lib/nube/servidor";
 
@@ -35,6 +35,23 @@ export interface Proyecto {
   creado: number;
   dueno: string;
   cancion: CancionBase;
+  /** Cambia cuando alguien se va del proyecto: su canal en directo pasa a ser otro (canalDe) */
+  sal?: string;
+}
+
+/**
+ * El nombre del canal en directo del proyecto (lib/proyectos/sala): secreto, sacado con la clave del
+ * servidor, y solo se lo damos a sus miembros («ver»). Sin él, nadie de fuera puede escuchar la sesión
+ * (quién está, las señales de la videollamada con sus direcciones) ni mandarle órdenes. Cambia cuando
+ * alguien se va (`sal`), para que quien ya no es del proyecto deje de oírlo.
+ */
+export function canalDe(p: Proyecto): string {
+  const clave = process.env.GALILEO_CANAL_SECRETO || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!clave) throw new Error("Falta la clave del servidor.");
+  return createHmac("sha256", `galileo-canal:${clave}`)
+    .update(`${p.id}:${p.sal ?? ""}`)
+    .digest("hex")
+    .slice(0, 40);
 }
 export type Rol = "dueno" | "musico";
 export interface Miembro {
@@ -119,7 +136,8 @@ export function textoCorto(x: unknown, max = 60): string {
 /** El nombre con el que se ve a alguien en los proyectos */
 export function nombreDe(u: User): string {
   const n = textoCorto((u.user_metadata as { nombre?: unknown } | null)?.nombre);
-  return n || (u.email ?? "").split("@")[0] || "Músico";
+  // (nunca un trozo del correo: lo verían los demás del proyecto)
+  return n || "Músico";
 }
 
 const almacen = () => supabaseAdmin().storage.from(BUCKET);

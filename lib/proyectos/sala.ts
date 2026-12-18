@@ -293,19 +293,23 @@ export function useSala(pid: string | null) {
       const uid = sesion.user.id;
       // Que sea de verdad de este proyecto (y el nombre con el que le conocen en él)
       let nombre = "";
+      // El canal en directo es secreto: solo lo da el servidor a los del proyecto (lib/proyectos/servidor, canalDe)
+      let secreto = "";
       try {
         const v = await verProyecto(pid);
         nombre = v.miembros.find((m) => m.uid === uid)?.nombre ?? "";
+        secreto = v.canal ?? "";
       } catch {
         return poner({ estado: "fallo" });
       }
+      if (!secreto) return poner({ estado: "fallo" });
       await medirHora();
       if (!vivo) return;
       const aparato = crypto.randomUUID();
       yo.current = { aparato, nombre: nombre || "Alguien" };
       const sala: Sala = { enviar, soyElPrimero, aparato };
       const desde = horaComun();
-      ch = nube().channel(`proyecto:${pid}`, { config: { presence: { key: aparato }, broadcast: { self: false } } });
+      ch = nube().channel(`proyecto:${secreto}`, { config: { presence: { key: aparato }, broadcast: { self: false } } });
       ch.on("presence", { event: "sync" }, () => {
         if (!ch) return;
         presentes.current = ch.presenceState<Presente>();

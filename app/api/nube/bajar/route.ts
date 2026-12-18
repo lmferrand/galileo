@@ -1,6 +1,6 @@
 // Enlaces temporales (1 hora) para descargar las 6 pistas de una canción.
 
-import { asegurarBucket, BUCKET, idValido, PISTAS_NUBE, respuesta, sinPermiso, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
+import { asegurarBucket, BUCKET, falloServidor, idValido, PISTAS_NUBE, respuesta, sinPermiso, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
 
 export async function POST(req: Request) {
   const usuario = await usuarioDe(req);
@@ -19,6 +19,6 @@ export async function POST(req: Request) {
     if (Object.keys(urls).length !== PISTAS_NUBE.length) return respuesta({ error: "A esta canción le faltan pistas en la nube." }, 404);
     return respuesta({ urls });
   } catch (e) {
-    return respuesta({ error: (e as Error).message || "No se ha podido preparar la descarga." }, 500);
+    return falloServidor(e, "No se ha podido preparar la descarga.");
   }
 }

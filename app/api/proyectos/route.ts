@@ -1,12 +1,14 @@
 // Los proyectos compartidos (lib/proyectos/servidor): todo por POST con { accion, … } y la sesión
 // de la nube en la cabecera. Solo los músicos de un proyecto lo ven; solo su dueño invita y lo borra.
 
-import { asegurarBucket, BUCKET, idValido, PISTAS_NUBE, respuesta, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
+import { randomUUID } from "node:crypto";
+import { asegurarBucket, BUCKET, falloServidor, idValido, PISTAS_NUBE, respuesta, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
 import {
   anadirMiembro,
   archivosDe,
   borrar,
   caducada,
+  canalDe,
   CARPETA_COSA,
   enlaces,
   idCosaValido,
@@ -83,7 +85,7 @@ export async function POST(req: Request) {
         return respuesta({ error: "No entiendo qué quieres hacer." }, 400);
     }
   } catch (e) {
-    return respuesta({ error: (e as Error).message || "Los proyectos no responden. Vuelve a probar en un momento." }, 500);
+    return falloServidor(e, "Los proyectos no responden. Vuelve a probar en un momento.");
   }
 }
 
@@ -158,7 +160,10 @@ async function ver(uid: string, c: Cuerpo) {
           .sort((a, b) => b.creada - a.creada)
           .map((i) => ({ ...i, caducada: caducada(i) }))
       : [];
-  return respuesta({ proyecto, miembros, invitaciones });
+  // (la sal del canal no sale del servidor)
+  const publico: Proyecto = { ...proyecto };
+  delete publico.sal;
+  return respuesta({ proyecto: publico, miembros, invitaciones, canal: canalDe(proyecto) });
 }
 
 async function deDueno(uid: string, pid: unknown): Promise<Proyecto | Response> {
@@ -213,6 +218,8 @@ async function salir(uid: string, c: Cuerpo) {
   const p = await leerJson<Proyecto>(ruta.proyecto(c.pid));
   if (p?.dueno === uid) return respuesta({ error: "Eres quien lo creó: para quitarlo, bórralo." }, 400);
   await borrar([ruta.miembro(c.pid, uid), ruta.indice(uid, c.pid)]);
+  // (el canal en directo pasa a ser otro: quien se ha ido deja de oír la sesión)
+  if (p) await escribirJson(ruta.proyecto(p.id), { ...p, sal: randomUUID() });
   return respuesta({ ok: true });
 }
 

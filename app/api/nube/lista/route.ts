@@ -1,6 +1,6 @@
 // Canciones que el usuario tiene en la nube (lee el info.json de cada una).
 
-import { asegurarBucket, BUCKET, respuesta, sinPermiso, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
+import { asegurarBucket, BUCKET, falloServidor, respuesta, sinPermiso, supabaseAdmin, usuarioDe } from "@/lib/nube/servidor";
 
 export async function GET(req: Request) {
   const usuario = await usuarioDe(req);
@@ -24,6 +24,6 @@ export async function GET(req: Request) {
     );
     return respuesta({ canciones: canciones.filter(Boolean) });
   } catch (e) {
-    return respuesta({ error: (e as Error).message || "No se ha podido leer la nube." }, 500);
+    return falloServidor(e, "No se ha podido leer la nube.");
   }
 }
