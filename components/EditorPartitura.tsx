@@ -2,37 +2,66 @@
 
 // La partitura de una pista o de una toma, en el editor de abajo de la vista de pistas (pestaña
 // «Partitura»): Galileo la escucha (lib/pistas/partitura), coloca cada nota en los compases de la canción y
-// las enseña en compases, a su altura, con su nombre. Tocando una nota (o el número de un compás) la
-// canción va allí. «Oír lo escrito» la toca con el piano de cola (una versión ligera, lib/piano/cola),
-// desde la línea, para comparar con lo que suena. La partitura en pentagrama y editarla llegan después.
+// la escribe en un pentagrama (components/Pentagrama), con la tablatura debajo si es guitarra o bajo. También
+// se puede ver como notas a su altura («Notas»), como en el afinador.
+//
+// Se corrige a mano: tocando una nota se elige y se sube, se baja, se le cambia la figura, se mueve o se
+// borra; con el lápiz se añaden. ↶ ↷ dentro, y cada cambio se guarda solo en este aparato (lo guarda la
+// canción). Solo cambia lo escrito: el sonido de la pista no se toca. «Oír lo escrito» lo toca con el piano
+// de cola (una versión ligera, lib/piano/cola) desde la línea, para comparar con lo que suena.
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
+import { usePasoAtras } from "@/lib/atras";
 import { nombreNota, octava, type Notacion } from "@/lib/notas";
-import { nombreTonalidad } from "@/lib/pistas/afinarVoz";
+import { nombreTonalidad, type Tonalidad } from "@/lib/pistas/afinarVoz";
 import {
   compasDe,
-  conBemoles,
   DIVISIONES,
   figura,
   inicioCompas,
-  nombreEscrito,
   qDeSegundo,
   REGISTROS,
   segundoDeQ,
   semisCompas,
   type InstrumentoPartitura,
+  type NotaEscrita,
   type Partitura,
 } from "@/lib/pistas/partitura";
+import { AFINACION, maquetar, nombreDe, ordenar, trastes as ponerTrastes, xDeQ } from "@/lib/pistas/pentagrama";
+import Pentagrama, { anchoCabecera, CabeceraPentagrama, Figura, medirPentagrama } from "./Pentagrama";
 import { PianoCola } from "@/lib/piano/cola";
 
-/** Alto de cada semitono (px) */
+/** Alto de cada semitono en «Notas» (px) */
 const FILA = 13;
-/** Ancho del teclado de la izquierda */
+/** Ancho del teclado de la izquierda en «Notas» */
 const TECLAS = 46;
 /** Alto de la regla de compases */
 const REGLA = 22;
+/** Lo que mide el espacio entre líneas sin acercar (px) */
+const ESPACIO = 9;
 const INSTRUMENTOS: InstrumentoPartitura[] = ["voz", "bajo", "guitarra", "piano"];
+const FIGURAS = [
+  { v: 16, nombre: "Redonda" },
+  { v: 8, nombre: "Blanca" },
+  { v: 4, nombre: "Negra" },
+  { v: 2, nombre: "Corchea" },
+  { v: 1, nombre: "Semicorchea" },
+];
+const CLAVE_VISTA = "galileo:partitura-vista";
+type Vista = "pentagrama" | "notas";
+
+/** Las teclas que son de la partitura mientras está abierta (la vista de pistas no las coge) */
+export function esTeclaDePartitura(e: KeyboardEvent): boolean {
+  if (e.altKey) return false;
+  if (e.ctrlKey || e.metaKey) return ["z", "y"].includes(e.key.toLowerCase());
+  return /^(Arrow(Up|Down|Left|Right)|Delete|Backspace|Escape|[1-5]|\.)$/.test(e.key);
+}
+
+interface Estado {
+  notas: NotaEscrita[];
+  tonalidad: Tonalidad;
+}
 
 interface Props {
   /** Las pestañas del editor de abajo (las pone la vista de pistas) */
@@ -43,28 +72,51 @@ interface Props {
   instrumento: InstrumentoPartitura | null;
   notacion: Notacion;
   posicion: Posicion;
-  cargar: (instrumento: InstrumentoPartitura, progreso: (p: number) => void) => Promise<Partitura | string>;
+  /** La guardada, si está corregida; si no (o con `deNuevo`), la que se oye */
+  cargar: (instrumento: InstrumentoPartitura, progreso: (p: number) => void, deNuevo?: boolean) => Promise<Partitura | string>;
+  /** Guarda la corregida (false: no cabe en el aparato) */
+  guardar: (p: Partitura) => boolean;
   onIr: (s: number) => void;
   onCerrar: () => void;
 }
 
 const esNegra = (m: number) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
+const leerVista = (): Vista => {
+  try {
+    return localStorage.getItem(CLAVE_VISTA) === "notas" ? "notas" : "pentagrama";
+  } catch {
+    return "pentagrama";
+  }
+};
 
-export default function EditorPartitura({ pestanas, nombre, color, instrumento, notacion, posicion, cargar, onIr, onCerrar }: Props) {
+export default function EditorPartitura({ pestanas, nombre, color, instrumento, notacion, posicion, cargar, guardar, onIr, onCerrar }: Props) {
   const [instr, setInstr] = useState<InstrumentoPartitura>(instrumento ?? "voz");
   const [resultado, setResultado] = useState<{ instr: InstrumentoPartitura; valor: Partitura | string } | null>(null);
   const [progreso, setProgreso] = useState(0);
-  const [zoom, setZoom] = useState(12);
+  const [vista, setVista] = useState<Vista>(leerVista);
+  const [zoom, setZoom] = useState(1);
   const [sel, setSel] = useState<number | null>(null);
+  const [lapiz, setLapiz] = useState(false);
+  /** La figura del lápiz (y la que se marca sin nota elegida) */
+  const [fig, setFig] = useState({ v: 4, puntillo: false });
   const [oyendo, setOyendo] = useState<"no" | "cargando" | "si">("no");
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [escuchando, setEscuchando] = useState(false);
+  /** Lo cambiado a mano sobre la partitura `de`, con sus pasos atrás y adelante */
+  const [cambios, setCambios] = useState<{ de: Partitura; ahora: Estado; atras: Estado[]; adelante: Estado[] } | null>(null);
+  /** Arrastrando una nota: su altura de ahora (aún sin apuntar) */
+  const [arrastre, setArrastre] = useState<{ i: number; midi: number } | null>(null);
+  /** Lo que se ve de ancho (px), para dibujar solo esos compases */
+  const [ventana, setVentana] = useState({ desde: 0, hasta: 2400 });
   const cabezalPiano = useRef<HTMLDivElement>(null);
   const cuerpo = useRef<HTMLDivElement>(null);
   const cargarAhora = useRef(cargar);
   useEffect(() => {
     cargarAhora.current = cargar;
   });
+  usePasoAtras(true, 8, onCerrar);
 
-  // Escuchar la pista con el instrumento elegido (una vez por instrumento)
+  // Traer la partitura del instrumento elegido (la corregida, si la hay, o escuchándola)
   useEffect(() => {
     let vivo = true;
     void cargarAhora
@@ -80,11 +132,128 @@ export default function EditorPartitura({ pestanas, nombre, color, instrumento, 
   }, [instr]);
 
   const listo = resultado?.instr === instr ? resultado.valor : null;
-  const p = listo && typeof listo !== "string" ? listo : null;
+  const base = listo && typeof listo !== "string" ? listo : null;
   const error = typeof listo === "string" ? listo : null;
+  const ed = cambios && cambios.de === base ? cambios : null;
+  const estado: Estado = ed?.ahora ?? { notas: base?.notas ?? [], tonalidad: base?.tonalidad ?? { tonica: 0, modo: "mayor" } };
+  const p: Partitura | null = base ? { ...base, ...estado } : null;
+  const t = estado.tonalidad;
+  const notas = arrastre ? estado.notas.map((n, i) => (i === arrastre.i ? { ...n, midi: arrastre.midi } : n)) : estado.notas;
+  const corregida = !!ed?.atras.length || (!!base?.corregida && !ed);
+
+  // ---- Cambiar la partitura ----
+  const ponerEstado = (nuevo: Estado, atras: Estado[], adelante: Estado[]) => {
+    if (!base) return;
+    setCambios({ de: base, ahora: nuevo, atras, adelante });
+    setAviso(guardar({ ...base, ...nuevo }) ? null : "No cabe en la memoria de este navegador: si cierras, se pierden los cambios.");
+  };
+  const hacer = (nuevo: Partial<Estado>) => ponerEstado({ ...estado, ...nuevo }, [...(ed?.atras ?? []), estado].slice(-100), []);
+  const deshacer = () => {
+    const antes = ed?.atras.at(-1);
+    if (!ed || !antes) return;
+    ponerEstado(antes, ed.atras.slice(0, -1), [...ed.adelante, ed.ahora]);
+    setSel((s) => (s !== null && s < antes.notas.length ? s : null));
+  };
+  const rehacer = () => {
+    const despues = ed?.adelante.at(-1);
+    if (!ed || !despues) return;
+    ponerEstado(despues, [...ed.atras, ed.ahora], ed.adelante.slice(0, -1));
+    setSel((s) => (s !== null && s < despues.notas.length ? s : null));
+  };
+  /** Cambia una nota (la elegida manda sobre las de al lado si se pisan) */
+  const cambiarNota = (i: number, cambio: Partial<NotaEscrita>) => {
+    const n = estado.notas[i];
+    if (!n) return;
+    const nueva = { ...n, ...cambio };
+    if (nueva.midi < 21 || nueva.midi > 108 || nueva.d < 1 || (nueva.midi === n.midi && nueva.q === n.q && nueva.d === n.d)) return;
+    const r = ordenar(
+      estado.notas.map((x, k) => (k === i ? nueva : x)),
+      i,
+    );
+    hacer({ notas: r.notas });
+    setSel(r.pref);
+  };
+  const subir = (semitonos: number) => sel !== null && cambiarNota(sel, { midi: (estado.notas[sel]?.midi ?? 0) + semitonos });
+  const mover = (pasos: number) => sel !== null && cambiarNota(sel, { q: (estado.notas[sel]?.q ?? 0) + pasos });
+  const borrar = () => {
+    if (sel === null) return;
+    const quedan = estado.notas.filter((_, i) => i !== sel);
+    hacer({ notas: quedan });
+    setSel(quedan.length ? Math.min(sel, quedan.length - 1) : null);
+  };
+  const anadir = (q: number, midi: number) => {
+    const d = Math.round(fig.v * (fig.puntillo ? 1.5 : 1));
+    const r = ordenar([...estado.notas, { midi, q, d }], estado.notas.length);
+    hacer({ notas: r.notas });
+    setSel(r.pref);
+  };
+  const elegida = sel !== null ? (estado.notas[sel] ?? null) : null;
+  // (la figura de la nota elegida; las largas raras, la más cercana por debajo)
+  const figSel = elegida ? (FIGURAS.find((f) => f.v <= elegida.d) ?? FIGURAS[4]).v : fig.v;
+  const puntilloSel = elegida ? elegida.d === figSel * 1.5 : fig.puntillo;
+  const ponerFigura = (v: number) => {
+    setFig({ v, puntillo: false });
+    if (sel !== null) cambiarNota(sel, { d: v });
+  };
+  const ponerPuntillo = () => {
+    if (figSel === 1 || figSel === 16) return;
+    const puntillo = !puntilloSel;
+    setFig({ v: figSel, puntillo });
+    if (sel !== null) cambiarNota(sel, { d: Math.round(figSel * (puntillo ? 1.5 : 1)) });
+  };
+  const deNuevo = async () => {
+    if (!base) return;
+    setEscuchando(true);
+    setProgreso(0);
+    const r = await cargarAhora.current(instr, setProgreso, true);
+    setEscuchando(false);
+    if (typeof r === "string") {
+      setAviso(r);
+      return;
+    }
+    hacer({ notas: r.notas, tonalidad: r.tonalidad });
+    setSel(null);
+  };
+
+  // ---- Lo que se pinta ----
+  const cPrimero = p && notas.length ? compasDe(p, notas[0].q) : 1;
+  const cUltimo = p && notas.length ? compasDe(p, notas[notas.length - 1].q + notas[notas.length - 1].d - 1) : 1;
+  const compases = cUltimo - cPrimero + 1;
+  const semis = p ? semisCompas(p) : 16;
+  // (el pentagrama)
+  const m = p ? maquetar(notas, p.compas, p.uno, instr, t) : null;
+  const esp = ESPACIO * zoom;
+  const cuerdas = AFINACION[instr] ?? null;
+  const medidas = m ? medirPentagrama(m, cuerdas?.length ?? 0) : null;
+  const trastes = cuerdas
+    ? ponerTrastes(
+        notas.map((n) => n.midi),
+        cuerdas,
+      )
+    : null;
+  const cabecera = anchoCabecera(t, REGISTROS[instr].clave) * esp;
+  // (las notas a su altura)
+  const semi = 12 * zoom;
+  const min = notas.length ? Math.min(...notas.map((n) => n.midi)) : 60;
+  const max = notas.length ? Math.max(...notas.map((n) => n.midi)) : 72;
+  const alto = Math.max(max + 2, min + 13);
+  const filas = Array.from({ length: alto - (min - 2) + 1 }, (_, k) => alto - k);
+  const qIni = p ? inicioCompas(p, cPrimero) : 0;
+  const penta = vista === "pentagrama";
+  const izq = penta ? cabecera : TECLAS;
+  const ancho = penta ? (m?.ancho ?? 0) * esp : compases * semis * semi;
+  const altoLienzo = penta ? (medidas?.alto ?? 0) * esp : filas.length * FILA;
+  /** Dónde cae una semicorchea, contando lo de la izquierda (px) */
+  const xDe = (q: number) => izq + (penta && m ? xDeQ(m, q) * esp : (q - qIni) * semi);
+  const inicios = penta && m ? m.compases.map((c) => ({ c: c.c, x: c.x * esp })) : Array.from({ length: compases }, (_, k) => ({ c: cPrimero + k, x: k * semis * semi }));
 
   // ---- Oír lo escrito con el piano ----
   const sonando = useRef<{ ctx: AudioContext; timer: ReturnType<typeof setInterval> | null; raf: number } | null>(null);
+  /** Dónde va la línea del piano (px): con lo último que se ha pintado, aunque se corrija o se acerque mientras suena */
+  const xPiano = useRef<(q: number) => number>(() => 0);
+  useEffect(() => {
+    xPiano.current = xDe;
+  });
   const parar = () => {
     const s = sonando.current;
     if (!s) return;
@@ -134,46 +303,82 @@ export default function EditorPartitura({ pestanas, nombre, color, instrumento, 
     programar();
     s.timer = setInterval(programar, 100);
     // La línea del piano, a su ritmo
-    const qIniVista = inicioCompas(p, compasDe(p, p.notas[0].q));
-    const mover = () => {
+    const seguir = () => {
       if (sonando.current !== s) return;
       const el = cabezalPiano.current;
-      const q = qDeSegundo(p, sIni + Math.max(0, ctx.currentTime - t0));
       if (el) {
         el.style.display = "block";
-        el.style.transform = `translateX(${TECLAS + (q - qIniVista) * zoom}px)`;
+        el.style.transform = `translateX(${xPiano.current(qDeSegundo(p, sIni + Math.max(0, ctx.currentTime - t0)))}px)`;
       }
-      s.raf = requestAnimationFrame(mover);
+      s.raf = requestAnimationFrame(seguir);
     };
-    s.raf = requestAnimationFrame(mover);
+    s.raf = requestAnimationFrame(seguir);
   };
 
-  // Al tener las notas: la vista, a la altura de la mayoría de ellas
-  useEffect(() => {
-    const c = cuerpo.current;
-    if (!c || !p || !p.notas.length) return;
-    const alturas = p.notas.map((n) => n.midi).sort((a, b) => a - b);
-    const centro = alturas[alturas.length >> 1];
-    const techo = Math.max(...alturas) + 2;
-    c.scrollTop = Math.max(0, REGLA + (techo - centro) * FILA - c.clientHeight / 2);
-  }, [p]);
+  const ir = (q: number) => {
+    if (p) onIr(segundoDeQ(p, q));
+  };
+  const elegir = (i: number) => {
+    setSel(i);
+    const n = estado.notas[i];
+    if (n) ir(n.q);
+  };
 
-  // ---- Lo que se pinta ----
-  const notas = p?.notas ?? [];
-  const bemoles = p ? conBemoles(p.tonalidad) : false;
-  const min = notas.length ? Math.min(...notas.map((n) => n.midi)) : 60;
-  const max = notas.length ? Math.max(...notas.map((n) => n.midi)) : 72;
-  const alto = Math.max(max + 2, min + 13);
-  const bajo = min - 2;
-  const filas = Array.from({ length: alto - bajo + 1 }, (_, k) => alto - k);
-  const cPrimero = p && notas.length ? compasDe(p, notas[0].q) : 1;
-  const cUltimo = p && notas.length ? compasDe(p, notas[notas.length - 1].q + notas[notas.length - 1].d - 1) : 1;
-  const qIni = p ? inicioCompas(p, cPrimero) : 0;
-  const semis = p ? semisCompas(p) : 16;
-  const compases = cUltimo - cPrimero + 1;
-  const ancho = compases * semis * zoom;
-  const altoLienzo = filas.length * FILA;
-  const notaSel = sel !== null ? notas[sel] : null;
+  // ---- Las teclas (solo mientras está abierta: ver esTeclaDePartitura) ----
+  const teclas = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  useEffect(() => {
+    teclas.current = (e: KeyboardEvent) => {
+      const o = e.target;
+      if (e.defaultPrevented || !esTeclaDePartitura(e) || (o instanceof HTMLElement && (o.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(o.tagName)))) return;
+      const k = e.key;
+      if (e.ctrlKey || e.metaKey) {
+        if (k.toLowerCase() === "z" && !e.shiftKey) deshacer();
+        else rehacer();
+      } else if (k === "Escape") {
+        if (lapiz) setLapiz(false);
+        else setSel(null);
+      } else if (/^[1-5]$/.test(k)) ponerFigura(FIGURAS[Number(k) - 1].v);
+      else if (k === ".") ponerPuntillo();
+      else if (k === "Delete" || k === "Backspace") borrar();
+      else if (k === "ArrowUp") subir(e.shiftKey ? 12 : 1);
+      else if (k === "ArrowDown") subir(e.shiftKey ? -12 : -1);
+      else {
+        const lado = k === "ArrowLeft" ? -1 : 1;
+        if (e.shiftKey) mover(lado);
+        else if (estado.notas.length) elegir(sel === null ? (lado > 0 ? 0 : estado.notas.length - 1) : Math.max(0, Math.min(estado.notas.length - 1, sel + lado)));
+      }
+      e.preventDefault();
+    };
+  });
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => teclas.current(e);
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  // Al tener las notas (o al cambiar de vista), la vista a la altura de la mayoría de ellas
+  const centrar = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    centrar.current = () => {
+      const c = cuerpo.current;
+      if (!c) return;
+      if (penta || !notas.length) {
+        c.scrollTop = 0;
+        return;
+      }
+      const alturas = notas.map((n) => n.midi).sort((a, b) => a - b);
+      c.scrollTop = Math.max(0, REGLA + (alto - alturas[alturas.length >> 1]) * FILA - c.clientHeight / 2);
+    };
+  });
+  useEffect(() => centrar.current(), [base, penta]);
+  const alDesplazar = () => {
+    const c = cuerpo.current;
+    if (!c) return;
+    // (de 600 en 600: así no se repinta con cada píxel)
+    const desde = Math.floor(c.scrollLeft / 600) * 600 - 600;
+    const hasta = Math.ceil((c.scrollLeft + c.clientWidth) / 600) * 600 + 600;
+    setVentana((v) => (v.desde === desde && v.hasta === hasta ? v : { desde, hasta }));
+  };
 
   const textoNota = (i: number) => {
     const n = notas[i];
@@ -183,27 +388,45 @@ export default function EditorPartitura({ pestanas, nombre, color, instrumento, 
     const tiempo = Math.floor(dentro / DIVISIONES) + 1;
     const resto = dentro % DIVISIONES;
     const donde = resto ? `tiempo ${tiempo} y ${resto === 2 ? "medio" : resto === 1 ? "un cuarto" : "tres cuartos"}` : `tiempo ${tiempo}`;
-    return `Compás ${c}, ${donde}: ${nombreEscrito(n.midi, notacion, bemoles)}, ${figura(n.d)}`;
+    return `Compás ${c}, ${donde}: ${nombreDe(n.midi, t, notacion)}, ${figura(n.d)}`;
   };
-  const ir = (q: number) => onIr(segundoDeQ(p as Partitura, q));
+  const cambiarVista = (v: Vista) => {
+    setVista(v);
+    if (v === "notas") setLapiz(false);
+    try {
+      localStorage.setItem(CLAVE_VISTA, v);
+    } catch {
+      /* sin almacenamiento */
+    }
+  };
 
   const ayuda = error
     ? error
-    : !p
+    : !p || escuchando
       ? `Escuchando la pista nota a nota… ${Math.round(progreso * 100)} %`
-      : !notas.length
-        ? `No se oye ninguna nota clara como ${REGISTROS[instr].nombre.toLowerCase()}: prueba con otro instrumento.`
-        : notaSel
-          ? textoNota(sel as number)
-          : `${Math.round(p.bpm)} por minuto · ${p.compas}/4 · ${nombreTonalidad(p.tonalidad, notacion)} · ${notas.length} notas en ${compases} compases. Toca una nota o un compás para ir allí.`;
+      : aviso
+        ? aviso
+        : !notas.length
+          ? corregida
+            ? "Has borrado todas las notas: con ↶ las recuperas, o «Volver a escuchar»."
+            : `No se oye ninguna nota clara como ${REGISTROS[instr].nombre.toLowerCase()}: prueba con otro instrumento.`
+          : sel !== null && notas[sel]
+            ? `${textoNota(sel)}. ${penta ? "Arrástrala arriba o abajo, o usa los botones." : "Cámbiala con los botones."}`
+            : lapiz
+              ? "Toca el pentagrama donde quieras poner una nota."
+              : `${Math.round(p.bpm)} por minuto · ${p.compas}/4 · ${notas.length} notas en ${compases} compases. Toca una nota para cambiarla.`;
 
   return (
-    <section className="vp-notas vp-parti" style={{ "--color": color, "--fila": `${FILA}px`, "--semi": `${zoom}px`, "--golpe": `${zoom * DIVISIONES}px`, "--compas": `${zoom * semis}px` } as CSSProperties} aria-label={`Partitura de ${nombre}`}>
+    <section
+      className="vp-notas vp-parti"
+      style={{ "--color": color, "--fila": `${FILA}px`, "--semi": `${semi}px`, "--golpe": `${semi * DIVISIONES}px`, "--compas": `${semi * semis}px` } as CSSProperties}
+      aria-label={`Partitura de ${nombre}`}
+    >
       <header className="vp-notas-barra">
         {pestanas}
         <span className="vp-notas-titulo">
           <b>Partitura de «{nombre}»</b>
-          <span>{p ? `Clave de ${REGISTROS[instr].clave}` : "Escuchando…"}</span>
+          <span>{!p ? "Escuchando…" : corregida ? "Corregida a mano" : "Como la oye Galileo"}</span>
         </span>
         <label className="vp-notas-mando">
           <span>Se oye como</span>
@@ -219,10 +442,10 @@ export default function EditorPartitura({ pestanas, nombre, color, instrumento, 
           {oyendo === "cargando" ? "Preparando el piano…" : oyendo === "si" ? "■ Parar" : "▶ Oír lo escrito"}
         </button>
         <span className="vp-notas-zoom">
-          <button type="button" onClick={() => setZoom((z) => Math.max(5, z / 1.4))} aria-label="Alejar los compases" disabled={zoom <= 5}>
+          <button type="button" onClick={() => setZoom((z) => Math.max(0.6, z / 1.25))} aria-label="Más pequeña" disabled={zoom <= 0.6}>
             −
           </button>
-          <button type="button" onClick={() => setZoom((z) => Math.min(48, z * 1.4))} aria-label="Acercar los compases" disabled={zoom >= 48}>
+          <button type="button" onClick={() => setZoom((z) => Math.min(2.4, z * 1.25))} aria-label="Más grande" disabled={zoom >= 2.4}>
             +
           </button>
         </span>
@@ -230,52 +453,170 @@ export default function EditorPartitura({ pestanas, nombre, color, instrumento, 
           ✕
         </button>
       </header>
-      <p className={`vp-notas-ayuda${!p && !error ? " afinando" : ""}`} aria-live="polite">
+      {p && (
+        <div className="vp-parti-mandos" role="toolbar" aria-label="Corregir la partitura">
+          <span className="vp-parti-grupo" role="group" aria-label="Cómo verla">
+            <button type="button" className={penta ? "activo" : ""} aria-pressed={penta} onClick={() => cambiarVista("pentagrama")}>
+              Pentagrama
+            </button>
+            <button type="button" className={penta ? "" : "activo"} aria-pressed={!penta} onClick={() => cambiarVista("notas")}>
+              Notas
+            </button>
+          </span>
+          <span className="vp-notas-pasos">
+            <button type="button" onClick={deshacer} disabled={!ed?.atras.length} aria-label="Atrás (Ctrl + Z)" title="Atrás (Ctrl + Z)">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 7 4.5 11.5 9 16M5 11.5h9a5 5 0 0 1 0 10h-3" />
+              </svg>
+            </button>
+            <button type="button" onClick={rehacer} disabled={!ed?.adelante.length} aria-label="Adelante (Ctrl + Y)" title="Adelante (Ctrl + Y)">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M15 7l4.5 4.5L15 16M19 11.5h-9a5 5 0 0 0 0 10h3" />
+              </svg>
+            </button>
+          </span>
+          {penta && (
+            <button type="button" role="switch" aria-checked={lapiz} className={`vp-notas-iman${lapiz ? " activo" : ""}`} onClick={() => setLapiz(!lapiz)} title="Pon notas nuevas tocando el pentagrama">
+              Lápiz
+            </button>
+          )}
+          <span className="vp-parti-grupo figuras" role="group" aria-label={elegida ? "Figura de la nota elegida" : "Figura del lápiz"}>
+            {FIGURAS.map((f, k) => (
+              <button key={f.v} type="button" className={figSel === f.v ? "activo" : ""} aria-pressed={figSel === f.v} onClick={() => ponerFigura(f.v)} aria-label={`${f.nombre} (tecla ${k + 1})`} title={`${f.nombre} (tecla ${k + 1})`}>
+                <Figura v={f.v} />
+              </button>
+            ))}
+            <button
+              type="button"
+              className={puntilloSel ? "activo" : ""}
+              aria-pressed={puntilloSel}
+              disabled={figSel === 1 || figSel === 16}
+              onClick={ponerPuntillo}
+              aria-label="Con puntillo (tecla .)"
+              title="Con puntillo: dura la mitad más (tecla .)"
+            >
+              <Figura v={4} puntillo />
+            </button>
+          </span>
+          <span className="vp-parti-grupo" role="group" aria-label="La nota elegida">
+            <button type="button" disabled={!elegida} onClick={() => subir(1)} aria-label="Subir un semitono (↑)" title="Subir un semitono (↑; con Mayús, una octava)">
+              ▲
+            </button>
+            <button type="button" disabled={!elegida} onClick={() => subir(-1)} aria-label="Bajar un semitono (↓)" title="Bajar un semitono (↓; con Mayús, una octava)">
+              ▼
+            </button>
+            <button type="button" disabled={!elegida} onClick={() => mover(-1)} aria-label="Antes: una semicorchea (Mayús + ←)" title="Antes: una semicorchea (Mayús + ←)">
+              ◀
+            </button>
+            <button type="button" disabled={!elegida} onClick={() => mover(1)} aria-label="Después: una semicorchea (Mayús + →)" title="Después: una semicorchea (Mayús + →)">
+              ▶
+            </button>
+            <button type="button" disabled={!elegida} onClick={borrar} title="Borrar la nota (Supr)">
+              Borrar
+            </button>
+          </span>
+          <label className="vp-notas-mando">
+            <span>Tonalidad</span>
+            <select
+              value={`${t.tonica}:${t.modo}`}
+              onChange={(e) => {
+                const [tonica, modo] = e.target.value.split(":");
+                hacer({ tonalidad: { tonica: Number(tonica), modo: modo as Tonalidad["modo"] } });
+              }}
+              aria-label="Tonalidad de la partitura"
+            >
+              {t.modo === "cromatica" && <option value={`${t.tonica}:cromatica`}>Sin tonalidad clara</option>}
+              {(["mayor", "menor"] as const).map((modo) =>
+                Array.from({ length: 12 }, (_, tonica) => (
+                  <option key={`${tonica}:${modo}`} value={`${tonica}:${modo}`}>
+                    {nombreTonalidad({ tonica, modo }, notacion)}
+                  </option>
+                )),
+              )}
+            </select>
+          </label>
+          {corregida && (
+            <button type="button" className="vp-parti-denuevo" onClick={() => void deNuevo()} disabled={escuchando} title="Vuelve a lo que oye Galileo (con ↶ recuperas lo tuyo)">
+              Volver a escuchar
+            </button>
+          )}
+        </div>
+      )}
+      <p className={`vp-notas-ayuda${(!p && !error) || escuchando ? " afinando" : ""}`} aria-live="polite">
         {instrumento === null && !p ? "La batería no tiene notas que escribir: elige el instrumento que quieras escuchar. " : ""}
         {ayuda}
       </p>
-      <div className="vp-notas-cuerpo" ref={cuerpo}>
+      <div className={`vp-notas-cuerpo${penta ? " pg-papel-fondo" : ""}`} ref={cuerpo} onScroll={alDesplazar}>
         {p && notas.length > 0 && (
-          <div className="vp-notas-rejilla" style={{ width: TECLAS + ancho, height: REGLA + altoLienzo }}>
-            <div className="vp-parti-regla" style={{ marginLeft: TECLAS, width: ancho }}>
-              {Array.from({ length: compases }, (_, k) => (
-                <button key={k} type="button" className="vp-parti-num" style={{ left: k * semis * zoom }} onClick={() => ir(inicioCompas(p, cPrimero + k))} aria-label={`Ir al compás ${cPrimero + k}`}>
-                  {cPrimero + k}
+          <div className="vp-notas-rejilla" style={{ width: izq + ancho, height: REGLA + altoLienzo }}>
+            <div className="vp-parti-regla" style={{ marginLeft: izq, width: ancho }}>
+              {inicios.map((k) => (
+                <button key={k.c} type="button" className="vp-parti-num" style={{ left: k.x }} onClick={() => ir(inicioCompas(p, k.c))} aria-label={`Ir al compás ${k.c}`}>
+                  {k.c}
                 </button>
               ))}
             </div>
-            <div className="vp-notas-teclas" style={{ width: TECLAS }} aria-hidden="true">
-              {filas.map((m) => (
-                <span key={m} className={`vp-tecla-piano${esNegra(m) ? " negra" : ""}${((m % 12) + 12) % 12 === 0 ? " do" : ""}`}>
-                  {((m % 12) + 12) % 12 === 0 ? `${nombreNota(m, notacion)}${octava(m)}` : ""}
-                </span>
-              ))}
-            </div>
-            <div className="vp-parti-lienzo" style={{ left: TECLAS, top: REGLA, width: ancho, height: altoLienzo }}>
-              {filas.map((m, k) => (
-                <span key={m} className={`vp-parti-fila${esNegra(m) ? " negra" : ""}`} style={{ top: k * FILA }} aria-hidden="true" />
-              ))}
-              {notas.map((n, i) => {
-                const w = Math.max(3, n.d * zoom - 2);
-                return (
-                  <button
-                    key={`${n.q}:${n.midi}`}
-                    type="button"
-                    className={`vp-parti-nota${sel === i ? " elegida" : ""}`}
-                    style={{ left: (n.q - qIni) * zoom + 1, top: (alto - n.midi) * FILA + 1, width: w }}
-                    onClick={() => {
-                      setSel(i);
-                      ir(n.q);
-                    }}
-                    aria-label={textoNota(i)}
-                    title={textoNota(i)}
-                  >
-                    {w >= 30 ? nombreEscrito(n.midi, notacion, bemoles) : ""}
-                  </button>
-                );
-              })}
-            </div>
-            <Cabezal p={p} posicion={posicion} qIni={qIni} zoom={zoom} alto={REGLA + altoLienzo} />
+            {penta && m && medidas ? (
+              <div className="pg-fila" style={{ height: altoLienzo }}>
+                <div className="pg-cabecera" style={{ width: cabecera }}>
+                  <CabeceraPentagrama instrumento={instr} tonalidad={t} compas={p.compas} esp={esp} medidas={medidas} />
+                </div>
+                <Pentagrama
+                  m={m}
+                  notas={estado.notas}
+                  instrumento={instr}
+                  tonalidad={t}
+                  esp={esp}
+                  medidas={medidas}
+                  trastes={trastes}
+                  desde={ventana.desde - cabecera}
+                  hasta={ventana.hasta}
+                  sel={sel}
+                  lapiz={lapiz ? fig.v : null}
+                  texto={textoNota}
+                  onElegir={elegir}
+                  onArrastrar={(i, midi) => setArrastre({ i, midi })}
+                  onSoltar={(i, midi) => {
+                    cambiarNota(i, { midi });
+                    setArrastre(null);
+                  }}
+                  onAnadir={anadir}
+                  onFondo={() => setSel(null)}
+                />
+              </div>
+            ) : (
+              <>
+                <div className="vp-notas-teclas" style={{ width: TECLAS }} aria-hidden="true">
+                  {filas.map((f) => (
+                    <span key={f} className={`vp-tecla-piano${esNegra(f) ? " negra" : ""}${((f % 12) + 12) % 12 === 0 ? " do" : ""}`}>
+                      {((f % 12) + 12) % 12 === 0 ? `${nombreNota(f, notacion)}${octava(f)}` : ""}
+                    </span>
+                  ))}
+                </div>
+                <div className="vp-parti-lienzo" style={{ left: TECLAS, top: REGLA, width: ancho, height: altoLienzo }}>
+                  {filas.map((f, k) => (
+                    <span key={f} className={`vp-parti-fila${esNegra(f) ? " negra" : ""}`} style={{ top: k * FILA }} aria-hidden="true" />
+                  ))}
+                  {notas.map((n, i) => {
+                    const w = Math.max(3, n.d * semi - 2);
+                    return (
+                      <button
+                        key={`${n.q}:${n.midi}`}
+                        type="button"
+                        className={`vp-parti-nota${sel === i ? " elegida" : ""}`}
+                        style={{ left: (n.q - qIni) * semi + 1, top: (alto - n.midi) * FILA + 1, width: w }}
+                        onClick={() => elegir(i)}
+                        aria-label={textoNota(i)}
+                        title={textoNota(i)}
+                      >
+                        {w >= 30 ? nombreDe(n.midi, t, notacion) : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+            <Cabezal p={p} posicion={posicion} xDe={xDe} izq={izq} alto={REGLA + altoLienzo} />
             <div ref={cabezalPiano} className="vp-parti-cabezal piano" style={{ height: REGLA + altoLienzo, display: "none" }} aria-hidden="true" />
           </div>
         )}
@@ -285,15 +626,15 @@ export default function EditorPartitura({ pestanas, nombre, color, instrumento, 
 }
 
 /** La línea de la canción sobre los compases (solo esto se repinta mientras suena); la sigue con la vista */
-function Cabezal({ p, posicion, qIni, zoom, alto }: { p: Partitura; posicion: Posicion; qIni: number; zoom: number; alto: number }) {
+function Cabezal({ p, posicion, xDe, izq, alto }: { p: Partitura; posicion: Posicion; xDe: (q: number) => number; izq: number; alto: number }) {
   const q = usePosicion(posicion, (s) => Math.round(qDeSegundo(p, s) * 4) / 4);
-  const x = TECLAS + (q - qIni) * zoom;
+  const x = xDe(q);
   const yo = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const c = yo.current?.closest<HTMLElement>(".vp-notas-cuerpo");
     if (!c) return;
     const visto = x - c.scrollLeft;
-    if (visto < TECLAS + 20 || visto > c.clientWidth - 40) c.scrollLeft = Math.max(0, x - TECLAS - c.clientWidth * 0.2);
-  }, [x]);
+    if (visto < izq + 20 || visto > c.clientWidth - 40) c.scrollLeft = Math.max(0, x - izq - c.clientWidth * 0.2);
+  }, [x, izq]);
   return <div ref={yo} className="vp-parti-cabezal" style={{ height: alto, transform: `translateX(${x}px)` }} aria-hidden="true" />;
 }

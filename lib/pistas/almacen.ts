@@ -8,6 +8,7 @@
 
 import { fuenteDeToma, MAX_TOMAS_GUARDADAS, PISTAS, type Cancion, type Pista, type TomaCancion } from "./tipos";
 import { olvidarVersiones } from "@/lib/mesa/versiones";
+import { olvidarPartituras } from "./partiturasGuardadas";
 
 const BD = "clavija-pistas";
 const VERSION = 1;
@@ -330,6 +331,8 @@ export async function borrarCancion(id: string, pistas: Pista[]) {
   await hecho(tx);
   // (y sus versiones de la mezcla guardadas en este aparato)
   olvidarVersiones(id);
+  // (y sus partituras corregidas)
+  olvidarPartituras(id);
 }
 
 /** Pide al navegador que no borre la biblioteca cuando ande justo de espacio. */

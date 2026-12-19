@@ -87,6 +87,8 @@ export interface Partitura {
   golpes: number[];
   bpm: number;
   tonalidad: Tonalidad;
+  /** Corregida a mano (viene de lo guardado, no de escuchar) */
+  corregida?: boolean;
 }
 
 /** La nota más clara cada 10 ms (Hz; 0 donde no hay) y la fuerza del ataque en cada punto */

@@ -75,6 +75,7 @@ import type { DatosNotas } from "./EditorNotas";
 import { conMaestros, EVENTO_AJUSTES, generalCancion, guardarAjustesMesa, guardarAjustesPistas, leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 import { IconoMarca } from "./TransporteMesa";
 import { leerPistasDeCancion, pulsoDeCancion } from "@/lib/pistas/cargar";
+import { guardarPartitura, leerPartitura } from "@/lib/pistas/partiturasGuardadas";
 import { escuchar, partituraDe, type FuentePartitura, type InstrumentoPartitura, type Partitura } from "@/lib/pistas/partitura";
 import {
   ajustesPorDefecto,
@@ -902,7 +903,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   /** Las partituras ya escuchadas (por toma o pista, instrumento y pulso): volver a la pestaña no las repite */
   const partituras = useRef(new Map<string, Partitura>());
   /** La partitura de una toma (como suena: afinada, si lo está) o de una pista de la canción, en sus compases */
-  const partituraDeFuente = async (fuente: FuentePartitura, instrumento: InstrumentoPartitura, progreso: (p: number) => void): Promise<Partitura | string> => {
+  const partituraDeFuente = async (fuente: FuentePartitura, instrumento: InstrumentoPartitura, progreso: (p: number) => void, deNuevo = false): Promise<Partitura | string> => {
+    // (la corregida a mano, si la hay; «Volver a escuchar» se la salta)
+    const corregida = deNuevo ? null : leerPartitura(cancion.id, fuente, instrumento);
+    if (corregida) return corregida;
     const c = click;
     if (!c || c.golpes.length < 2)
       return buscandoPulso === "buscando"
@@ -3177,6 +3181,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onAfinar={afinarToma}
         onNotas={notasToma}
         onPartitura={partituraDeFuente}
+        onGuardarPartitura={(fuente, p) => guardarPartitura(cancion.id, fuente, p)}
         onAfinarNotas={(idT, sesion, receta, p) => afinarEnSitio(idT, receta, sesion, p)}
         pulso={click}
         buscandoPulso={buscandoPulso}

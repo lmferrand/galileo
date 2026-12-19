@@ -8653,3 +8653,194 @@ body:has(.reacciones-barra) .app-pistas {
   padding: 6px 12px;
   font-size: 13px;
 }
+/* Corregir la partitura: cómo verla, ↶ ↷, lápiz, figuras, la nota elegida y la tonalidad */
+.vp-parti-mandos {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
+  background: linear-gradient(#2a2019, #211912);
+  border-bottom: 1px solid #0b0705;
+  box-shadow: inset 0 1px 0 rgba(255, 236, 205, 0.06);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.vp-parti-mandos::-webkit-scrollbar {
+  display: none;
+}
+.vp-parti-mandos > * {
+  flex: none;
+}
+.vp-parti-grupo {
+  display: inline-flex;
+  border: 1px solid #0b0705;
+  border-radius: 9px;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 236, 205, 0.12);
+}
+.vp-parti-grupo button {
+  min-width: 34px;
+  height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-right: 1px solid #0b0705;
+  background: linear-gradient(#3d3026, #2a2019);
+  color: var(--texto-2);
+  font: 600 12.5px/1 var(--f-ui);
+  cursor: pointer;
+}
+.vp-parti-grupo button:last-child {
+  border-right: 0;
+}
+.vp-parti-grupo button.activo {
+  background: linear-gradient(#e6c27a, #b98a3e);
+  color: #24170e;
+}
+.vp-parti-grupo button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.vp-parti-grupo button:focus-visible,
+.vp-parti-denuevo:focus-visible {
+  outline: 2px solid #f6e7c8;
+  outline-offset: -3px;
+}
+.vp-parti-grupo.figuras button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  padding: 0;
+}
+.vp-parti-grupo.figuras svg {
+  height: 24px;
+  width: 18px;
+  fill: currentColor;
+}
+.vp-parti-denuevo {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--linea);
+  border-radius: 999px;
+  background: none;
+  color: var(--texto-2);
+  font: 600 12.5px/1 var(--f-ui);
+  cursor: pointer;
+}
+/* El papel: partitura vieja, con tinta sepia; lo elegido y el lápiz, en tinta azul */
+.vp-notas-cuerpo.pg-papel-fondo {
+  --papel: #efe2c4;
+  --tinta: #24170e;
+  background: var(--papel);
+}
+.pg-papel-fondo .vp-notas-rejilla {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.pg-papel-fondo .vp-parti-regla {
+  flex: none;
+}
+.pg-fila {
+  flex: 1 0 auto;
+  display: flex;
+  width: max-content;
+}
+.pg-cabecera {
+  position: sticky;
+  left: 0;
+  z-index: 5;
+  flex: none;
+  background: var(--papel);
+  box-shadow: 6px 0 8px -6px rgba(36, 23, 14, 0.5);
+}
+.pg {
+  display: block;
+  flex: none;
+  align-self: flex-start;
+  fill: var(--tinta);
+  touch-action: pan-x pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pg.con-lapiz {
+  cursor: crosshair;
+}
+.pg-lineas {
+  opacity: 0.55;
+}
+.pg-compas {
+  font: 700 3.02px "Times New Roman", "Tinos", "Liberation Serif", serif;
+}
+.pg-tab {
+  font: 700 1.7px "Times New Roman", "Liberation Serif", serif;
+}
+.pg-traste {
+  font: 700 1.45px var(--f-ui);
+}
+.pg-papel {
+  fill: var(--papel);
+}
+.pg-silencio {
+  opacity: 0.72;
+}
+.pg-nota.elegida {
+  fill: #1d5c94;
+}
+.pg-halo {
+  fill: rgba(29, 92, 148, 0.2);
+}
+.pg-fantasma {
+  fill: #1d5c94;
+  opacity: 0.45;
+  pointer-events: none;
+}
+.pg-toque {
+  fill: transparent;
+  cursor: ns-resize;
+}
+.pg-toque:focus {
+  outline: none;
+}
+.pg-papel-fondo .vp-parti-cabezal {
+  background: #c8491f;
+}
+.pg-papel-fondo .vp-parti-cabezal.piano {
+  background: #14796a;
+}
+/* El móvil tumbado: la partitura ocupa la pantalla entera */
+@media (max-height: 480px) and (orientation: landscape) {
+  .vp-parti {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    height: auto;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  .vp-parti .vp-notas-barra {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-block: 4px;
+  }
+  .vp-parti .vp-notas-barra > * {
+    flex: none;
+  }
+  .vp-parti .vp-notas-titulo {
+    display: none;
+  }
+  .vp-parti .vp-notas-cerrar {
+    position: sticky;
+    right: 0;
+    margin-left: auto;
+  }
+  .vp-parti-mandos {
+    padding-block: 4px;
+  }
+  .vp-parti .vp-notas-ayuda {
+    padding-block: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

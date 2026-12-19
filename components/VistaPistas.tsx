@@ -55,7 +55,7 @@ import { IconoMarca } from "./TransporteMesa";
 import InspectorPistas, { type CanalInspector } from "./InspectorPistas";
 import EditorNotas, { type DatosNotas } from "./EditorNotas";
 import EditorCorte, { type PiezaCorte } from "./EditorCorte";
-import EditorPartitura from "./EditorPartitura";
+import EditorPartitura, { esTeclaDePartitura } from "./EditorPartitura";
 import { instrumentoDe, type FuentePartitura, type InstrumentoPartitura, type Partitura } from "@/lib/pistas/partitura";
 import { EVENTO_AJUSTES, leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 import { atajosDeFabrica, choques, guardarAtajos, leerAtajos, MENU_HERRAMIENTAS, ORDENES, ordenDe, RESERVADAS, teclasDe, textoTeclas, type IdOrden, type MapaAtajos } from "@/lib/pistas/atajos";
@@ -145,7 +145,9 @@ interface Props {
   /** La tonalidad en la que se canta en una toma (para proponerla al afinar) */
   onTonalidad: (id: string) => Promise<Tonalidad | null>;
   /** La partitura de una toma o de una pista de la canción, escuchada como ese instrumento */
-  onPartitura: (fuente: FuentePartitura, instrumento: InstrumentoPartitura, progreso: (p: number) => void) => Promise<Partitura | string>;
+  onPartitura: (fuente: FuentePartitura, instrumento: InstrumentoPartitura, progreso: (p: number) => void, deNuevo?: boolean) => Promise<Partitura | string>;
+  /** Guarda una partitura corregida a mano (false: no cabe en el aparato) */
+  onGuardarPartitura: (fuente: FuentePartitura, p: Partitura) => boolean;
   /** «Afinar la voz»: la misma toma, afinada en la tonalidad (`escala`: «sola», «cromatica» o «tónica:modo») con esa fuerza */
   onAfinar: (id: string, escala: string, tonalidad: Tonalidad, fuerza: number, progreso: (p: number) => void) => Promise<string | null>;
   /** Las notas que se cantan en una toma, sin afinar (para el afinador); el motivo si no se puede */
@@ -891,6 +893,7 @@ export default function VistaPistas({
   onEditar: onEditarFuera,
   onTonalidad,
   onPartitura,
+  onGuardarPartitura,
   onAfinar: onAfinarFuera,
   onNotas,
   onAfinarNotas: onAfinarNotasFuera,
@@ -4280,6 +4283,8 @@ export default function VistaPistas({
       const objetivo = e.target;
       if (objetivo instanceof HTMLElement && (objetivo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(objetivo.tagName))) return;
       if (tomaNotas) return;
+      // (con «Partitura» abajo: ↶ ↷, las flechas, las figuras y Supr son para ella)
+      if (verPartitura && esTeclaDePartitura(e)) return;
       // (con «Cortar» abajo, Supr, Retroceso y S son para él: lo elegido allí)
       if (verCorte && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "Delete" || e.key === "Backspace" || (e.key.toLowerCase() === "s" && !e.shiftKey))) return;
       // (con un menú o una ventana abierta, Esc la cierra; lo demás es para ella)
@@ -5257,7 +5262,8 @@ export default function VistaPistas({
           instrumento={fuenteAbajo.instrumento}
           notacion={notacion}
           posicion={posicion}
-          cargar={(instrumento, progreso) => onPartitura(fuenteAbajo.fuente, instrumento, progreso)}
+          cargar={(instrumento, progreso, deNuevo) => onPartitura(fuenteAbajo.fuente, instrumento, progreso, deNuevo)}
+          guardar={(p) => onGuardarPartitura(fuenteAbajo.fuente, p)}
           onIr={onIr}
           onCerrar={() => setAbajo(null)}
         />
