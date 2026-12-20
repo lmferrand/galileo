@@ -29,9 +29,9 @@ const SUPABASE = (() => {
 const HF = "https://huggingface.co https://*.huggingface.co https://*.hf.co";
 const CSP = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net${process.env.NODE_ENV === "production" ? "" : " 'unsafe-eval'"}`,
+  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${process.env.NODE_ENV === "production" ? "" : " 'unsafe-eval'"}`,
   "style-src 'self' 'unsafe-inline'",
-  `connect-src 'self' blob: data: ${SUPABASE ? `https://${SUPABASE} wss://${SUPABASE}` : ""} ${HF} https://cdn.jsdelivr.net`,
+  `connect-src 'self' blob: data: ${SUPABASE ? `https://${SUPABASE} wss://${SUPABASE}` : ""} ${HF}`,
   `img-src 'self' data: blob: ${SUPABASE ? `https://${SUPABASE}` : ""}`,
   `media-src 'self' data: blob: ${SUPABASE ? `https://${SUPABASE}` : ""} ${HF}`,
   "font-src 'self' data:",

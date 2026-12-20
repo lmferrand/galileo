@@ -1,0 +1,6 @@
+Motor para los modelos que escuchan música dentro del aparato: ONNX Runtime Web, de Microsoft (licencia MIT).
+De https://www.npmjs.com/package/onnxruntime-web (versión 1.27.0, carpeta dist), sin cambios.
+Va aquí, y no desde otra web, porque con varios núcleos el motor carga una parte suya con una dirección
+«blob:» si viene de fuera, y las normas de seguridad de la app (CSP, next.config.ts) no lo dejan: entre la
+v182 y la v204 separar una canción en el propio aparato no arrancaba (visto el 20-dic-2026).
+Para cambiar de versión: otra carpeta con su número, y la dirección en separador.worker.js y acordes.worker.js.

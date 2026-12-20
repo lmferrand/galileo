@@ -24,8 +24,8 @@
 //                       { tipo: 'hecho', frames, bloques }
 //                       { tipo: 'error', mensaje }
 
-const ORT_VERSION = "1.27.0";
-const ORT_URL = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/ort.wasm.min.mjs`;
+// (el motor, de la propia app: de otra web, las normas de seguridad no lo dejan ir con varios núcleos. Ver public/motor/LEEME.txt)
+const ORT_URL = "/motor/1.27.0/ort.wasm.min.mjs";
 const MODELO_URL = "https://huggingface.co/kramp/htdemucs-6s-webgpu-onnx/resolve/main/htdemucs_6s.onnx";
 const MODELO_BYTES = 284797240;
 const ETAPAS = "/separador/v2/";
