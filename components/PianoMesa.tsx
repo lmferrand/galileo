@@ -1,14 +1,17 @@
 "use client";
 
-// La pantalla del piano de cola de la Mesa (lib/piano): si el piano USB está conectado, cómo va la
-// carga del sonido, los pedales y un teclado de 88 teclas que se ilumina con lo que tocas. Las teclas
+// La pantalla del piano de cola de la Mesa (lib/piano): si el piano USB está conectado, qué piano suena
+// y con qué efectos (SonidoPiano), y un teclado de 88 teclas que se ilumina con lo que tocas. Las teclas
 // de la pantalla también suenan (con el ratón o el dedo: más abajo en la tecla, más fuerte), para
 // probar sin piano. Se abre desde los efectos de la entrada que tiene el piano.
 
-import { useEffect, useSyncExternalStore, type PointerEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type PointerEvent } from "react";
+import SonidoPiano from "./SonidoPiano";
 import { mesa } from "@/lib/mesa/mesa";
+import { leerAjustesPiano, type AjustesPiano } from "@/lib/piano/ajustes";
 import { NOTA_MAX, NOTA_MIN, type PianoCola } from "@/lib/piano/cola";
 import { pedirMidi, useMidi } from "@/lib/piano/midi";
+import { PIANOS } from "@/lib/piano/pianos";
 import { usePasoAtras } from "@/lib/atras";
 
 const NEGRAS = new Set([1, 3, 6, 8, 10]);
@@ -62,6 +65,12 @@ export default function PianoMesa({
   useCambiosDe(piano);
   const midi = useMidi();
   usePasoAtras(true, 5, onCerrar);
+  // (se monta al abrirla, ya en el aparato: lo guardado se puede leer al empezar)
+  const [sonido, setSonido] = useState<AjustesPiano>(leerAjustesPiano);
+  const cambiarSonido = (a: AjustesPiano) => {
+    setSonido(a);
+    mesa.aplicarPiano(a);
+  };
 
   // Escape cierra (la Mesa no se va)
   useEffect(() => {
@@ -82,6 +91,8 @@ export default function PianoMesa({
   const carga = piano?.carga;
   const porcentaje = carga && carga.total ? Math.round((carga.hechas / carga.total) * 100) : 0;
   const cargando = !!carga && carga.hechas < carga.total;
+  // (mientras se prepara otro piano, se sigue tocando con el de antes)
+  const otro = !!carga && !!piano && piano.sonando !== carga.piano;
 
   let conexion: string;
   if (midi.estado === "sin-soporte")
@@ -137,11 +148,27 @@ export default function PianoMesa({
         {encendida && cargando && (
           <div className="piano-carga" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={porcentaje} aria-label="Preparando el piano">
             <span style={{ width: `${porcentaje}%` }} />
-            <p>{carga?.lista ? `Ya puedes tocar. Terminando de preparar el piano: ${porcentaje} %` : `Preparando el piano: ${porcentaje} %`}</p>
+            <p>
+              {otro && carga
+                ? `Preparando «${PIANOS[carga.piano].nombre}»: ${porcentaje} %. Mientras, suena «${PIANOS[piano.sonando].nombre}».`
+                : carga?.lista
+                  ? `Ya puedes tocar. Terminando de preparar el piano: ${porcentaje} %`
+                  : `Preparando el piano: ${porcentaje} %`}
+            </p>
           </div>
         )}
-        {encendida && carga?.error && !cargando && <p className="piano-aviso">Faltan algunas notas: comprueba la conexión y vuelve a abrir el piano.</p>}
+        {encendida && carga?.error && !cargando && (
+          <p className="piano-aviso">
+            {otro ? `«${PIANOS[carga.piano].nombre}» no se ha podido bajar: sigue sonando «${PIANOS[piano.sonando].nombre}».` : "Faltan algunas notas."} Comprueba la conexión y{" "}
+            <button type="button" className="pc-reintentar" onClick={() => void piano?.cargar(carga.piano)}>
+              vuelve a intentarlo
+            </button>
+            .
+          </p>
+        )}
       </div>
+
+      <SonidoPiano ajustes={sonido} onCambio={cambiarSonido} carga={encendida ? (carga ?? null) : null} sonando={encendida && piano && carga?.lista ? piano.sonando : null} pulsadas={piano?.pulsadas} pedal={piano?.pedal} />
 
       <div className="piano-pedales" aria-label="Pedales">
         <span className={`piano-pedal${piano?.suave ? " on" : ""}`}>Suave</span>
@@ -180,8 +207,7 @@ export default function PianoMesa({
         </div>
       </div>
 
-      <p className="piano-ayuda">REC graba las notas que tocas, con su fuerza y el pedal, en la pista del piano. Se ven en la vista de pistas y en «Partitura».</p>
-      <p className="piano-credito">Piano de cola: «Salamander Grand Piano», de Alexander Holm (licencia CC BY 3.0).</p>
+      <p className="piano-ayuda">REC graba las notas que tocas, con su fuerza y el pedal, en la pista del piano. Luego, en la vista de pistas, puedes cambiarle el piano a lo grabado.</p>
     </div>
   );
 }

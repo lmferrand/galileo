@@ -41,7 +41,7 @@ if (trozos.length === 0) {
 }
 
 // Lo de public/. Fuera: la canción de ejemplo (11 MB: se baja al pedirla y se queda en el aparato), el
-// piano de cola (22 MB: lo baja lib/piano/cola al elegirlo y lo guarda en su caché), el motor de los
+// los pianos de cola (de 17 a 26 MB cada uno: lib/piano/cola baja cada uno al elegirlo y lo guarda en su caché), el motor de los
 // modelos (13 MB: lo guarda el service worker la primera vez que se usa),
 // el propio service worker, esta lista y los textos que nadie pide.
 const publico = join(raiz, "public");

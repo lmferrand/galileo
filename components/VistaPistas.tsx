@@ -45,6 +45,9 @@ import { colorDe, iniciales } from "@/lib/proyectos/sala";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { conMomentos, finDe, lineaEn, type LineaLetra } from "@/lib/pistas/letra";
 import { usePasoAtras } from "@/lib/atras";
+import type { AjustesPiano } from "@/lib/piano/ajustes";
+import { PIANOS } from "@/lib/piano/pianos";
+import PianoDeToma, { type TomaDePiano } from "./PianoDeToma";
 import { conCorte, piezasDe, trozoMovido, type Edicion } from "@/lib/pistas/editar";
 import { ONDA_DETALLE_POR_SEGUNDO, ONDA_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
 import { alturaDeNotas, FUERZAS, grupoDeFuerza, type NotasPiano } from "@/lib/piano/notas";
@@ -157,6 +160,10 @@ interface Props {
   onNotas: (id: string, progreso: (p: number) => void) => Promise<DatosNotas | string>;
   /** El afinador: afina la toma en su sitio con esta receta (null: como la grabaste); `sesion`, cada vez que se abre */
   onAfinarNotas: (id: string, sesion: string, receta: RecetaAfinar | null, progreso?: (p: number) => void) => Promise<string | null>;
+  /** Una toma de piano: sus notas y con qué piano se grabó (o el motivo si no se puede) */
+  onPiano: (id: string) => Promise<TomaDePiano | string>;
+  /** Le cambia el piano o sus efectos (se puede deshacer); el motivo si no se puede */
+  onCambiarPiano: (id: string, a: AjustesPiano, progreso: (p: number) => void) => Promise<string | null>;
   /** El pulso de la base (las líneas del compás y la cuadrícula con imán); null si aún no se sabe */
   pulso: ClickCancion | null;
   buscandoPulso: "no" | "buscando" | "sin";
@@ -956,6 +963,8 @@ export default function VistaPistas({
   onAfinar: onAfinarFuera,
   onNotas,
   onAfinarNotas: onAfinarNotasFuera,
+  onPiano,
+  onCambiarPiano: onCambiarPianoFuera,
   pulso,
   buscandoPulso,
   onBuscarPulso,
@@ -1084,6 +1093,7 @@ export default function VistaPistas({
   const onEditar: Props["onEditar"] = (id, e) => conAviso(bloqueo(filaDeToma(id)), () => onEditarFuera(id, e));
   const onAfinar: Props["onAfinar"] = (id, ...r) => conAviso(bloqueo(filaDeToma(id)), () => onAfinarFuera(id, ...r));
   const onAfinarNotas: Props["onAfinarNotas"] = (id, ...r) => conAviso(bloqueo(filaDeToma(id)), () => onAfinarNotasFuera(id, ...r));
+  const onCambiarPiano: Props["onCambiarPiano"] = (id, ...r) => conAviso(bloqueo(filaDeToma(id)), () => onCambiarPianoFuera(id, ...r));
   const onBorrar: Props["onBorrar"] = (id) => conAviso(bloqueo(filaDeToma(id)), () => onBorrarFuera(id));
   const onEstirar: Props["onEstirar"] = (clave, ...r) => conAviso(bloqueo(filaDeClave(clave)), () => onEstirarFuera(clave, ...r));
   const onUnir: Props["onUnir"] = (c) =>
@@ -1233,6 +1243,8 @@ export default function VistaPistas({
   /** Mientras se estira de verdad (puede tardar): por dónde va */
   const [estirando, setEstirando] = useState<{ clave: string; hecho: number } | null>(null);
   const [editando, setEditando] = useState(false);
+  /** La toma de piano a la que se le está cambiando el piano (components/PianoDeToma) */
+  const [pianoDe, setPianoDe] = useState<{ id: string; nombre: string } | null>(null);
   const [nota, setNota] = useState<string | null>(null);
   /** Lo elegido con el Puntero (clips de pistas, tomas sueltas, carpetas): se mueve, se copia y se borra junto */
   const [sel, setSel] = useState<string[]>([]);
@@ -4359,7 +4371,7 @@ export default function VistaPistas({
       }
       const objetivo = e.target;
       if (objetivo instanceof HTMLElement && (objetivo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(objetivo.tagName))) return;
-      if (tomaNotas) return;
+      if (tomaNotas || pianoDe) return;
       // (con «Partitura» abajo: ↶ ↷, las flechas, las figuras y Supr son para ella)
       if (verPartitura && esTeclaDePartitura(e)) return;
       // (con «Cortar» abajo, Supr, Retroceso y S son para él: lo elegido allí)
@@ -5330,6 +5342,18 @@ export default function VistaPistas({
           onCerrar={() => setAbajo(null)}
         />
       )}
+      {pianoDe && (
+        <PianoDeToma
+          nombre={pianoDe.nombre}
+          leer={() => onPiano(pianoDe.id)}
+          onPoner={async (a, progreso) => {
+            const motivo = await onCambiarPiano(pianoDe.id, a, progreso);
+            if (!motivo) setNota(`«${pianoDe.nombre}» suena ahora con el piano «${PIANOS[a.piano].nombre}». ↶ lo deshace.`);
+            return motivo;
+          }}
+          onCerrar={() => setPianoDe(null)}
+        />
+      )}
       {verPartitura && fuenteAbajo && (
         <EditorPartitura
           key={fuenteAbajo.clave}
@@ -5670,7 +5694,21 @@ export default function VistaPistas({
                 >
                   𝄞 Partitura
                 </button>
-                {!tocada(tomaSel) && (
+                {tocada(tomaSel) ? (
+                  <button
+                    type="button"
+                    className="boton-secundario"
+                    disabled={editando}
+                    onClick={() => {
+                      setAviso(null);
+                      setNota(null);
+                      if (tocando) onAlternar();
+                      setPianoDe({ id: tomaSel.id, nombre: tomaSel.nombre });
+                    }}
+                  >
+                    Cambiar de piano
+                  </button>
+                ) : (
                   <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirAfinar(tomaSel)}>
                     Afinar la voz
                   </button>
@@ -5700,7 +5738,7 @@ export default function VistaPistas({
               <p className="vp-aviso">{aviso}</p>
             ) : editando ? (
               <p className="vp-ayuda">Guardando el cambio…</p>
-            ) : nota && piezaSel ? (
+            ) : nota && (piezaSel || tocada(tomaSel)) ? (
               <p className="vp-ayuda">{nota}</p>
             ) : afinar?.id === tomaSel.id ? null : editable ? (
               <p className="vp-ayuda">

@@ -9,6 +9,7 @@ import "./pistas.css";
 import "./aprender.css";
 import "./mesa.css";
 import "./equipo.css";
+import "./piano.css";
 import "./legal.css";
 
 const bodoni = Bodoni_Moda({

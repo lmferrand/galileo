@@ -14,8 +14,8 @@
 // (`enMesa`, desde la hoja de efectos de INPUT 1 o 2): la palanca enciende las entradas de la Mesa,
 // el sonido lo lleva ella (suena con la canción y REC lo graba) y al cerrar sigue sonando.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { accesible, useArrastre, type PropsMando } from "./MandosMesa";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Rueda } from "./MandosMesa";
 import { ampli, type EstadoAmpli } from "@/lib/ampli/ampli";
 import { mesa } from "@/lib/mesa/mesa";
 import { EQUIPOS, MANDOS_AMPLI, enDiez, guardarEquipo, leerEquipo, type AjustesEquipo, type AjustesPedal, type EquipoId, type Pedal } from "@/lib/ampli/ajustes";
@@ -36,25 +36,6 @@ const useEstadoAmpli = (): EstadoAmpli =>
     () => ampli.estado,
     () => "apagado",
   );
-
-/** Una rueda: gira tres cuartos de vuelta, de 0 a 10. Mientras se mueve, enseña su valor encima. */
-function Rueda({ p, etiqueta }: { p: PropsMando; etiqueta: string }) {
-  const manejo = useArrastre(p, () => 150);
-  const frac = (p.valor - p.min) / (p.max - p.min);
-  return (
-    <div className="eq-mando">
-      <span className="eq-rueda" {...accesible(p)} {...manejo} style={{ "--giro": `${-135 + frac * 270}deg` } as CSSProperties}>
-        <span className="eq-rueda-tapa" aria-hidden="true" />
-      </span>
-      <output className="eq-valor" aria-hidden="true">
-        {p.ver(p.valor)}
-      </output>
-      <span className="eq-mando-nombre" aria-hidden="true">
-        {etiqueta}
-      </span>
-    </div>
-  );
-}
 
 function PedalVista({
   pedal,

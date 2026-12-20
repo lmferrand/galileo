@@ -15,7 +15,7 @@
 // copia y siguen probando la red por detrás) hasta que vuelva a contestar: si no, cada pestaña
 // sumaba sus segundos de espera.
 
-const CACHE = "clavija-app-v209";
+const CACHE = "clavija-app-v210";
 // El motor de los modelos que escuchan música (13 MB): no cambia con cada versión de la app, así que se guarda aparte
 const CACHE_MOTOR = "clavija-modelo-motor";
 
@@ -152,7 +152,8 @@ self.addEventListener("fetch", (e) => {
     return;
   }
 
-  // El piano de cola (22 MB): lo guarda lib/piano/cola en su propia caché, que no se borra con cada versión
+  // Los pianos de cola (de 17 a 26 MB cada uno): los guarda lib/piano/cola, cada uno en su propia caché
+  // (clavija-modelo-piano-…), que no se borra con cada versión; solo se bajan los que se eligen
   if (url.pathname.startsWith("/piano/")) return;
 
   // El motor lleva su versión en la dirección: una vez guardado, ya no se pide más

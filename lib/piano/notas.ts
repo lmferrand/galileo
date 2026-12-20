@@ -23,7 +23,7 @@ export interface NotasPiano {
   /** Por orden: la que empieza antes, primero (a la vez, la más grave) */
   notas: NotaPiano[];
   pedal: PedalPiano[];
-  /** Los mandos del canal con que se grabó (lib/mesa/ajustes), para volver a sacar su sonido igual con otro piano */
+  /** Con qué piano, qué efectos y qué mandos de su canal se grabó (lib/piano/rehacer), para volver a sacar su sonido o cambiarlo */
   canal?: unknown;
 }
 

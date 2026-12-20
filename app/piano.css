@@ -1,0 +1,393 @@
+/* El sonido del piano de cola (components/SonidoPiano): el piano dibujado, los pianos para elegir y sus
+   efectos. El resto de su pantalla (la placa, el teclado) está en mesa.css, con «.piano-». */
+
+.piano-mesa.de-toma {
+  /* (encima de la vista de pistas) */
+  z-index: 90;
+}
+
+.pc-sonido {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 14px;
+  width: min(1180px, 100%);
+}
+/* (en el ordenador y en un móvil tumbado: el piano a la izquierda y lo de elegir a la derecha) */
+@media (min-width: 860px), (orientation: landscape) and (min-width: 600px) {
+  .pc-sonido {
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+    column-gap: 26px;
+    align-items: center;
+  }
+  .pc-panel,
+  .pc-credito {
+    grid-column: 1 / -1;
+  }
+}
+
+.de-toma .piano-placa p {
+  text-wrap: balance;
+}
+
+/* ---------------- El acabado de cada piano: laca negra, caoba, nogal y marfil ---------------- */
+.acabado-concierto {
+  --claro: #4a423d;
+  --medio: #1c1715;
+  --oscuro: #080606;
+  --trazo: #8b7d70;
+  --reflejo: #e8c878;
+}
+.acabado-calido {
+  --claro: #a4512f;
+  --medio: #6b2a17;
+  --oscuro: #35110a;
+  --trazo: #d08a62;
+  --reflejo: #f6d58e;
+}
+.acabado-redondo {
+  --claro: #b98a52;
+  --medio: #7d5429;
+  --oscuro: #432a12;
+  --trazo: #e0b982;
+  --reflejo: #ffe3a6;
+}
+.acabado-intimo {
+  --claro: #fffaf0;
+  --medio: #e6dac3;
+  --oscuro: #b3a284;
+  --trazo: #fffdf7;
+  --reflejo: #a3762c;
+}
+
+/* ---------------- El piano ---------------- */
+.pc-escena {
+  position: relative;
+  width: min(560px, 100%);
+}
+.pc-escena svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.pc-claro,
+.pc-medio,
+.pc-oscuro {
+  transition: stop-color var(--dur-media, 240ms);
+}
+.pc-claro {
+  stop-color: var(--claro);
+}
+.pc-medio {
+  stop-color: var(--medio);
+}
+.pc-oscuro {
+  stop-color: var(--oscuro);
+}
+.pc-sombra {
+  fill: rgba(0, 0, 0, 0.45);
+}
+.pc-pata {
+  fill: var(--medio);
+  stroke: var(--oscuro);
+}
+.pc-pata.atras {
+  fill: var(--oscuro);
+}
+.pc-laton {
+  fill: #d8ad5c;
+  stroke: #7c5a20;
+  stroke-width: 0.8;
+}
+/* (el pedal derecho baja con el tuyo) */
+.pc-pisa {
+  transition: transform 90ms ease-out;
+}
+.pc-pisa.abajo {
+  fill: #ffd87e;
+  transform: translateY(4px);
+}
+.pc-arpa {
+  fill: none;
+  stroke: rgba(70, 40, 8, 0.6);
+  stroke-width: 1;
+}
+.pc-apoyo {
+  fill: none;
+  stroke: var(--trazo);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
+.pc-canto {
+  fill: none;
+  stroke: var(--trazo);
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+}
+.pc-reflejo path {
+  fill: none;
+  stroke: var(--reflejo);
+  stroke-opacity: 0.22;
+  stroke-width: 0.9;
+}
+.pc-vibran path {
+  fill: none;
+  stroke: #ffd070;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px rgba(255, 190, 70, 0.95));
+}
+.pc-teclas {
+  fill: #f6efde;
+}
+.pc-brillo {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.28);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+.pc-moldura {
+  fill: none;
+  stroke: var(--oscuro);
+  stroke-opacity: 0.7;
+  stroke-width: 1.4;
+}
+.pc-atril {
+  fill: var(--medio);
+  stroke: var(--trazo);
+  stroke-width: 0.8;
+}
+/* Por donde se coge la tapa: ella entera */
+.pc-asa {
+  position: absolute;
+  left: 26%;
+  right: 8%;
+  top: 0;
+  height: 60%;
+  border-radius: 12px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.pc-asa:focus-visible {
+  outline: 2px solid #f2b544;
+  outline-offset: -2px;
+}
+.pc-tapa-texto {
+  margin: 2px 0 0;
+  font-size: 13px;
+  text-align: center;
+  color: rgba(243, 232, 214, 0.72);
+}
+.pc-tapa-texto b {
+  color: #f3e8d6;
+}
+
+/* ---------------- Los pianos para elegir ---------------- */
+.pc-elegir {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+.pc-pianos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.pc-piano {
+  position: relative;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  column-gap: 11px;
+  align-content: center;
+  overflow: hidden;
+  padding: 10px 11px;
+  border: 1px solid rgba(241, 213, 157, 0.2);
+  border-radius: 10px;
+  background: rgba(18, 10, 6, 0.5);
+  color: #f3e8d6;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pc-piano svg {
+  grid-row: 1 / -1;
+  align-self: center;
+  width: 56px;
+  height: auto;
+}
+.pc-piano[aria-checked="true"] {
+  border-color: #d9b26a;
+  background: rgba(120, 82, 32, 0.38);
+  box-shadow: inset 0 0 0 1px #d9b26a;
+}
+.pc-piano:focus-visible,
+.pc-sonidos button:focus-visible,
+.pc-salas button:focus-visible {
+  outline: 2px solid #f2b544;
+  outline-offset: 2px;
+}
+.pc-silueta {
+  fill: var(--medio);
+  stroke: var(--trazo);
+  stroke-width: 1.2;
+}
+.pc-silueta-cuerdas {
+  fill: none;
+  stroke: var(--reflejo);
+  stroke-opacity: 0.6;
+  stroke-width: 0.8;
+}
+.pc-silueta-teclas {
+  fill: #f6efde;
+}
+.pc-piano-nombre {
+  font: 700 16px/1.2 var(--f-display);
+}
+.pc-piano-caracter {
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: rgba(243, 232, 214, 0.82);
+  text-wrap: balance;
+}
+.pc-piano-estado {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.25;
+  color: rgba(243, 232, 214, 0.6);
+  font-variant-numeric: tabular-nums;
+}
+.pc-piano[aria-checked="true"] .pc-piano-estado {
+  color: #f1cd86;
+}
+.pc-piano-barra {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: #f2b544;
+  transition: width var(--dur-corta, 160ms) linear;
+}
+.pc-sonidos,
+.pc-salas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pc-sonidos button {
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid rgba(241, 213, 157, 0.35);
+  border-radius: 999px;
+  background: rgba(18, 10, 6, 0.6);
+  color: rgba(243, 232, 214, 0.88);
+  font: 700 13px/1 var(--f-ui);
+  cursor: pointer;
+}
+.pc-sonidos button[aria-pressed="true"] {
+  border-color: #d9b26a;
+  background: #d9b26a;
+  color: #1b1009;
+}
+
+/* ---------------- Los mandos, en una chapa de latón (equipo.css: .eq-panel y sus ruedas) ---------------- */
+.pc-panel {
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 18px 10px 12px;
+  font-size: 11.5px;
+}
+.pc-ruedas {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  width: 100%;
+}
+.pc-ruedas .eq-rueda {
+  width: 44px;
+  height: 44px;
+}
+.pc-ruedas .eq-mando {
+  gap: 9px;
+}
+.pc-ruedas .eq-mando-nombre {
+  font-size: 12.5px;
+}
+.pc-ruedas .eq-rueda:focus-visible {
+  outline: 2px solid #2a1a0a;
+  outline-offset: 7px;
+}
+/* (la sala, junto a su rueda: la de la derecha) */
+.pc-salas {
+  align-self: flex-end;
+  justify-content: flex-end;
+}
+.pc-salas button {
+  min-height: 30px;
+  padding: 0 11px;
+  border: 1px solid rgba(42, 26, 10, 0.45);
+  border-radius: 999px;
+  background: rgba(255, 244, 214, 0.28);
+  color: #2a1a0a;
+  font: 700 12.5px/1 var(--f-ui);
+  cursor: pointer;
+}
+.pc-salas button[aria-pressed="true"] {
+  background: #2a1a0a;
+  color: #f3e0b4;
+}
+.pc-credito {
+  margin: 0;
+}
+.pc-reintentar {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #f2b544;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.pc-poner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+@media (max-width: 700px) {
+  .pc-ruedas {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    row-gap: 18px;
+  }
+  .pc-salas {
+    align-self: center;
+    justify-content: center;
+  }
+}
+@media (max-width: 420px) {
+  .pc-piano {
+    grid-template-columns: 40px minmax(0, 1fr);
+    column-gap: 8px;
+    padding: 9px 8px;
+  }
+  .pc-piano svg {
+    width: 40px;
+  }
+  .pc-salas button,
+  .pc-sonidos button {
+    min-height: 36px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pc-pisa,
+  .pc-piano-barra,
+  .pc-claro,
+  .pc-medio,
+  .pc-oscuro {
+    transition: none;
+  }
+}

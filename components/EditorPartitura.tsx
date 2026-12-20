@@ -327,7 +327,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const inicios = penta && m ? m.compases.map((c) => ({ c: c.c, x: c.x * esp })) : Array.from({ length: compases }, (_, k) => ({ c: cPrimero + k, x: k * semis * semi }));
 
   // ---- Oír lo escrito con el piano ----
-  const sonando = useRef<{ ctx: AudioContext; timer: ReturnType<typeof setInterval> | null; raf: number } | null>(null);
+  const sonando = useRef<{ ctx: AudioContext; piano: PianoCola; timer: ReturnType<typeof setInterval> | null; raf: number } | null>(null);
   /** Dónde va la línea del piano (px): con lo último que se ha pintado, aunque se corrija o se acerque mientras suena */
   const xPiano = useRef<(q: number) => number>(() => 0);
   useEffect(() => {
@@ -338,6 +338,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     if (!s) return;
     if (s.timer) clearInterval(s.timer);
     cancelAnimationFrame(s.raf);
+    s.piano.parar();
     void s.ctx.close().catch(() => undefined);
     sonando.current = null;
     if (cabezalPiano.current) cabezalPiano.current.style.display = "none";
@@ -351,9 +352,10 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     }
     if (!p || !p.notas.length) return;
     const ctx = new AudioContext();
+    // (con el piano elegido en la Mesa, sin sus efectos)
     const piano = new PianoCola(ctx, { ligero: true });
     piano.salida.connect(ctx.destination);
-    const s = { ctx, timer: null as ReturnType<typeof setInterval> | null, raf: 0 };
+    const s = { ctx, piano, timer: null as ReturnType<typeof setInterval> | null, raf: 0 };
     sonando.current = s;
     setOyendo("cargando");
     await piano.cargar();

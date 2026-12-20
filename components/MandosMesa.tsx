@@ -5,7 +5,7 @@
 // dos toques y se manejan con las flechas del teclado. Con el dedo sale la lupa (LupaMandos): mientras
 // se arrastra va el doble de fino, y con un toque se queda abierta para manejarlo en grande.
 
-import { useEffect, useId, useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useId, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { abrirLupa, cerrarLupa, fijarLupa, lupaActiva, refrescarLupa, type ColorLupa, type FormaLupa } from "@/lib/lupa";
 
 export interface PropsMando {
@@ -123,3 +123,25 @@ export const accesible = (p: PropsMando) => ({
   "aria-valuetext": p.ver(p.valor),
   "aria-disabled": p.desactivado || undefined,
 });
+
+/**
+ * Una rueda de latón (la de los amplis, los pedales y el piano; equipo.css): gira tres cuartos de vuelta.
+ * Mientras se mueve, enseña su valor encima.
+ */
+export function Rueda({ p, etiqueta }: { p: PropsMando; etiqueta: string }) {
+  const manejo = useArrastre(p, () => 150);
+  const frac = (p.valor - p.min) / (p.max - p.min);
+  return (
+    <div className="eq-mando">
+      <span className="eq-rueda" {...accesible(p)} {...manejo} style={{ "--giro": `${-135 + frac * 270}deg` } as CSSProperties}>
+        <span className="eq-rueda-tapa" aria-hidden="true" />
+      </span>
+      <output className="eq-valor" aria-hidden="true">
+        {p.ver(p.valor)}
+      </output>
+      <span className="eq-mando-nombre" aria-hidden="true">
+        {etiqueta}
+      </span>
+    </div>
+  );
+}

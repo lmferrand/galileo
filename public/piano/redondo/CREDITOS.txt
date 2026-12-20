@@ -1,0 +1,6 @@
+Piano «Redondo» de Galileo: uno de los pianos de cola de la «Versilian Community Sample Library» (VCSL),
+de Versilian Studios.
+Licencia Creative Commons Zero (CC0 1.0, dominio público): https://creativecommons.org/publicdomain/zero/1.0/
+Original: https://github.com/sgossner/VCSL
+Cambios: de 35 a 36 notas en 3 fuerzas de pulsación, igualadas de volumen, afinadas, recortadas y
+comprimidas en MP3.

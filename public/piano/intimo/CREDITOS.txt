@@ -1,0 +1,5 @@
+Piano «Íntimo» de Galileo: «Headroom Piano», de Bengt Nilsson, preparado para SFZ por kinwie.
+Licencia Creative Commons Reconocimiento 4.0 (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+Original: https://github.com/sfzinstruments/BengtNilsson.HeadroomPiano
+Cambios: solo los micros de cerca, 30 notas (una cada tres semitonos) en 5 fuerzas de pulsación, igualadas
+de volumen, afinadas, recortadas y comprimidas en MP3.

@@ -82,6 +82,9 @@ import { guardarPartitura, leerPartitura } from "@/lib/pistas/partiturasGuardada
 import { escuchar, partituraDe, type FuentePartitura, type InstrumentoPartitura, type Partitura } from "@/lib/pistas/partitura";
 import { escucharAcordes, partituraDeAcordes, partituraTocada } from "@/lib/pistas/acordes";
 import { callarNotas, componerNotas, correrNotas, estirarNotas, juntarNotas, moverNotas, ventanaNotas, type NotasPiano } from "@/lib/piano/notas";
+import type { AjustesPiano } from "@/lib/piano/ajustes";
+import { comoSeGrabo, rehacerPiano } from "@/lib/piano/rehacer";
+import type { TomaDePiano } from "./PianoDeToma";
 import {
   ajustesPorDefecto,
   guardarAjustesCancion,
@@ -1810,6 +1813,55 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     nueva.set(voz.subarray(0, Math.min(voz.length, datos.length)), a * 2);
     return nueva;
   };
+  // ---- El piano de una toma: con sus notas se vuelve a sacar su sonido, con otro piano o con otros efectos (lib/piano/rehacer) ----
+  /** Las notas de lo que suena de una toma y con qué piano se grabó, para oírla antes de cambiárselo */
+  const pianoDeToma = async (idToma: string): Promise<TomaDePiano | string> => {
+    const t = tomasAhora.current.find((x) => x.id === idToma);
+    const notas = t && (await notasDe(t));
+    return notas ? { notas, como: comoSeGrabo(notas) } : "Esta toma no guarda las notas que tocaste.";
+  };
+  /**
+   * Le cambia el piano (o los efectos) a una toma: su sonido sale entero de sus notas, como una versión
+   * nueva de la toma (la de antes sigue guardada para deshacer). En «Lo mejor», a cada toma de la que
+   * salen sus trozos, y se vuelve a componer.
+   */
+  const cambiarPiano = (idToma: string, piano: AjustesPiano, progreso: (p: number) => void): Promise<string | null> =>
+    enCola(async () => {
+      const id = cancion.id;
+      const t = tomasAhora.current.find((x) => x.id === idToma);
+      if (!t) return "Esa toma ya no está.";
+      const trozos = t.trozos;
+      const cuales = trozos ? tomasAhora.current.filter((x) => !x.trozos && trozos.some((z) => z.toma === x.id)) : [t];
+      const antes = fotoEstado();
+      const nuevas: { ficha: TomaCancion; datos: Int16Array; notas: NotasPiano }[] = [];
+      try {
+        for (const x of cuales) {
+          const notas = await leerNotasToma(id, fuenteDeToma(x));
+          if (!notas) return "Esta toma no guarda las notas que tocaste.";
+          const como = { ...comoSeGrabo(notas), piano };
+          const datos = await rehacerPiano(notas, (await enteraDe(x)).length >> 1, como, (p) => progreso((nuevas.length + p) / cuales.length));
+          if (idVivo.current !== id) return null;
+          nuevas.push({ ficha: { ...x, fuente: idNuevo(), ver: idNuevo() }, datos, notas: { ...notas, canal: como } });
+        }
+      } catch (e) {
+        return motivoDe(e, "No se ha podido sacar el sonido con ese piano: comprueba la conexión.");
+      }
+      if (!nuevas.length) return null;
+      try {
+        soltarFichas();
+        for (const n of nuevas) await guardarTomaCancion(id, n.ficha, crearWav(n.datos, FRECUENCIA), Infinity, undefined, n.notas);
+      } catch (e) {
+        // (si alguna ya se había guardado, se vuelve a como estaba)
+        apuntarFichas(tomasAhora.current);
+        return motivoDe(e, "No se ha podido guardar la toma con ese piano.");
+      }
+      if (idVivo.current !== id) return null;
+      for (const n of nuevas) fuentesTomas.current.set(`${id}:${fuenteDeToma(n.ficha)}`, n.datos);
+      ponerConNotas((ya) => new Set([...ya, ...nuevas.map((n) => fuenteDeToma(n.ficha))]));
+      apuntarPaso(antes);
+      await sincronizarTomas(tomasAhora.current.map((x) => nuevas.find((n) => n.ficha.id === x.id)?.ficha ?? x));
+      return rehacerLoMejorDe(nuevas[0].ficha);
+    });
   /** Lo que va del afinador abierto: los archivos que ha ido guardando (solo el último sigue haciendo falta) */
   const sesionAfinar = useRef<{ id: string; archivos: string[] } | null>(null);
   /**
@@ -3500,6 +3552,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onGuardarPartitura={(fuente, p) => guardarPartitura(cancion.id, fuente, p)}
         partituraAlEquipo={cancion.proyecto && cosasProyecto && !terminado ? partituraAlEquipo : undefined}
         onAfinarNotas={(idT, sesion, receta, p) => afinarEnSitio(idT, receta, sesion, p)}
+        onPiano={pianoDeToma}
+        onCambiarPiano={cambiarPiano}
         pulso={click}
         buscandoPulso={buscandoPulso}
         onBuscarPulso={() => void sacarElPulso(false)}

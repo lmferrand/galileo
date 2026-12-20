@@ -1,49 +1,37 @@
-// El piano de cola de la Mesa: «Salamander Grand Piano» de Alexander Holm (CC BY 3.0; ver
-// public/piano/cola/CREDITOS.txt). Son 30 notas grabadas (una cada tres semitonos, de La0 a Do8) en
-// 4 fuerzas de pulsación. Cada tecla suena con la grabación más cercana, afinada a su nota, y con la
-// fuerza que más se parece a cómo la tocas (entre una fuerza y la siguiente se ajusta el volumen).
-// Tiene pedal derecho (sostiene lo que sueltas), pedal izquierdo (más suave) y apagadores: al soltar,
-// la nota se apaga en un instante, más despacio en los graves. Las de arriba del todo no tienen
-// apagador, como en un piano de verdad. Suenan hasta 48 notas a la vez.
+// Los pianos de cola de la Mesa (lib/piano/pianos): cada uno con sus notas grabadas en varias fuerzas de
+// pulsación. Cada tecla suena con la grabación más cercana, afinada a su nota, y con la fuerza que más se
+// parece a cómo la tocas (entre una y la siguiente se ajusta el volumen). Tiene pedal derecho (sostiene lo
+// que sueltas), pedal izquierdo (más suave) y apagadores: al soltar, la nota se apaga en un instante, más
+// despacio en los graves. Las de arriba del todo no tienen apagador, como en un piano de verdad. Suenan
+// hasta 48 notas a la vez. Al cambiar de piano sigue sonando el de antes hasta que el nuevo está listo.
+// Detrás van sus efectos (lib/piano/efectos).
 //
-// Memoria: descomprimidas, las grabaciones ocupan mucho (duran de 4 a 26 s). En el ordenador se cargan
-// todas al empezar, enteras, tal cual (unos 580 MB de memoria: se sueltan al apagar la Mesa). En el
-// móvil se carga primero una fuerza y las otras a medida que se tocan (mientras, suena la que hay), con
-// las notas más cortas. Los MP3 se guardan en su propia caché del aparato
-// («clavija-modelo-piano-1», que el service worker no borra): no se vuelven a bajar con cada versión.
+// Memoria: descomprimidas, las grabaciones ocupan mucho (duran de 3 a 26 s). En el ordenador se cargan
+// todas al empezar, enteras, tal cual (de 370 a 580 MB de memoria según el piano: se sueltan al apagar la
+// Mesa). En el móvil se carga primero una fuerza y las otras a medida que se tocan (mientras, suena la que
+// hay), con las notas más cortas. Los MP3 de cada piano se guardan en su propia caché del aparato (el
+// service worker no las borra): no se vuelven a bajar con cada versión.
 
+import { leerAjustesPiano, type AjustesPiano } from "./ajustes";
+import { CadenaPiano } from "./efectos";
 import type { EventoPiano } from "./notas";
+import { capaDe, capaPorId, gananciaDe, muestraDe, PIANOS, type Capa, type Piano, type PianoId } from "./pianos";
 
-const RUTA = "/piano/cola/";
-const CACHE = "clavija-modelo-piano-1";
-export const CAPAS = [4, 8, 12, 16] as const;
-type Capa = (typeof CAPAS)[number];
-/** La fuerza (velocidad MIDI, 1–127) a la que suena cada grabación tal cual */
-const CENTRO: Record<Capa, number> = { 4: 28, 8: 60, 12: 92, 16: 122 };
-/** La que se carga primero (la más tocada) */
-const PRIMERA: Capa = 12;
-const ORDEN: Capa[] = [12, 8, 16, 4];
-const NOMBRES = ["C", "Cs", "D", "Ds", "E", "F", "Fs", "G", "Gs", "A", "As", "B"];
 /** La0 y Do8: las 88 teclas */
 export const NOTA_MIN = 21;
 export const NOTA_MAX = 108;
-const MUESTRAS = Array.from({ length: 30 }, (_, k) => NOTA_MIN + k * 3);
 /** Desde aquí arriba, sin apagador (Mi6 en adelante, como en los pianos de cola) */
-const SIN_APAGADOR = 89;
+export const SIN_APAGADOR = 89;
 const MAX_VOCES = 48;
 /** Volumen general: con muchas notas a la vez no satura (la Mesa limita al final, pero mejor no llegar) */
-const VOLUMEN = 0.5;
+export const VOLUMEN = 0.5;
 /** Frecuencia de las grabaciones: se descomprimen tal cual, sin pasar a otra */
 const FRECUENCIA = 44100;
 
-const nombreDe = (m: number) => `${NOMBRES[m % 12]}${Math.floor(m / 12) - 1}`;
-const archivo = (m: number, c: Capa) => `${RUTA}${nombreDe(m)}v${c}.mp3`;
 /** (las recortadas, aparte: en el ordenador la Mesa usa las enteras aunque la partitura haya cargado las cortas) */
-const clave = (m: number, c: Capa, ligero = false) => `${m}:${c}${ligero ? ":l" : ""}`;
-const muestraDe = (nota: number) => Math.min(NOTA_MAX, Math.max(NOTA_MIN, NOTA_MIN + Math.round((nota - NOTA_MIN) / 3) * 3));
-const capaDe = (v: number): Capa => (v <= 44 ? 4 : v <= 76 ? 8 : v <= 108 ? 12 : 16);
+const claveDe = (p: Piano, m: number, c: Capa, ligero = false) => `${p.id}:${m}:${c.id}${ligero ? ":l" : ""}`;
 /** Cuánto tarda en apagarse al soltar (constante de tiempo, s): los graves, más */
-const apagadoDe = (nota: number) => (nota < 36 ? 0.2 : nota < 60 ? 0.13 : 0.08);
+export const apagadoDe = (nota: number) => (nota < 36 ? 0.2 : nota < 60 ? 0.13 : 0.08);
 /** En el móvil, lo más que dura cada grabación (s), según lo grave que sea */
 const topeMovil = (m: number) => (m < 36 ? 8 : m < 60 ? 6 : m < 84 ? 4.5 : 3);
 
@@ -58,19 +46,19 @@ export function esLigero(): boolean {
 
 const entradas = new WeakMap<AudioBuffer, number>();
 /**
- * Dónde empieza a sonar una grabación (s): todas llevan unos milisegundos de silencio delante (de 6 a 12)
- * que, al tocar, se notarían como un piano que contesta tarde.
+ * Dónde empieza a sonar una grabación (s): todas llevan unos milisegundos de silencio delante (de 4 a 32,
+ * los pone el MP3) que, al tocar, se notarían como un piano que contesta tarde.
  */
-function entradaDe(b: AudioBuffer): number {
+export function entradaDe(b: AudioBuffer): number {
   const ya = entradas.get(b);
   if (ya !== undefined) return ya;
   const canales = Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c));
   const mira = Math.min(b.length, Math.round(0.5 * b.sampleRate));
   let pico = 0;
   for (const d of canales) for (let i = 0; i < mira; i++) pico = Math.max(pico, Math.abs(d[i]));
-  // (como mucho 30 ms: nunca se come el golpe del martillo)
+  // (como mucho 45 ms: nunca se come el golpe del martillo)
   let i = 0;
-  const tope = Math.min(mira, Math.round(0.03 * b.sampleRate));
+  const tope = Math.min(mira, Math.round(0.045 * b.sampleRate));
   while (i < tope && canales.every((d) => Math.abs(d[i]) < pico * 0.01)) i++;
   const s = Math.max(0, i / b.sampleRate - 0.001);
   entradas.set(b, s);
@@ -81,17 +69,17 @@ const sonidos = new Map<string, AudioBuffer>();
 const pendientes = new Map<string, Promise<AudioBuffer | null>>();
 let descompresor: OfflineAudioContext | null = null;
 
-async function bytesDe(url: string): Promise<ArrayBuffer> {
+async function bytesDe(p: Piano, url: string): Promise<ArrayBuffer> {
   let cache: Cache | null = null;
   try {
-    cache = await caches.open(CACHE);
+    cache = await caches.open(p.cache);
     const guardada = await cache.match(url);
     if (guardada) return await guardada.arrayBuffer();
   } catch {
     cache = null;
   }
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`No se ha podido bajar ${url}`);
+  const r = await fetch(url).catch(() => null);
+  if (!r?.ok) throw new Error(`No se ha podido bajar el piano «${p.nombre}»: comprueba la conexión y vuelve a intentarlo.`);
   if (cache) await cache.put(url, r.clone()).catch(() => undefined);
   return r.arrayBuffer();
 }
@@ -124,18 +112,22 @@ function recortar(b: AudioBuffer, tope: number): AudioBuffer {
   return nuevo;
 }
 
-function cargarUna(m: number, c: Capa, ligero: boolean): Promise<AudioBuffer | null> {
-  const k = clave(m, c, ligero);
+const descomprimir = async (p: Piano, m: number, c: Capa) => {
+  const bytes = await bytesDe(p, p.archivo(m, c.id));
+  descompresor ??= new OfflineAudioContext(2, 1, FRECUENCIA);
+  return descompresor.decodeAudioData(bytes);
+};
+
+function cargarUna(p: Piano, m: number, c: Capa, ligero: boolean): Promise<AudioBuffer | null> {
+  const k = claveDe(p, m, c, ligero);
   const ya = sonidos.get(k);
   if (ya) return Promise.resolve(ya);
-  let p = pendientes.get(k);
-  if (!p) {
-    p = (async () => {
+  let una = pendientes.get(k);
+  if (!una) {
+    una = (async () => {
       try {
-        const bytes = await bytesDe(archivo(m, c));
-        descompresor ??= new OfflineAudioContext(2, 1, FRECUENCIA);
         // (en el ordenador, entera: sin copiarla, que sería el doble de memoria mientras carga)
-        const entera = await descompresor.decodeAudioData(bytes);
+        const entera = await descomprimir(p, m, c);
         const b = ligero ? recortar(entera, topeMovil(m)) : entera;
         entradaDe(b);
         sonidos.set(k, b);
@@ -146,14 +138,40 @@ function cargarUna(m: number, c: Capa, ligero: boolean): Promise<AudioBuffer | n
         pendientes.delete(k);
       }
     })();
-    pendientes.set(k, p);
+    pendientes.set(k, una);
   }
-  return p;
+  return una;
 }
 
-/** Suelta las grabaciones descomprimidas (al apagar la Mesa): los MP3 siguen guardados en el aparato */
-export function soltarSonidos() {
-  sonidos.clear();
+/** Una grabación entera, para usarla y soltarla (no se queda en la memoria si no estaba). Falla si no se puede bajar. */
+export const grabacion = async (p: Piano, m: number, c: Capa): Promise<AudioBuffer> => sonidos.get(claveDe(p, m, c)) ?? (await descomprimir(p, m, c));
+
+/** Los pianos que hay ahora (el de la Mesa, el de una partitura…): lo que usa alguno no se suelta */
+const vivos = new Set<PianoCola>();
+/**
+ * Suelta las grabaciones descomprimidas que ya no usa ningún piano (los MP3 siguen guardados en el
+ * aparato). Las cortas del piano elegido se quedan, para volver a oír una partitura al momento; con
+ * `todo` (al apagar la Mesa), también se van.
+ */
+export function soltarSonidos(todo = false) {
+  const elegido = leerAjustesPiano().piano;
+  for (const k of [...sonidos.keys()]) {
+    if ([...vivos].some((p) => p.usa(k))) continue;
+    if (!todo && k.endsWith(":l") && k.startsWith(`${elegido}:`)) continue;
+    sonidos.delete(k);
+  }
+}
+
+/** ¿Está ya bajado en este aparato? (entero: con todas sus grabaciones) */
+export async function pianoBajado(id: PianoId): Promise<boolean> {
+  const p = PIANOS[id];
+  try {
+    if (!(await caches.has(p.cache))) return false;
+    const c = await caches.open(p.cache);
+    return (await c.keys()).length >= p.capas.reduce((n, x) => n + x.notas.length, 0);
+  } catch {
+    return false;
+  }
 }
 
 // ---------- El piano ----------
@@ -168,6 +186,8 @@ interface Voz {
 }
 
 export interface CargaPiano {
+  /** El que se está preparando (o el que ya está) */
+  piano: PianoId;
   hechas: number;
   total: number;
   /** Ya se puede tocar (la primera fuerza, entera) */
@@ -175,26 +195,80 @@ export interface CargaPiano {
   error: boolean;
 }
 
+export interface OpcionesPiano {
+  /** Notas más cortas y las fuerzas que se vayan tocando, también en el ordenador (para escuchar una partitura) */
+  ligero?: boolean;
+  /** Cuál y con qué efectos (si no se dice, el elegido en la Mesa, sin efectos) */
+  ajustes?: AjustesPiano;
+  /** Si se ha podido cargar compresor.worklet.js (solo con `ajustes`) */
+  compresorSinEspera?: boolean;
+  /** Solo para tocar estas notas (una toma): se carga lo que hace falta para ellas y nada más */
+  solo?: readonly { midi: number; fuerza: number }[];
+}
+
 export class PianoCola {
-  readonly salida: GainNode;
+  readonly salida: AudioNode;
   /** Las teclas que están abajo ahora mismo */
   readonly pulsadas = new Set<number>();
   pedal = false;
   suave = false;
-  carga: CargaPiano = { hechas: 0, total: 0, lista: false, error: false };
+  carga: CargaPiano;
+  /** El que suena (mientras se prepara otro, el de antes) */
+  private def: Piano;
+  /** Donde llegan las cuerdas, antes de los efectos */
+  private cuerdas: GainNode;
+  private efectos: CadenaPiano | null = null;
+  /** Lo último que se le ha puesto */
+  private puesto = "";
   private voces: Voz[] = [];
   private oyentes = new Set<() => void>();
   private ligero: boolean;
-  private cargando = false;
+  private solo: OpcionesPiano["solo"];
+  /** Las grabaciones que usa (soltarSonidos no las toca) */
+  private mias = new Set<string>();
+  /** Cada vez que se pone a cargar: si cambia a medias, lo de antes se deja */
+  private vez = 0;
 
-  /** `ligero`: una sola fuerza y notas más cortas, también en el ordenador (para escuchar una partitura) */
   constructor(
     private ctx: AudioContext,
-    opciones: { ligero?: boolean } = {},
+    opciones: OpcionesPiano = {},
   ) {
     this.ligero = opciones.ligero ?? esLigero();
-    this.salida = ctx.createGain();
-    this.salida.gain.value = VOLUMEN;
+    this.solo = opciones.solo;
+    const a = opciones.ajustes;
+    this.def = PIANOS[(a ?? leerAjustesPiano()).piano];
+    this.carga = { piano: this.def.id, hechas: 0, total: 0, lista: false, error: false };
+    this.cuerdas = ctx.createGain();
+    this.cuerdas.gain.value = VOLUMEN;
+    this.salida = this.cuerdas;
+    if (a) {
+      this.puesto = JSON.stringify(a);
+      this.efectos = new CadenaPiano(ctx, !!opciones.compresorSinEspera);
+      this.efectos.aplicar(a);
+      this.cuerdas.connect(this.efectos.entrada);
+      this.salida = this.efectos.salida;
+    }
+    vivos.add(this);
+  }
+
+  /** El piano que suena ahora */
+  get sonando(): PianoId {
+    return this.def.id;
+  }
+  usa(clave: string) {
+    return this.mias.has(clave);
+  }
+
+  /**
+   * Otros efectos (al momento) u otro piano (en cuanto esté listo; mientras, suena el de antes). Lo mismo
+   * otra vez, si faltó algo por bajar (se toca el mismo piano): vuelve a intentarlo.
+   */
+  aplicar(a: AjustesPiano) {
+    this.efectos?.aplicar(a);
+    const ahora = JSON.stringify(a);
+    const igual = ahora === this.puesto;
+    this.puesto = ahora;
+    if (a.piano !== this.carga.piano || (this.carga.error && igual)) void this.cargar(a.piano);
   }
 
   suscribir(f: () => void): () => void {
@@ -220,45 +294,84 @@ export class PianoCola {
     this.oyentes.forEach((f) => f());
   }
 
-  /** Baja y prepara las grabaciones (una sola vez: las que ya hay no se repiten) */
-  async cargar() {
-    if (this.cargando) return;
-    this.cargando = true;
-    const capas = this.ligero ? [PRIMERA] : ORDEN;
-    const lista = capas.flatMap((c) => MUESTRAS.map((m) => [m, c] as const));
-    this.carga = { hechas: 0, total: lista.length, lista: false, error: false };
+  /** Las grabaciones de un piano, en el orden en que se cargan, y cuáles hacen falta para poder tocar */
+  private queCargar(p: Piano): { todas: [number, Capa][]; primeras: [number, Capa][] } {
+    if (this.solo) {
+      const justas = new Map<string, [number, Capa]>();
+      for (const n of this.solo) {
+        const c = capaDe(p, n.fuerza);
+        const m = muestraDe(c, n.midi);
+        justas.set(claveDe(p, m, c), [m, c]);
+      }
+      return { todas: [...justas.values()], primeras: [...justas.values()] };
+    }
+    const de = (id: number) => capaPorId(p, id).notas.map((m): [number, Capa] => [m, capaPorId(p, id)]);
+    const primeras = de(p.orden[0]);
+    return { todas: this.ligero ? primeras : p.orden.flatMap(de), primeras };
+  }
+
+  /** Baja y prepara un piano (las grabaciones que ya hay no se repiten). Cuando se puede tocar, pasa a ser el que suena. */
+  async cargar(id: PianoId = this.def.id) {
+    const vez = ++this.vez;
+    const p = PIANOS[id];
+    const { todas, primeras } = this.queCargar(p);
+    const claves = (l: [number, Capa][], de: Piano) => l.map(([m, c]) => claveDe(de, m, c, this.ligero));
+    // Del que suena, mientras tanto, basta con lo primero: dos pianos enteros no caben en la memoria
+    const antes = this.def;
+    this.mias = new Set([...claves(todas, p), ...(p !== antes ? claves(this.queCargar(antes).primeras, antes) : [])]);
+    if (p !== antes) soltarSonidos();
+    const faltan = claves(primeras, p);
+    const lista = () => faltan.every((k) => sonidos.has(k));
+    const poner = () => {
+      if (!lista() || this.def === p) return;
+      this.def = p;
+      this.mias = new Set(claves(todas, p));
+      soltarSonidos();
+    };
+    this.carga = { piano: id, hechas: 0, total: todas.length, lista: lista(), error: false };
+    poner();
     this.avisar();
     let fallos = 0;
     let i = 0;
     const trabajar = async () => {
-      while (i < lista.length) {
-        const [m, c] = lista[i++];
-        const b = await cargarUna(m, c, this.ligero);
+      while (i < todas.length && vez === this.vez) {
+        const [m, c] = todas[i++];
+        const b = await cargarUna(p, m, c, this.ligero);
+        if (vez !== this.vez) return;
         if (!b) fallos++;
-        this.carga = {
-          ...this.carga,
-          hechas: this.carga.hechas + 1,
-          lista: this.carga.lista || MUESTRAS.every((n) => sonidos.has(clave(n, PRIMERA, this.ligero))),
-        };
+        this.carga = { ...this.carga, hechas: this.carga.hechas + 1, lista: this.carga.lista || lista() };
+        poner();
         this.avisar();
       }
     };
     // (de cuatro en cuatro: más a la vez no carga antes y deja el aparato sin respiro)
     await Promise.all([trabajar(), trabajar(), trabajar(), trabajar()]);
-    this.carga = { ...this.carga, lista: MUESTRAS.every((n) => sonidos.has(clave(n, PRIMERA, this.ligero))), error: fallos > 0 };
+    if (vez !== this.vez) return;
+    this.carga = { ...this.carga, lista: lista(), error: fallos > 0 };
+    // (lo que se quedó a medias de un piano que se eligió y se cambió enseguida)
+    soltarSonidos();
     this.avisar();
   }
 
   /** La grabación con la que suena una tecla a esa fuerza (o la más parecida que ya esté) */
-  private sonidoPara(m: number, capa: Capa): { b: AudioBuffer; capa: Capa } | null {
-    const justa = sonidos.get(clave(m, capa, this.ligero));
-    if (justa) return { b: justa, capa };
+  private sonidoPara(nota: number, fuerza: number): { b: AudioBuffer; m: number; capa: Capa } | null {
+    const p = this.def;
+    const capa = capaDe(p, fuerza);
+    const en = (c: Capa) => {
+      const m = muestraDe(c, nota);
+      const k = claveDe(p, m, c, this.ligero);
+      return { m, k, b: sonidos.get(k) };
+    };
+    const justa = en(capa);
+    if (justa.b) return { b: justa.b, m: justa.m, capa };
     // En el móvil: se pide para la próxima vez y, mientras, la que haya más cerca de esa fuerza
-    void cargarUna(m, capa, this.ligero);
-    const cerca = [...CAPAS].sort((a, b) => Math.abs(a - capa) - Math.abs(b - capa));
-    for (const c of cerca) {
-      const b = sonidos.get(clave(m, c, this.ligero));
-      if (b) return { b, capa: c };
+    this.mias.add(justa.k);
+    void cargarUna(p, justa.m, capa, this.ligero);
+    const cual = p.capas.indexOf(capa);
+    const cerca = p.capas.map((c, i) => ({ c, d: Math.abs(i - cual) })).sort((a, b) => a.d - b.d);
+    for (const { c } of cerca) {
+      const x = en(c);
+      if (x.b) return { b: x.b, m: x.m, capa: c };
     }
     return null;
   }
@@ -268,8 +381,7 @@ export class PianoCola {
     const v = Math.max(1, Math.min(127, Math.round(fuerza * (this.suave ? 0.75 : 1))));
     this.pulsadas.add(nota);
     this.avisar();
-    const m = muestraDe(nota);
-    const s = this.sonidoPara(m, capaDe(v));
+    const s = this.sonidoPara(nota, v);
     if (!s) return;
     this.contar("baja", nota, v, hora);
     const ctx = this.ctx;
@@ -281,10 +393,10 @@ export class PianoCola {
     if (vivas.length >= MAX_VOCES) this.apagar(vivas[0], 0.02);
     const fuente = ctx.createBufferSource();
     fuente.buffer = s.b;
-    fuente.playbackRate.value = 2 ** ((nota - m) / 12);
+    fuente.playbackRate.value = 2 ** ((nota - s.m) / 12);
     const ganancia = ctx.createGain();
-    ganancia.gain.value = Math.min(1.5, Math.max(0.3, (v / CENTRO[s.capa]) ** 0.9));
-    fuente.connect(ganancia).connect(this.salida);
+    ganancia.gain.value = gananciaDe(v, s.capa);
+    fuente.connect(ganancia).connect(this.cuerdas);
     const voz: Voz = { nota, fuente, ganancia, sostenida: false, apagandose: false };
     fuente.onended = () => {
       ganancia.disconnect();
@@ -301,8 +413,7 @@ export class PianoCola {
   tocarNota(nota: number, fuerza: number, desde: number, hasta: number) {
     if (nota < NOTA_MIN || nota > NOTA_MAX) return;
     const v = Math.max(1, Math.min(127, Math.round(fuerza)));
-    const m = muestraDe(nota);
-    const s = this.sonidoPara(m, capaDe(v));
+    const s = this.sonidoPara(nota, v);
     if (!s) return;
     const ctx = this.ctx;
     const t = Math.max(ctx.currentTime, desde);
@@ -310,10 +421,10 @@ export class PianoCola {
     if (vivas.length >= MAX_VOCES) this.apagar(vivas[0], 0.02);
     const fuente = ctx.createBufferSource();
     fuente.buffer = s.b;
-    fuente.playbackRate.value = 2 ** ((nota - m) / 12);
+    fuente.playbackRate.value = 2 ** ((nota - s.m) / 12);
     const ganancia = ctx.createGain();
-    ganancia.gain.value = Math.min(1.5, Math.max(0.3, (v / CENTRO[s.capa]) ** 0.9));
-    fuente.connect(ganancia).connect(this.salida);
+    ganancia.gain.value = gananciaDe(v, s.capa);
+    fuente.connect(ganancia).connect(this.cuerdas);
     const voz: Voz = { nota, fuente, ganancia, sostenida: false, apagandose: true };
     fuente.onended = () => {
       ganancia.disconnect();
@@ -325,6 +436,11 @@ export class PianoCola {
     ganancia.gain.setTargetAtTime(0, fin, tau);
     fuente.stop(fin + tau * 8);
     this.voces.push(voz);
+  }
+
+  /** El pedal de algo ya sabido (la resonancia de una toma al oírla): a la hora del sonido `t` */
+  pedalEn(abajo: boolean, t: number) {
+    this.efectos?.pedal(abajo, t);
   }
 
   soltar(nota: number, hora?: number) {
@@ -342,6 +458,7 @@ export class PianoCola {
   ponerPedal(abajo: boolean, hora?: number) {
     if (this.pedal === abajo) return;
     this.pedal = abajo;
+    this.efectos?.pedal(abajo);
     this.contar(abajo ? "pisa" : "levanta", 0, 0, hora);
     this.avisar();
     if (abajo) return;
@@ -353,7 +470,10 @@ export class PianoCola {
   /** Todo calla (al quitar el piano o si el piano lo pide) */
   silencio() {
     for (const n of this.pulsadas) this.contar("sube", n, 0);
-    if (this.pedal) this.contar("levanta", 0, 0);
+    if (this.pedal) {
+      this.contar("levanta", 0, 0);
+      this.efectos?.pedal(false);
+    }
     this.pulsadas.clear();
     this.pedal = false;
     for (const voz of this.voces) if (!voz.apagandose) this.apagar(voz, 0.03);
@@ -391,6 +511,10 @@ export class PianoCola {
   parar() {
     this.silencio();
     this.oyentes.clear();
+    this.vez++;
+    vivos.delete(this);
+    this.cuerdas.disconnect();
     this.salida.disconnect();
+    this.efectos?.parar();
   }
 }
