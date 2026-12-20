@@ -6,7 +6,8 @@
 // se puede ver como notas a su altura («Notas»), como en el afinador.
 //
 // Se corrige a mano: tocando una nota se elige y se sube, se baja, se le cambia la figura, se mueve o se
-// borra; con el lápiz se añaden. ↶ ↷ dentro, y cada cambio se guarda solo en este aparato (lo guarda la
+// borra; con el lápiz se añaden. En un acorde (guitarra y piano), la altura y borrar son de la nota elegida; la
+// figura y moverla de sitio, del acorde entero. ↶ ↷ dentro, y cada cambio se guarda solo en este aparato (lo guarda la
 // canción). «PDF» la reparte en hojas A4 (lib/pistas/partituraPdf) para guardarla, imprimirla o mandarla al
 // equipo, con las demás partituras. Solo cambia lo escrito: el sonido de la pista no se toca. «Oír lo escrito» lo toca con el piano
 // de cola (una versión ligera, lib/piano/cola) desde la línea, para comparar con lo que suena.
@@ -29,7 +30,7 @@ import {
   type NotaEscrita,
   type Partitura,
 } from "@/lib/pistas/partitura";
-import { AFINACION, maquetar, nombreDe, ordenar, trastes as ponerTrastes, xDeQ } from "@/lib/pistas/pentagrama";
+import { acordeDe, AFINACION, maquetar, nombreDe, ordenar, trastes as ponerTrastes, xDeQ } from "@/lib/pistas/pentagrama";
 import { anchoCabecera, medirPentagrama } from "@/lib/pistas/dibujoPartitura";
 import Pentagrama, { CabeceraPentagrama, Figura } from "./Pentagrama";
 import { PianoCola } from "@/lib/piano/cola";
@@ -177,30 +178,56 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     ponerEstado(despues, [...ed.atras, ed.ahora], ed.adelante.slice(0, -1));
     setSel((s) => (s !== null && s < despues.notas.length ? s : null));
   };
-  /** Cambia una nota (la elegida manda sobre las de al lado si se pisan) */
+  const conAcordes = REGISTROS[instr].acordes;
+  /** Las que suenan con esa (solo ella, si el instrumento toca una cada vez) */
+  const suAcorde = (i: number) => (conAcordes && estado.notas[i] ? acordeDe(estado.notas, i) : [i]);
+  /** Cambia una nota (la elegida manda sobre las de al lado si se pisan; si cambia de sitio o de figura, va con su acorde) */
   const cambiarNota = (i: number, cambio: Partial<NotaEscrita>) => {
     const n = estado.notas[i];
     if (!n) return;
     const nueva = { ...n, ...cambio };
     if (nueva.midi < 21 || nueva.midi > 108 || nueva.d < 1 || (nueva.midi === n.midi && nueva.q === n.q && nueva.d === n.d)) return;
+    const suyas = suAcorde(i);
+    // (donde ya hay otra nota del acorde no cabe: se comería una)
+    if (nueva.midi !== n.midi && suyas.some((k) => k !== i && estado.notas[k].midi === nueva.midi)) return;
     const r = ordenar(
       estado.notas.map((x, k) => (k === i ? nueva : x)),
       i,
+      suyas,
     );
     hacer({ notas: r.notas });
     setSel(r.pref);
   };
-  const subir = (semitonos: number) => sel !== null && cambiarNota(sel, { midi: (estado.notas[sel]?.midi ?? 0) + semitonos });
+  const subir = (semitonos: number) => {
+    const n = sel !== null ? estado.notas[sel] : null;
+    if (sel === null || !n) return;
+    // (en un acorde, las alturas de las demás se saltan)
+    const cogidas = new Set(suAcorde(sel).flatMap((k) => (k === sel ? [] : [estado.notas[k].midi])));
+    let midi = n.midi + semitonos;
+    while (cogidas.has(midi)) midi += semitonos;
+    cambiarNota(sel, { midi });
+  };
   const mover = (pasos: number) => sel !== null && cambiarNota(sel, { q: (estado.notas[sel]?.q ?? 0) + pasos });
   const borrar = () => {
     if (sel === null) return;
     const quedan = estado.notas.filter((_, i) => i !== sel);
     hacer({ notas: quedan });
-    setSel(quedan.length ? Math.min(sel, quedan.length - 1) : null);
+    // (si era de un acorde, se queda en él: la de encima o, si era la más aguda, la de debajo)
+    const q = estado.notas[sel]?.q;
+    const otra = quedan[sel]?.q !== q && quedan[sel - 1]?.q === q ? sel - 1 : sel;
+    setSel(quedan.length ? Math.min(otra, quedan.length - 1) : null);
   };
   const anadir = (q: number, midi: number) => {
-    const d = Math.round(fig.v * (fig.puntillo ? 1.5 : 1));
-    const r = ordenar([...estado.notas, { midi, q, d }], estado.notas.length);
+    // Encima de otra nota (guitarra y piano), se suma a su acorde
+    const con = conAcordes ? estado.notas.findIndex((n) => n.q === q) : -1;
+    const acorde = con >= 0 ? acordeDe(estado.notas, con) : [];
+    const ya = acorde.find((k) => estado.notas[k].midi === midi);
+    if (ya !== undefined) {
+      setSel(ya);
+      return;
+    }
+    const d = con >= 0 ? estado.notas[con].d : Math.round(fig.v * (fig.puntillo ? 1.5 : 1));
+    const r = ordenar([...estado.notas, { midi, q, d }], estado.notas.length, acorde);
     hacer({ notas: r.notas });
     setSel(r.pref);
   };
@@ -264,12 +291,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const esp = ESPACIO * zoom;
   const cuerdas = AFINACION[instr] ?? null;
   const medidas = m ? medirPentagrama(m, cuerdas?.length ?? 0) : null;
-  const trastes = cuerdas
-    ? ponerTrastes(
-        notas.map((n) => n.midi),
-        cuerdas,
-      )
-    : null;
+  const trastes = cuerdas ? ponerTrastes(notas, cuerdas) : null;
   const cabecera = anchoCabecera(t, REGISTROS[instr].clave) * esp;
   // (las notas a su altura)
   const semi = 12 * zoom;
@@ -427,7 +449,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     const tiempo = Math.floor(dentro / DIVISIONES) + 1;
     const resto = dentro % DIVISIONES;
     const donde = resto ? `tiempo ${tiempo} y ${resto === 2 ? "medio" : resto === 1 ? "un cuarto" : "tres cuartos"}` : `tiempo ${tiempo}`;
-    return `Compás ${c}, ${donde}: ${nombreDe(n.midi, t, notacion)}, ${figura(n.d)}`;
+    const cuantas = acordeDe(notas, i).length;
+    return `Compás ${c}, ${donde}: ${nombreDe(n.midi, t, notacion)}, ${figura(n.d)}${cuantas > 1 ? ` (en un acorde de ${cuantas} notas)` : ""}`;
   };
   const cambiarVista = (v: Vista) => {
     setVista(v);
@@ -454,7 +477,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
           : sel !== null && notas[sel]
             ? `${textoNota(sel)}. ${penta ? "Arrástrala arriba o abajo, o usa los botones." : "Cámbiala con los botones."}`
             : lapiz
-              ? "Toca el pentagrama donde quieras poner una nota."
+              ? `Toca el pentagrama donde quieras poner una nota${conAcordes ? " (encima de otra, se suma a su acorde)" : ""}.`
               : `${Math.round(p.bpm)} por minuto · ${p.compas}/4 · ${notas.length} notas en ${compases} compases. Toca una nota para cambiarla.`;
 
   return (

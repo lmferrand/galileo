@@ -1,0 +1,4 @@
+nmp.onnx: Basic Pitch, de Spotify AB (licencia Apache 2.0, ver LICENSE y NOTICE.txt), sin cambios.
+De https://github.com/spotify/basic-pitch (basic_pitch/saved_models/icassp_2022/nmp.onnx), 20-dic-2026.
+sha256 2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec
+Lo usa public/acordes.worker.js para leer las notas de la guitarra y del piano (lib/pistas/acordes.ts).

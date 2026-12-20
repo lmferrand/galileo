@@ -109,16 +109,24 @@ export function midiDePaso(paso: number, i: InstrumentoPartitura, t: Tonalidad):
 
 // ——— Cambiar las notas ———
 
+/** Las notas de un acorde: las que empiezan con esa (ella incluida) */
+export const acordeDe = (notas: NotaEscrita[], i: number): number[] => notas.flatMap((n, k) => (n.q === notas[i].q ? [k] : []));
+
 /**
- * Deja las notas sin pisarse (una cada vez) y en orden. Manda la nota `pref` (la que se acaba de tocar): las
- * que empiezan antes acaban donde empieza ella; las que empiezan dentro de ella pierden ese trozo, y si no
- * queda nada, se van. Devuelve también dónde queda ella.
+ * Deja las notas sin pisarse y en orden. Manda la nota `pref` (la que se acaba de tocar) con las de su acorde
+ * (`suyas`), que empiezan y duran lo que ella: las que empiezan antes acaban donde empiezan ellas; las que
+ * empiezan dentro pierden ese trozo, y si no queda nada, se van. Devuelve también dónde queda `pref`.
  */
-export function ordenar(notas: NotaEscrita[], pref: number | null = null): { notas: NotaEscrita[]; pref: number | null } {
+export function ordenar(notas: NotaEscrita[], pref: number | null = null, suyas: number[] = []): { notas: NotaEscrita[]; pref: number | null } {
   const la = pref !== null ? { ...notas[pref] } : null;
   const otras: NotaEscrita[] = [];
+  const acorde: NotaEscrita[] = la ? [la] : [];
   notas.forEach((n, i) => {
     if (i === pref) return;
+    if (la && suyas.includes(i)) {
+      if (!acorde.some((x) => x.midi === n.midi)) acorde.push({ midi: n.midi, q: la.q, d: la.d });
+      return;
+    }
     const x = { ...n };
     if (la) {
       if (x.q < la.q) x.d = Math.min(x.d, la.q - x.q);
@@ -130,27 +138,34 @@ export function ordenar(notas: NotaEscrita[], pref: number | null = null): { not
     }
     if (x.d > 0) otras.push(x);
   });
-  otras.sort((a, b) => a.q - b.q);
-  const limpias: NotaEscrita[] = [];
-  for (const x of otras) {
-    const prev = limpias[limpias.length - 1];
-    if (prev && prev.q === x.q) continue;
-    if (prev && prev.q + prev.d > x.q) prev.d = x.q - prev.q;
-    limpias.push(x);
+  const limpias = [...otras, ...acorde].sort((a, b) => a.q - b.q || a.midi - b.midi);
+  // (cada acorde acaba, como tarde, donde empieza el siguiente)
+  for (let i = limpias.length - 1, sig = Infinity; i >= 0; i--) {
+    if (i < limpias.length - 1 && limpias[i + 1].q > limpias[i].q) sig = limpias[i + 1].q;
+    limpias[i].d = Math.min(limpias[i].d, sig - limpias[i].q);
   }
-  if (!la) return { notas: limpias, pref: null };
-  const donde = limpias.findIndex((x) => x.q > la.q);
-  const i = donde < 0 ? limpias.length : donde;
-  limpias.splice(i, 0, la);
-  return { notas: limpias, pref: i };
+  const sinRepetir = limpias.filter((x, i) => !(i && limpias[i - 1].q === x.q && limpias[i - 1].midi === x.midi));
+  return { notas: sinRepetir, pref: la ? sinRepetir.findIndex((x) => x.q === la.q && x.midi === la.midi) : null };
 }
 
 // ——— Las figuras de cada compás ———
 
-/** Un trozo escrito: una figura (redonda 16, blanca 8, negra 4, corchea 2, semicorchea 1) de una nota o un silencio */
-export interface Evento {
-  /** Qué nota de la lista (−1: silencio) */
+/** La cabeza de una nota (en un acorde hay varias en la misma plica) */
+export interface Cabeza {
+  /** Qué nota de la lista */
   nota: number;
+  paso: number;
+  /** La alteración que hay que escribir (null: ninguna) y en qué columna (0: pegada a las cabezas) */
+  alt: number | null;
+  columna: number;
+  /** Va al otro lado de la plica: tiene otra pegada (a una línea o un espacio de ella) */
+  aparte: boolean;
+}
+
+/** Un trozo escrito: una figura (redonda 16, blanca 8, negra 4, corchea 2, semicorchea 1) de una nota, de un acorde o un silencio */
+export interface Evento {
+  /** De la más grave a la más aguda (vacío: silencio) */
+  cabezas: Cabeza[];
   /** La semicorchea en que empieza y las que dura */
   q: number;
   d: number;
@@ -160,9 +175,8 @@ export interface Evento {
   ligada: boolean;
   /** Viene unida del trozo anterior */
   viene: boolean;
-  paso: number;
-  /** La alteración que hay que escribir (null: ninguna) */
-  alt: number | null;
+  /** Hacia dónde va la plica */
+  sube: boolean;
   /** Silencio de todo el compás (va en el centro) */
   entero: boolean;
   /** Dónde va (espacios; lo pone maquetar) */
@@ -239,7 +253,35 @@ const anchoFigura = (d: number) => 1.9 + 1.5 * Math.log2(Math.max(1, d));
 /** Sitio antes de la primera nota del compás, de una alteración y de un corchete suelto */
 const MARGEN = 1.5;
 const ALTERACION = 1.15;
+/** Lo que ocupa cada alteración de más, si en un acorde no caben una encima de otra */
+export const COLUMNA = 1.05;
 const CORCHETE = 0.8;
+/** Lo que se aparta una cabeza que va al otro lado de la plica */
+export const APARTE = 1.1;
+
+/** Hacia dónde tira un acorde: por encima de la línea de en medio (positivo), la plica baja */
+const peso = (e: Evento) => e.cabezas[0].paso + e.cabezas[e.cabezas.length - 1].paso - 8;
+
+/** Las cabezas pegadas a otra, al otro lado de la plica; y las alteraciones, en columnas para que no se pisen */
+function colocarCabezas(e: Evento) {
+  const orden = e.sube ? e.cabezas : [...e.cabezas].reverse();
+  orden.forEach((c, i) => {
+    const prev = orden[i - 1];
+    c.aparte = !!prev && !prev.aparte && Math.abs(c.paso - prev.paso) <= 1;
+  });
+  const puestas: { paso: number; columna: number }[] = [];
+  for (const c of [...e.cabezas].reverse()) {
+    if (c.alt === null) continue;
+    c.columna = 0;
+    while (puestas.some((p) => p.columna === c.columna && Math.abs(p.paso - c.paso) < 6)) c.columna++;
+    puestas.push(c);
+  }
+}
+/** Lo que ocupan las alteraciones a la izquierda de las cabezas */
+const anchoAlteraciones = (e: Evento) => {
+  const c = Math.max(-1, ...e.cabezas.map((x) => (x.alt === null ? -1 : x.columna)));
+  return c < 0 ? 0 : ALTERACION + c * COLUMNA;
+};
 
 /** Todo el pentagrama: los compases desde el de la primera nota hasta el de la última, con su sitio */
 export function maquetar(notas: NotaEscrita[], compas: number, uno: number, instrumento: InstrumentoPartitura, t: Tonalidad): Maqueta {
@@ -253,6 +295,14 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
   if (!notas.length) return { compases, ancho: 0, mapa, alto, bajo };
   const nombres = notas.map((n) => deletrear(escrita(n.midi, instrumento), t));
   const pasos = nombres.map((n) => n.octava * 7 + n.letra - LINEA_BAJA[REGISTROS[instrumento].clave]);
+  // Las que empiezan a la vez, juntas
+  const acordes: { q: number; d: number; notas: number[] }[] = [];
+  notas.forEach((n, k) => {
+    const u = acordes[acordes.length - 1];
+    if (u && u.q === n.q) u.notas.push(k);
+    else acordes.push({ q: n.q, d: n.d, notas: [k] });
+  });
+  for (const a of acordes) a.notas.sort((x, y) => pasos[x] - pasos[y] || notas[x].midi - notas[y].midi);
   const primero = Math.floor((notas[0].q - q0) / L);
   const ultima = notas[notas.length - 1];
   const final = Math.floor((ultima.q + ultima.d - 1 - q0) / L);
@@ -262,20 +312,20 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
     const qc = q0 + k * L;
     const fin = qc + L;
     const eventos: Evento[] = [];
-    const poner = (nota: number, q: number, d: number, viene: boolean, sigue: boolean) => {
-      const trozos = partir(q - qc, d, L, nota < 0);
+    const poner = (suyas: number[], q: number, d: number, viene: boolean, sigue: boolean) => {
+      const suena = suyas.length > 0;
+      const trozos = partir(q - qc, d, L, !suena);
       let a = q;
       trozos.forEach((f, j) => {
         eventos.push({
-          nota,
+          cabezas: suyas.map((nota) => ({ nota, paso: pasos[nota], alt: null, columna: 0, aparte: false })),
           q: a,
           d: f.v,
           fig: f.fig,
           puntillo: f.puntillo,
-          ligada: nota >= 0 && (j < trozos.length - 1 || sigue),
-          viene: nota >= 0 && (j > 0 || viene),
-          paso: nota >= 0 ? pasos[nota] : 4,
-          alt: null,
+          ligada: suena && (j < trozos.length - 1 || sigue),
+          viene: suena && (j > 0 || viene),
+          sube: false,
           entero: false,
           x: 0,
         });
@@ -284,33 +334,33 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
     };
     let q = qc;
     // (las que llegan de antes o empiezan aquí)
-    while (i < notas.length && notas[i].q + notas[i].d <= qc) i++;
-    for (let j = i; j < notas.length && notas[j].q < fin; j++) {
-      const n = notas[j];
+    while (i < acordes.length && acordes[i].q + acordes[i].d <= qc) i++;
+    for (let j = i; j < acordes.length && acordes[j].q < fin; j++) {
+      const n = acordes[j];
       const a = Math.max(qc, n.q);
       const b = Math.min(fin, n.q + n.d);
       if (b <= a) continue;
-      if (a > q) poner(-1, q, a - q, false, false);
-      poner(j, a, b - a, n.q < qc, n.q + n.d > fin);
+      if (a > q) poner([], q, a - q, false, false);
+      poner(n.notas, a, b - a, n.q < qc, n.q + n.d > fin);
       q = b;
     }
-    if (!eventos.length) eventos.push({ nota: -1, q: qc, d: L, fig: 16, puntillo: false, ligada: false, viene: false, paso: 4, alt: null, entero: true, x: 0 });
-    else if (q < fin) poner(-1, q, fin - q, false, false);
+    if (!eventos.length) eventos.push({ cabezas: [], q: qc, d: L, fig: 16, puntillo: false, ligada: false, viene: false, sube: false, entero: true, x: 0 });
+    else if (q < fin) poner([], q, fin - q, false, false);
 
     // Las alteraciones: valen hasta el final del compás
     const estado = new Map<number, number>();
-    for (const e of eventos) {
-      if (e.nota < 0) continue;
-      alto = Math.max(alto, e.paso);
-      bajo = Math.min(bajo, e.paso);
-      const n = nombres[e.nota];
-      const d = n.octava * 7 + n.letra;
-      const ahora = estado.get(d) ?? deArmadura[n.letra];
-      if (n.alt !== ahora && !e.viene) {
-        e.alt = n.alt;
-        estado.set(d, n.alt);
+    for (const e of eventos)
+      for (const c of e.cabezas) {
+        alto = Math.max(alto, c.paso);
+        bajo = Math.min(bajo, c.paso);
+        const n = nombres[c.nota];
+        const d = n.octava * 7 + n.letra;
+        const ahora = estado.get(d) ?? deArmadura[n.letra];
+        if (n.alt !== ahora && !e.viene) {
+          c.alt = n.alt;
+          estado.set(d, n.alt);
+        }
       }
-    }
 
     // Corcheas y semicorcheas seguidas del mismo tiempo, unidas
     const grupos: number[][] = [];
@@ -318,22 +368,31 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
     eventos.forEach((e, j) => {
       const prev = g.length ? eventos[g[g.length - 1]] : null;
       const junto = prev && Math.floor((prev.q - qc) / DIVISIONES) === Math.floor((e.q - qc) / DIVISIONES);
-      if (e.nota < 0 || e.fig > 2 || !junto) {
+      if (!e.cabezas.length || e.fig > 2 || !junto) {
         if (g.length > 1) grupos.push(g);
         g = [];
       }
-      if (e.nota >= 0 && e.fig <= 2) g.push(j);
+      if (e.cabezas.length && e.fig <= 2) g.push(j);
     });
     if (g.length > 1) grupos.push(g);
+
+    // Las plicas: las unidas, todas hacia el mismo lado
+    for (const e of eventos) if (e.cabezas.length) e.sube = peso(e) < 0;
+    for (const suyos of grupos) {
+      const sube = suyos.reduce((s, j) => s + peso(eventos[j]), 0) < 0;
+      for (const j of suyos) eventos[j].sube = sube;
+    }
+    for (const e of eventos) colocarCabezas(e);
 
     // El sitio de cada cosa
     let dentro = MARGEN;
     const unidas = new Set(grupos.flat());
     eventos.forEach((e, j) => {
-      if (e.alt !== null) dentro += ALTERACION;
+      const aparte = e.cabezas.some((c) => c.aparte) ? APARTE : 0;
+      dentro += anchoAlteraciones(e) + (e.sube ? 0 : aparte);
       e.x = x + dentro;
       mapa.push({ q: e.q, x: e.x });
-      dentro += anchoFigura(e.d) + (e.puntillo ? 0.4 : 0) + (e.nota >= 0 && e.fig <= 2 && !unidas.has(j) ? CORCHETE : 0);
+      dentro += anchoFigura(e.d) + (e.puntillo ? 0.4 : 0) + (e.sube ? aparte : 0) + (e.cabezas.length && e.fig <= 2 && !unidas.has(j) ? CORCHETE : 0);
     });
     const ancho = Math.max(dentro, 7);
     if (eventos[0].entero) eventos[0].x = x + ancho / 2;
@@ -377,24 +436,114 @@ export const AFINACION: Partial<Record<InstrumentoPartitura, number[]>> = {
 };
 const TRASTES = 22;
 
-/** En qué cuerda y en qué traste se toca cada nota, moviendo la mano lo menos posible (null: no se puede tocar) */
-export function trastes(midis: number[], cuerdas: number[]): ({ cuerda: number; traste: number } | null)[] {
-  // (la mano: el traste en que está; las cuerdas al aire no la mueven)
-  let mano = 2;
-  return midis.map((m) => {
-    let mejor: { cuerda: number; traste: number } | null = null;
-    let coste = Infinity;
-    cuerdas.forEach((c, cuerda) => {
-      const traste = m - c;
-      if (traste < 0 || traste > TRASTES) return;
-      const v = (traste === 0 ? 0.5 : Math.max(0, Math.abs(traste - mano) - 2)) + traste * 0.12;
-      if (v < coste) {
-        coste = v;
-        mejor = { cuerda, traste };
+/** Los trastes que abarca una mano (sin contar las cuerdas al aire) */
+const MANO = 4;
+/** Cuántas posturas se miran de cada acorde (las más fáciles) */
+const POSTURAS = 10;
+
+export interface Dedo {
+  cuerda: number;
+  traste: number;
+}
+/** Una forma de tocar un acorde: un dedo por nota (null: no cabe), lo incómoda que es y en qué traste deja la mano (null: todo al aire) */
+interface Postura {
+  dedos: (Dedo | null)[];
+  coste: number;
+  mano: number | null;
+}
+
+const yaMiradas = new Map<string, Postura[]>();
+/**
+ * Las formas de tocar un acorde (o una nota sola), de la más fácil a la menos: cada nota en una cuerda distinta,
+ * las agudas en las cuerdas agudas y sin abrir la mano más de la cuenta. Mejor cerca de la cejuela.
+ */
+function posturas(midis: number[], cuerdas: number[]): Postura[] {
+  const clave = `${cuerdas.length}:${midis.join()}`;
+  const ya = yaMiradas.get(clave);
+  if (ya) return ya;
+  // (de la más aguda a la más grave, como las cuerdas)
+  const orden = midis.map((_, i) => i).sort((x, y) => midis[y] - midis[x]);
+  const todas: { p: Postura; fuera: number }[] = [];
+  const ahora: (Dedo | null)[] = midis.map(() => null);
+  let menos = Infinity;
+  const probar = (i: number, desde: number, min: number, max: number, v: number, fuera: number) => {
+    if (fuera > menos) return;
+    if (i === orden.length) {
+      menos = fuera;
+      todas.push({ p: { dedos: [...ahora], coste: v + (max > min ? (max - min) * 0.15 : 0), mano: max > 0 ? min : null }, fuera });
+      return;
+    }
+    for (let cuerda = desde; cuerda < cuerdas.length; cuerda++) {
+      const traste = midis[orden[i]] - cuerdas[cuerda];
+      if (traste < 0 || traste > TRASTES) continue;
+      const a = traste ? Math.min(min, traste) : min;
+      const b = traste ? Math.max(max, traste) : max;
+      if (b - a > MANO) continue;
+      ahora[orden[i]] = { cuerda, traste };
+      probar(i + 1, cuerda + 1, a, b, v + (traste === 0 ? 0.3 : traste * 0.12), fuera);
+    }
+    // (o esta nota, sin sitio: solo si no hay otra)
+    ahora[orden[i]] = null;
+    probar(i + 1, desde, min, max, v, fuera + 1);
+  };
+  probar(0, 0, Infinity, -Infinity, 0, 0);
+  const buenas = todas
+    .filter((x) => x.fuera === menos)
+    .map((x) => x.p)
+    .sort((x, y) => x.coste - y.coste)
+    .slice(0, POSTURAS);
+  if (yaMiradas.size > 4000) yaMiradas.clear();
+  yaMiradas.set(clave, buenas);
+  return buenas;
+}
+
+/** Lo que cuesta llevar la mano de un traste a otro */
+const salto = (de: number, a: number) => Math.max(0, Math.abs(a - de) - 2) * 0.35;
+
+/** La forma más fácil de tocar un acorde él solo, y lo que cuesta */
+export function digitar(midis: number[], cuerdas: number[]): { dedos: (Dedo | null)[]; coste: number } {
+  return posturas(midis, cuerdas)[0];
+}
+
+/**
+ * En qué cuerda y en qué traste se toca cada nota (en orden; las que empiezan a la vez, en cuerdas distintas): de
+ * todas las formas de tocar la canción entera, la que menos obliga a mover la mano y a subir por el mástil.
+ */
+export function trastes(notas: NotaEscrita[], cuerdas: number[]): (Dedo | null)[] {
+  const pasos: { formas: Postura[]; coste: number[]; mano: number[]; de: number[] }[] = [];
+  for (let i = 0; i < notas.length; ) {
+    let j = i + 1;
+    while (j < notas.length && notas[j].q === notas[i].q) j++;
+    const formas = posturas(
+      notas.slice(i, j).map((n) => n.midi),
+      cuerdas,
+    );
+    const prev = pasos[pasos.length - 1];
+    const paso = { formas, coste: [] as number[], mano: [] as number[], de: [] as number[] };
+    for (const f of formas) {
+      let mejor = Infinity;
+      let de = 0;
+      // (la primera, con la mano al principio del mástil)
+      for (let k = 0; k < (prev ? prev.formas.length : 1); k++) {
+        const antes = prev ? prev.mano[k] : 1;
+        const v = (prev ? prev.coste[k] : 0) + (f.mano === null ? 0 : salto(antes, f.mano));
+        if (v < mejor) {
+          mejor = v;
+          de = k;
+        }
       }
-    });
-    const r = mejor as { cuerda: number; traste: number } | null;
-    if (r && r.traste > 0) mano = r.traste > mano + 2 ? r.traste - 2 : r.traste < mano - 2 ? r.traste + 2 : mano;
-    return r;
-  });
+      paso.coste.push(mejor + f.coste);
+      paso.mano.push(f.mano ?? (prev ? prev.mano[de] : 1));
+      paso.de.push(de);
+    }
+    pasos.push(paso);
+    i = j;
+  }
+  const elegidas: (Dedo | null)[][] = [];
+  let k = pasos.length ? pasos[pasos.length - 1].coste.indexOf(Math.min(...pasos[pasos.length - 1].coste)) : 0;
+  for (let i = pasos.length - 1; i >= 0; i--) {
+    elegidas.push(pasos[i].formas[k].dedos);
+    k = pasos[i].de[k];
+  }
+  return elegidas.reverse().flat();
 }

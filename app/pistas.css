@@ -8821,6 +8821,9 @@ body:has(.reacciones-barra) .app-pistas {
   fill: transparent;
   cursor: ns-resize;
 }
+.pg-toque.tab {
+  cursor: pointer;
+}
 .pg-toque:focus {
   outline: none;
 }

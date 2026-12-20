@@ -6,8 +6,8 @@
 // Una nota que se repite (el bajo tocando la misma nota en corcheas) no cambia de altura: se parte por
 // su ataque (el golpe de sonido al pulsar la cuerda o la tecla). Todo en el aparato, sin conexión.
 //
-// Lee bien una sola nota cada vez (voz, bajo, una melodía). Con acordes (guitarra, piano) se queda con
-// la nota que más se oye: para los acordes enteros hará falta un lector de notas aparte.
+// Lee bien una sola nota cada vez (voz, bajo, una melodía). La guitarra, que toca varias a la vez, tiene su
+// propio lector: lib/pistas/acordes.
 
 import { detectarTono } from "@/lib/yin";
 import { nombreNota, octava, type Notacion } from "@/lib/notas";
@@ -38,15 +38,17 @@ interface Registro {
   ataque: number;
   /** Se pulsa y se apaga solo (cuerda, tecla): la nota se escribe hasta la siguiente, no hasta que deja de oírse */
   pulsada: boolean;
+  /** Puede tocar varias notas a la vez */
+  acordes: boolean;
   /** Lo que dura como poco una nota de verdad (s): lo más corto, pegado a otra parecida, es el paso de una a otra */
   corta: number;
 }
 
 export const REGISTROS: Record<InstrumentoPartitura, Registro> = {
-  voz: { nombre: "Voz", min: 70, max: 1000, bajar: 4, ventana: 512, clave: "sol", octavaArriba: false, ataque: 3.2, pulsada: false, corta: 0.11 },
-  bajo: { nombre: "Bajo", min: 30, max: 400, bajar: 16, ventana: 256, clave: "fa", octavaArriba: true, ataque: 2.2, pulsada: true, corta: 0.06 },
-  guitarra: { nombre: "Guitarra", min: 75, max: 1400, bajar: 4, ventana: 512, clave: "sol", octavaArriba: true, ataque: 2.2, pulsada: true, corta: 0.06 },
-  piano: { nombre: "Piano", min: 55, max: 1800, bajar: 4, ventana: 512, clave: "sol", octavaArriba: false, ataque: 2.4, pulsada: true, corta: 0.06 },
+  voz: { nombre: "Voz", min: 70, max: 1000, bajar: 4, ventana: 512, clave: "sol", octavaArriba: false, ataque: 3.2, pulsada: false, acordes: false, corta: 0.11 },
+  bajo: { nombre: "Bajo", min: 30, max: 400, bajar: 16, ventana: 256, clave: "fa", octavaArriba: true, ataque: 2.2, pulsada: true, acordes: false, corta: 0.06 },
+  guitarra: { nombre: "Guitarra", min: 75, max: 1400, bajar: 4, ventana: 512, clave: "sol", octavaArriba: true, ataque: 2.2, pulsada: true, acordes: true, corta: 0.06 },
+  piano: { nombre: "Piano", min: 55, max: 1800, bajar: 4, ventana: 512, clave: "sol", octavaArriba: false, ataque: 2.4, pulsada: true, acordes: true, corta: 0.06 },
 };
 
 /** Cada cuánto se mira la nota: 10 ms */
@@ -78,6 +80,7 @@ export interface NotaEscrita {
 
 export interface Partitura {
   instrumento: InstrumentoPartitura;
+  /** En orden; las de un acorde, seguidas (de grave a aguda), con el mismo principio y la misma duración */
   notas: NotaEscrita[];
   /** Golpes por compás */
   compas: number;

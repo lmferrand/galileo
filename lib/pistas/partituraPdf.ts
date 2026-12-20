@@ -69,9 +69,9 @@ export function repartirEnLineas(compases: CompasEscrito[], t: Tonalidad, instru
     const estirados = suyos.map((c) => {
       const x0 = x;
       const eventos = c.eventos.map((e) => {
-        if (e.nota >= 0) {
-          alto = Math.max(alto, e.paso);
-          bajo = Math.min(bajo, e.paso);
+        for (const k of e.cabezas) {
+          alto = Math.max(alto, k.paso);
+          bajo = Math.min(bajo, k.paso);
         }
         return { ...e, x: x0 + (e.x - c.x) * k };
       });
@@ -188,12 +188,7 @@ export function hacerPdf({ titulo, parte, partitura: p, tablatura }: DatosPdf): 
   const t = p.tonalidad;
   const afinacion = tablatura ? AFINACION[p.instrumento] : undefined;
   const m = maquetar(p.notas, p.compas, p.uno, p.instrumento, t);
-  const trastes = afinacion
-    ? ponerTrastes(
-        p.notas.map((n) => n.midi),
-        afinacion,
-      )
-    : null;
+  const trastes = afinacion ? ponerTrastes(p.notas, afinacion) : null;
   const filas = repartirEnLineas(m.compases, t, p.instrumento, afinacion?.length ?? 0);
   const nombre = textoPdf(titulo) || "Partitura";
   const deQue = textoPdf(parte);
@@ -241,7 +236,7 @@ export function hacerPdf({ titulo, parte, partitura: p, tablatura }: DatosPdf): 
       if (medidas.cuerdas) piezas.push({ t: "raya", x: -LINEA / 2, y: medidas.arriba, w: LINEA * 1.3, h: medidas.tab + (medidas.cuerdas - 1) * CUERDA - medidas.arriba });
       compases.forEach((c, i) => {
         const d = dibujarCompas(c, compases[i + 1] ?? null, c.c === ultimo.c, medidas, trastes, i === 0);
-        for (const e of d.eventos) piezas.push(...e.piezas);
+        for (const e of d.eventos) piezas.push(...e.piezas, ...e.cabezas.flatMap((k) => k.piezas));
         piezas.push(...d.resto);
       });
       r.push(`q ${ESP} 0 0 ${-ESP} ${MARGEN_X} ${n3(ALTO - y)} cm\n${ordenes(piezas)}\nQ`);

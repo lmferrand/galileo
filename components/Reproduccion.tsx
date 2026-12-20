@@ -77,6 +77,7 @@ import { IconoMarca } from "./TransporteMesa";
 import { leerPistasDeCancion, pulsoDeCancion } from "@/lib/pistas/cargar";
 import { guardarPartitura, leerPartitura } from "@/lib/pistas/partiturasGuardadas";
 import { escuchar, partituraDe, type FuentePartitura, type InstrumentoPartitura, type Partitura } from "@/lib/pistas/partitura";
+import { escucharAcordes, partituraDeAcordes } from "@/lib/pistas/acordes";
 import {
   ajustesPorDefecto,
   guardarAjustesCancion,
@@ -902,6 +903,13 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const fuenteDe = async (t: TomaCancion) => ventanaDe(await enteraDe(t), t).datos;
   /** Las partituras ya escuchadas (por toma o pista, instrumento y pulso): volver a la pestaña no las repite */
   const partituras = useRef(new Map<string, Partitura>());
+  /** Escucha un sonido y lo escribe en los compases de la canción */
+  const escribirPartitura = async (datos: Int16Array, instrumento: InstrumentoPartitura, empieza: number, c: ClickCancion, la4: number, progreso: (p: number) => void): Promise<Partitura> => {
+    // (la guitarra toca varias notas a la vez: la escucha el lector de acordes)
+    if (instrumento === "guitarra") return partituraDeAcordes(await escucharAcordes(datos, progreso), instrumento, empieza, c, la4);
+    const { f0, ataques } = await escuchar(datos, instrumento, progreso);
+    return partituraDe(f0, ataques, instrumento, empieza, c, la4);
+  };
   /** La partitura de una toma (como suena: afinada, si lo está) o de una pista de la canción, en sus compases */
   const partituraDeFuente = async (fuente: FuentePartitura, instrumento: InstrumentoPartitura, progreso: (p: number) => void, deNuevo = false): Promise<Partitura | string> => {
     // (la corregida a mano, si la hay; «Volver a escuchar» se la salta)
@@ -922,8 +930,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         const ya = partituras.current.get(clave);
         if (ya) return ya;
         const datos = await fuenteDe(t);
-        const { f0, ataques } = await escuchar(datos, instrumento, progreso);
-        const p = partituraDe(f0, ataques, instrumento, t.desde / FRECUENCIA, c, la4);
+        const p = await escribirPartitura(datos, instrumento, t.desde / FRECUENCIA, c, la4, progreso);
         partituras.current.set(clave, p);
         return p;
       }
@@ -936,8 +943,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       const blob = audios[id];
       if (!blob) return "No encuentro esa pista en este aparato.";
       const datos = await leerWav(blob, cancion.frames);
-      const { f0, ataques } = await escuchar(datos, instrumento, progreso);
-      const p = partituraDe(f0, ataques, instrumento, 0, c, la4);
+      const p = await escribirPartitura(datos, instrumento, 0, c, la4, progreso);
       partituras.current.set(clave, p);
       return p;
     } catch (err) {

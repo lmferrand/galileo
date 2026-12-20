@@ -5,7 +5,7 @@
 import type { Tonalidad } from "./afinarVoz";
 import { ALTERACIONES, CABEZA, CABEZA_HUECA, CABEZA_REDONDA, CLAVE_FA, CLAVE_SOL, CORCHETE, SILENCIOS } from "./glifos";
 import { REGISTROS, type InstrumentoPartitura } from "./partitura";
-import { signosArmadura, type CompasEscrito, type Evento } from "./pentagrama";
+import { APARTE, COLUMNA, signosArmadura, type CompasEscrito, type Evento } from "./pentagrama";
 
 /** Los signos con nombre (en el PDF, cada uno se guarda una sola vez) */
 export const SIGNOS: Record<string, string> = {
@@ -102,8 +102,8 @@ function ligadura(x1: number, x2: number, y: number, lado: number): Pieza {
 }
 
 export interface DibujoCompas {
-  /** Cada nota o silencio (en el orden de los eventos del compás), con lo suyo */
-  eventos: { nota: number; x: number; y: number; piezas: Pieza[] }[];
+  /** Cada figura (en el orden de los eventos del compás): lo de cada nota (la cabeza y lo suyo) y lo de todas (la plica) o el silencio */
+  eventos: { cabezas: { nota: number; x: number; y: number; piezas: Pieza[] }[]; piezas: Pieza[] }[];
   /** Las barras que unen las figuras y las del final del compás */
   resto: Pieza[];
 }
@@ -124,8 +124,11 @@ export function dibujarCompas(
   const { arriba, tab, cuerdas } = medidas;
   const y = (paso: number) => yDe(arriba, paso);
   const resto: Pieza[] = [];
-  // Hacia dónde va la plica y dónde acaba (las unidas, en su barra)
-  const plica = new Map<number, { sube: boolean; fin: number }>();
+  // Dónde acaba la plica de las unidas: en su barra
+  const plica = new Map<number, number>();
+  /** La cabeza más cerca de la punta de la plica (de ahí salen las medidas) y la que está en el otro extremo */
+  const punta = (e: Evento) => y(e.cabezas[e.sube ? e.cabezas.length - 1 : 0].paso);
+  const raiz = (e: Evento) => y(e.cabezas[e.sube ? 0 : e.cabezas.length - 1].paso);
   const barra = (x1: number, y1: number, x2: number, y2: number, sube: boolean) => {
     const g = sube ? 0.5 : -0.5;
     const [a, b] = [x1 - PLICA / 2, x2 + PLICA / 2];
@@ -133,9 +136,9 @@ export function dibujarCompas(
   };
   for (const g of c.grupos) {
     const es = g.map((j) => c.eventos[j]);
-    const sube = es.reduce((s, e) => s + e.paso - 4, 0) < 0;
+    const { sube } = es[0];
     const xs = es.map((e) => e.x + (sube ? 0.58 : -0.58));
-    const ys = es.map((e) => y(e.paso));
+    const ys = es.map(punta);
     const largo = es.some((e) => e.fig === 1) ? 3.2 : 2.9;
     const lado = sube ? -1 : 1;
     const n = es.length - 1;
@@ -146,11 +149,11 @@ export function dibujarCompas(
     const en = (x: number) => base + (x - xs[0]) * pend;
     es.forEach((_, i) => {
       // (y las de muy abajo o muy arriba, hasta la línea de en medio)
-      const punta = lado * Math.max(lado * (ys[i] + lado * largo), lado * y(4));
-      const falta = lado * (punta - en(xs[i]));
+      const minima = lado * Math.max(lado * (ys[i] + lado * largo), lado * y(4));
+      const falta = lado * (minima - en(xs[i]));
       if (falta > 0) base += lado * falta;
     });
-    es.forEach((_, i) => plica.set(g[i], { sube, fin: en(xs[i]) }));
+    es.forEach((_, i) => plica.set(g[i], en(xs[i])));
     barra(xs[0], en(xs[0]), xs[n], en(xs[n]), sube);
     // La segunda barra, en las semicorcheas (una sola: un trozo corto hacia su vecina)
     const dos = es.map((e) => e.fig === 1);
@@ -161,40 +164,60 @@ export function dibujarCompas(
       else if (!dos[i - 1]) otra(i < n ? xs[i] : xs[i] - 0.9, i < n ? xs[i] + 0.9 : xs[i]);
     });
   }
-  const suelta = (e: Evento) => {
-    const sube = e.paso < 4;
-    const fin = sube ? Math.min(y(e.paso) - 3.5, y(4)) : Math.max(y(e.paso) + 3.5, y(4));
-    return { sube, fin };
-  };
+  const suelta = (e: Evento) => (e.sube ? Math.min(punta(e) - 3.5, y(4)) : Math.max(punta(e) + 3.5, y(4)));
 
-  const eventos = c.eventos.map((e, j) => {
-    if (e.nota < 0) return { nota: -1, x: e.x, y: y(4), piezas: [{ t: "signo", s: `s${e.entero ? 16 : e.fig}`, x: e.x, y: y(4) }] as Pieza[] };
-    const p = plica.get(j) ?? suelta(e);
-    const yn = y(e.paso);
+  const eventos = c.eventos.map((e, j): DibujoCompas["eventos"][number] => {
+    if (!e.cabezas.length) return { cabezas: [], piezas: [{ t: "signo", s: `s${e.entero ? 16 : e.fig}`, x: e.x, y: y(4) }] };
     const unida = plica.has(j);
-    const xp = e.x + (p.sube ? 0.58 : -0.58);
-    const piezas = ayudas(e.x, e.paso, arriba, e.fig === 16 ? 1.3 : 1.1);
-    if (e.alt !== null) piezas.push({ t: "signo", s: `a${e.alt}`, x: e.x - (e.fig === 16 ? 1.65 : 1.4), y: yn });
-    piezas.push({ t: "signo", s: e.fig === 16 ? "redonda" : e.fig === 8 ? "blanca" : "negra", x: e.x, y: yn });
-    if (e.fig < 16) piezas.push({ t: "raya", x: xp - PLICA / 2, y: Math.min(p.fin, yn) + (p.sube ? 0 : 0.12), w: PLICA, h: Math.abs(p.fin - yn) - 0.12 });
-    if (!unida && e.fig <= 2) piezas.push({ t: "signo", s: "corchete", x: xp - 0.04, y: p.fin, alReves: !p.sube });
-    if (!unida && e.fig === 1) piezas.push({ t: "signo", s: "corchete", x: xp - 0.04, y: p.fin + (p.sube ? 0.85 : -0.85), alReves: !p.sube });
-    if (e.puntillo) piezas.push({ t: "punto", x: e.x + (e.fig === 16 ? 1.3 : !unida && e.fig <= 2 && p.sube ? 1.65 : 1.1), y: e.paso % 2 === 0 ? yn - 0.5 : yn, r: 0.2 });
-    const lado = p.sube ? 1 : -1;
-    if (e.ligada) {
-      const s = c.eventos[j + 1] ?? sig?.eventos[0];
-      piezas.push(ligadura(e.x + 0.5, s ? s.x - 0.5 : c.x + c.ancho - 0.2, yn + lado * 0.75, lado));
+    const fin = plica.get(j) ?? suelta(e);
+    const { sube } = e;
+    const redonda = e.fig === 16;
+    const xp = e.x + (sube ? 0.58 : -0.58);
+    /** Dónde va cada cabeza: las apartadas, al otro lado de la plica */
+    const xDe = (aparte: boolean) => e.x + (aparte ? (sube ? APARTE : -APARTE) : 0);
+    const izquierda = !sube && e.cabezas.some((k) => k.aparte) ? APARTE : 0;
+    const derecha = sube && e.cabezas.some((k) => k.aparte) ? APARTE : 0;
+
+    // Lo de todas: la plica y sus corchetes
+    const piezas: Pieza[] = [];
+    if (!redonda) {
+      const yr = raiz(e);
+      piezas.push({ t: "raya", x: xp - PLICA / 2, y: Math.min(fin, yr) + (sube ? 0 : 0.12), w: PLICA, h: Math.abs(fin - yr) - 0.12 });
     }
-    if (abre && j === 0 && e.viene) piezas.push(ligadura(e.x - 2, e.x - 0.5, yn + lado * 0.75, lado));
-    const t = trastes?.[e.nota];
-    if (t && !e.viene) {
-      const dos = t.traste > 9;
-      piezas.push(
-        { t: "papel", x: e.x - (dos ? 0.85 : 0.5), y: tab + t.cuerda * CUERDA - 0.6, w: dos ? 1.7 : 1, h: 1.2 },
-        { t: "texto", clase: "traste", x: e.x, y: tab + t.cuerda * CUERDA + 0.5, texto: String(t.traste) },
-      );
-    }
-    return { nota: e.nota, x: e.x, y: yn, piezas };
+    if (!unida && e.fig <= 2) piezas.push({ t: "signo", s: "corchete", x: xp - 0.04, y: fin, alReves: !sube });
+    if (!unida && e.fig === 1) piezas.push({ t: "signo", s: "corchete", x: xp - 0.04, y: fin + (sube ? 0.85 : -0.85), alReves: !sube });
+
+    const s = e.ligada ? (c.eventos[j + 1] ?? sig?.eventos[0]) : null;
+    const puntillos = new Set<number>();
+    const cabezas = e.cabezas.map((k, n) => {
+      const x = xDe(k.aparte);
+      const yn = y(k.paso);
+      const suyas = ayudas(x, k.paso, arriba, redonda ? 1.3 : 1.1);
+      if (k.alt !== null) suyas.push({ t: "signo", s: `a${k.alt}`, x: e.x - izquierda - (redonda ? 1.65 : 1.4) - k.columna * COLUMNA, y: yn });
+      suyas.push({ t: "signo", s: redonda ? "redonda" : e.fig === 8 ? "blanca" : "negra", x, y: yn });
+      if (e.puntillo) {
+        // (en un espacio: el de encima si la nota está en una línea, o el de debajo si ese ya está cogido)
+        let p = k.paso % 2 === 0 ? k.paso + 1 : k.paso;
+        if (puntillos.has(p)) p -= 2;
+        puntillos.add(p);
+        suyas.push({ t: "punto", x: e.x + derecha + (redonda ? 1.3 : !unida && e.fig <= 2 && sube ? 1.65 : 1.1), y: y(p), r: 0.2 });
+      }
+      // Las ligaduras: la de una nota sola, al lado contrario de la plica; en un acorde, las de abajo por debajo y las de arriba por encima
+      const lado = e.cabezas.length === 1 ? (sube ? 1 : -1) : n < e.cabezas.length / 2 ? 1 : -1;
+      const yl = yn + lado * (e.cabezas.length === 1 ? 0.75 : 0.55);
+      if (e.ligada) suyas.push(ligadura(e.x + derecha + 0.5, s ? s.x - 0.5 - (!s.sube && s.cabezas.some((z) => z.aparte) ? APARTE : 0) : c.x + c.ancho - 0.2, yl, lado));
+      if (abre && j === 0 && e.viene) suyas.push(ligadura(e.x - izquierda - 2, e.x - izquierda - 0.5, yl, lado));
+      const t = trastes?.[k.nota];
+      if (t && !e.viene) {
+        const dos = t.traste > 9;
+        suyas.push(
+          { t: "papel", x: e.x - (dos ? 0.85 : 0.5), y: tab + t.cuerda * CUERDA - 0.6, w: dos ? 1.7 : 1, h: 1.2 },
+          { t: "texto", clase: "traste", x: e.x, y: tab + t.cuerda * CUERDA + 0.5, texto: String(t.traste) },
+        );
+      }
+      return { nota: k.nota, x, y: yn, piezas: suyas };
+    });
+    return { cabezas, piezas };
   });
 
   // La barra del final del compás (la última, doble)

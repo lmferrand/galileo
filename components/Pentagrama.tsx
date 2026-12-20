@@ -5,14 +5,15 @@
 // Todo en «espacios» del pentagrama: la escala la pone el SVG. Solo se dibujan los compases que se ven.
 //
 // Con el ratón o con el dedo: tocar una nota la elige; arrastrarla arriba o abajo la cambia de línea (con la
-// alteración de la armadura); con el lápiz, tocar un sitio vacío pone una nota nueva allí.
+// alteración de la armadura); con el lápiz, tocar un sitio vacío pone una nota nueva allí. En un acorde, cada
+// nota se toca por su lado: en su cabeza o, más fácil con el dedo, en su número de la tablatura.
 
 import { useEffect, useRef, useState, type PointerEvent as PE } from "react";
 import type { InstrumentoPartitura, NotaEscrita } from "@/lib/pistas/partitura";
 import { REGISTROS } from "@/lib/pistas/partitura";
 import type { Tonalidad } from "@/lib/pistas/afinarVoz";
-import { midiDePaso, qDeX, xDeQ, type CompasEscrito, type Maqueta } from "@/lib/pistas/pentagrama";
-import { anchoCabecera, ayudas, dibujarCabecera, dibujarCompas, lineas, SIGNOS, yDe, type MedidasPentagrama, type Pieza } from "@/lib/pistas/dibujoPartitura";
+import { midiDePaso, qDeX, xDeQ, type CompasEscrito, type Dedo, type Evento, type Maqueta } from "@/lib/pistas/pentagrama";
+import { anchoCabecera, ayudas, CUERDA, dibujarCabecera, dibujarCompas, lineas, SIGNOS, yDe, type MedidasPentagrama, type Pieza } from "@/lib/pistas/dibujoPartitura";
 import { CABEZA, CABEZA_HUECA, CABEZA_REDONDA, CORCHETE } from "@/lib/pistas/glifos";
 
 /** Las piezas de la partitura (lib/pistas/dibujoPartitura), en SVG */
@@ -63,7 +64,7 @@ interface Props {
   tonalidad: Tonalidad;
   esp: number;
   medidas: MedidasPentagrama;
-  trastes: ({ cuerda: number; traste: number } | null)[] | null;
+  trastes: (Dedo | null)[] | null;
   /** Lo que se ve (px): solo se dibujan esos compases */
   desde: number;
   hasta: number;
@@ -116,7 +117,7 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
     if (!c) return null;
     const cerca = c.eventos.reduce((a, b) => (Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a));
     // (encima o debajo de una nota: en su sitio; en un silencio, sin salirse de él)
-    if (cerca.nota >= 0) return { q: cerca.viene ? notas[cerca.nota].q : cerca.q, paso };
+    if (cerca.cabezas.length) return { q: notas[cerca.cabezas[0].nota].q, paso };
     const rejilla = Math.min(4, lapiz);
     const q = c.q + Math.round((qDeX(m, x) - c.q) / rejilla) * rejilla;
     return { q: Math.max(cerca.q, Math.min(q, cerca.q + cerca.d - 1)), paso };
@@ -164,21 +165,21 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
       {/* Encima de todo, la zona de cada nota para tocarla y arrastrarla */}
       {vistos.map((c) =>
         c.eventos.map((e) =>
-          e.nota < 0 ? null : (
+          zonas(e, medidas.arriba).map(({ k, y, alto }) => (
             <rect
-              key={`${e.q}`}
+              key={`${e.q}:${k.nota}`}
               className="pg-toque"
-              x={e.x - 1}
-              y={yDe(medidas.arriba, e.paso) - 1.5}
-              width={2}
-              height={3}
+              x={e.x - 1 - (k.aparte && !e.sube ? 1 : 0)}
+              y={y}
+              width={k.aparte ? 3 : 2}
+              height={alto}
               role="button"
-              aria-label={texto(e.nota)}
-              aria-pressed={sel === e.nota}
+              aria-label={texto(k.nota)}
+              aria-pressed={sel === k.nota}
               onPointerDown={(ev) => {
                 ev.stopPropagation();
-                onElegir(e.nota);
-                gesto.current = { i: e.nota, paso: e.paso, antes: notas[e.nota].midi, x0: ev.clientX, y0: ev.clientY, midi: null };
+                onElegir(k.nota);
+                gesto.current = { i: k.nota, paso: k.paso, antes: notas[k.nota].midi, x0: ev.clientX, y0: ev.clientY, midi: null };
                 ev.currentTarget.setPointerCapture(ev.pointerId);
               }}
               onPointerMove={(ev) => {
@@ -201,13 +202,56 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
                 if (g && g.midi !== null) onSoltar(g.i, g.midi);
               }}
             >
-              <title>{texto(e.nota)}</title>
+              <title>{texto(k.nota)}</title>
             </rect>
-          ),
+          )),
         ),
       )}
+      {/* Y los números de la tablatura: tocar uno elige su nota */}
+      {trastes &&
+        vistos.map((c) =>
+          c.eventos.map((e) =>
+            e.viene
+              ? null
+              : e.cabezas.map((k) => {
+                  const t = trastes[k.nota];
+                  return (
+                    t && (
+                      <rect
+                        key={`t${e.q}:${k.nota}`}
+                        className="pg-toque tab"
+                        x={e.x - 1}
+                        y={medidas.tab + (t.cuerda - 0.5) * CUERDA}
+                        width={2}
+                        height={CUERDA}
+                        aria-hidden="true"
+                        onPointerUp={(ev) => {
+                          const d = toque.current;
+                          if (!d || Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 6) return;
+                          ev.stopPropagation();
+                          toque.current = null;
+                          onElegir(k.nota);
+                        }}
+                      />
+                    )
+                  );
+                }),
+          ),
+        )}
     </svg>
   );
+}
+
+/** Hasta dónde llega, arriba y abajo, la zona de tocar de cada nota: en un acorde, hasta la mitad de la de al lado */
+function zonas(e: Evento, arriba: number) {
+  return e.cabezas.map((k, i) => {
+    const y = yDe(arriba, k.paso);
+    const encima = e.cabezas[i + 1];
+    const debajo = e.cabezas[i - 1];
+    const y1 = encima ? (y + yDe(arriba, encima.paso)) / 2 : y - 1.5;
+    const y2 = debajo ? (y + yDe(arriba, debajo.paso)) / 2 : y + 1.5;
+    return { k, y: y1, alto: Math.max(0.1, y2 - y1) };
+  });
 }
 
 /** Un compás: cada nota con lo suyo (para pintar en azul la elegida), los silencios y las barras */
@@ -216,9 +260,17 @@ function Compas({ c, sig, final, medidas, trastes, sel }: { c: CompasEscrito; si
   return (
     <g>
       {d.eventos.map((e, j) => (
-        <g key={j} className={e.nota < 0 ? "pg-silencio" : sel === e.nota ? "pg-nota elegida" : "pg-nota"}>
-          {e.nota >= 0 && sel === e.nota && <ellipse className="pg-halo" cx={e.x} cy={e.y} rx={1.35} ry={1.15} />}
-          <Piezas piezas={e.piezas} />
+        <g key={j}>
+          {/* (la plica: en azul solo si es de una nota sola) */}
+          <g className={!e.cabezas.length ? "pg-silencio" : e.cabezas.length === 1 && sel === e.cabezas[0].nota ? "pg-nota elegida" : "pg-nota"}>
+            <Piezas piezas={e.piezas} />
+          </g>
+          {e.cabezas.map((k) => (
+            <g key={k.nota} className={sel === k.nota ? "pg-nota elegida" : "pg-nota"}>
+              {sel === k.nota && <ellipse className="pg-halo" cx={k.x} cy={k.y} rx={1.35} ry={e.cabezas.length === 1 ? 1.15 : 0.75} />}
+              <Piezas piezas={k.piezas} />
+            </g>
+          ))}
         </g>
       ))}
       <Piezas piezas={d.resto} />
