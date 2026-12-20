@@ -19,6 +19,7 @@ import { CadenaEquipo } from "../ampli/cadena";
 import { leerEquipo, type AjustesEquipo, type EquipoId } from "../ampli/ajustes";
 import { PianoCola, soltarSonidos } from "../piano/cola";
 import { escucharMidi } from "../piano/midi";
+import { notasDeEventos, type EventoPiano, type NotasPiano } from "../piano/notas";
 
 export type EstadoMesa = "apagada" | "abriendo" | "encendida" | "denegada" | "error" | "sin-soporte";
 
@@ -437,6 +438,27 @@ function limitadorDelNavegador(ctx: AudioContext): DynamicsCompressorNode {
 
 type Oyente = (e: EstadoMesa) => void;
 
+/** Lo que graba una toma: el grabador, lo que lleva y cuándo empezó (reloj de la Mesa, s) */
+interface Grabador {
+  nodo: AudioWorkletNode;
+  trozos: Float32Array[];
+  inicio: number | null;
+  /** Por dónde le llega el sonido: la salida de la Mesa o, con el piano aparte, su propia copia */
+  entrada: AudioNode;
+  /** Con el piano aparte: el volumen general y el limitador de esa copia */
+  general?: GainNode;
+  limitador?: AudioNode;
+}
+/** Lo grabado: intercalado (izquierda, derecha…) y su frecuencia */
+export interface Grabado {
+  muestras: Float32Array;
+  frecuencia: number;
+  /** Cuándo empezó (reloj del sonido de la Mesa, segundos) */
+  inicio: number;
+}
+/** Lo tocado en el piano: su sonido, aparte del de la otra entrada, y sus notas (contadas desde su primera muestra) */
+export type GrabadoPiano = Grabado & { notas: NotasPiano };
+
 export class Mesa {
   ctx: AudioContext | null = null;
   estado: EstadoMesa = "apagada";
@@ -479,8 +501,15 @@ export class Mesa {
   /** Lo que va a los cascos (después de donde se graba): a 0 para no oírse */
   private escucha: GainNode | null = null;
   private escuchar = true;
-  private grabador: AudioWorkletNode | null = null;
-  private trozosToma: Float32Array[] = [];
+  private grabador: Grabador | null = null;
+  /** Con el piano enchufado, él va a su propio grabador (y `grabador` se queda con la otra entrada) */
+  private grabadorPiano: Grabador | null = null;
+  /** Lo que se toca en el piano mientras se graba */
+  private tocado: { eventos: EventoPiano[]; pedal: boolean } = { eventos: [], pedal: false };
+  /** Si se ha podido cargar el limitador sin espera */
+  private sinEspera = false;
+  /** Los últimos ajustes puestos: con los del piano se vuelve a sacar su sonido igual */
+  private puestos: AjustesMesa | null = null;
   private oyentes = new Set<Oyente>();
   private datos = new Float32Array(1024);
 
@@ -567,7 +596,8 @@ export class Mesa {
     this.equipos = [null, null];
 
     this.general = ctx.createGain();
-    const limitador = sinEspera ? new AudioWorkletNode(ctx, "limitador-mesa", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] }) : limitadorDelNavegador(ctx);
+    this.sinEspera = sinEspera;
+    const limitador = this.nuevoLimitador(ctx);
     this.medidorGeneral = ctx.createAnalyser();
     this.medidorGeneral.fftSize = 1024;
     // Los cascos, después de donde se graba: sin oírse, REC graba igual
@@ -589,6 +619,10 @@ export class Mesa {
     this.cambiar("encendida");
     this.vigilarIguales();
     return this.estado;
+  }
+
+  private nuevoLimitador(ctx: AudioContext): AudioNode {
+    return this.sinEspera ? new AudioWorkletNode(ctx, "limitador-mesa", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] }) : limitadorDelNavegador(ctx);
   }
 
   // ---------- Una entrada o dos ----------
@@ -697,10 +731,13 @@ export class Mesa {
 
   aplicar(a: AjustesMesa) {
     if (!this.ctx || !this.general) return;
+    this.puestos = a;
     // (primero lo enchufado: el piano cambia el canal de su entrada, que luego recibe sus ajustes)
     this.ponerEquipos(a.equipos);
     this.canales.forEach((c, i) => c.aplicar(conMaestros(a.canales[i], a.maestros)));
     poner(this.general.gain, generalEntradas(a), this.ctx);
+    // (lo que se graba aparte va al mismo volumen)
+    for (const g of [this.grabador, this.grabadorPiano]) if (g?.general) poner(g.general.gain, generalEntradas(a), this.ctx);
   }
 
   // ---------- El ampli y la pedalera de cada entrada ----------
@@ -759,6 +796,8 @@ export class Mesa {
         separador.connect(canal.entrada, i);
         this.equipos[i] = null;
       }
+      // (a mitad de una toma con el piano aparte: lo recién enchufado, a su grabador)
+      if (this.grabadorPiano) this.aSuGrabador(i);
     });
     // Sin piano en ninguna entrada: se deja de escuchar al piano USB (lo cargado se queda para la próxima)
     if (!this.pianos.some(Boolean) && this.quitarMidi) {
@@ -777,7 +816,7 @@ export class Mesa {
       void this.piano.cargar();
     }
     const piano = this.piano;
-    this.quitarMidi ??= escucharMidi((d) => piano.recibir(d));
+    this.quitarMidi ??= escucharMidi((d, hora) => piano.recibir(d, hora));
     return piano;
   }
 
@@ -801,7 +840,10 @@ export class Mesa {
     return this.grabador !== null;
   }
 
-  /** Empieza a grabar la salida de la Mesa (hace falta tenerla encendida). */
+  /**
+   * Empieza a grabar la salida de la Mesa (hace falta tenerla encendida). Con el piano enchufado, se
+   * graban a la vez y por separado él y la otra entrada: son dos pistas distintas.
+   */
   async empezarToma(): Promise<boolean> {
     const ctx = this.ctx;
     if (!ctx || !this.salida || this.grabador) return false;
@@ -810,43 +852,108 @@ export class Mesa {
     } catch {
       return false;
     }
-    const nodo = new AudioWorkletNode(ctx, "clavija-toma", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 2, channelCountMode: "explicit" });
-    this.trozosToma = [];
-    nodo.port.onmessage = (e: MessageEvent) => {
-      if (e.data instanceof Float32Array) this.trozosToma.push(e.data);
-    };
-    this.salida.connect(nodo);
-    // Sin salida conectada algunos navegadores no lo hacen funcionar (no suena: no escribe nada)
-    nodo.connect(ctx.destination);
-    nodo.port.postMessage("empezar");
-    this.grabador = nodo;
+    // (mientras se cargaba se ha podido apagar la Mesa o volver a tocar REC)
+    if (this.ctx !== ctx || !this.salida || this.grabador) return false;
+    const piano = this.pianoCola;
+    if (piano) {
+      this.grabador = this.nuevoGrabador(ctx, true);
+      this.grabadorPiano = this.nuevoGrabador(ctx, true);
+      [0, 1].forEach((i) => this.aSuGrabador(i));
+      const tocado = { eventos: [] as EventoPiano[], pedal: piano.pedal };
+      this.tocado = tocado;
+      piano.alTocar = (e) => tocado.eventos.push(e);
+    } else this.grabador = this.nuevoGrabador(ctx, false);
+    this.grabador.nodo.port.postMessage("empezar");
+    this.grabadorPiano?.nodo.port.postMessage("empezar");
     return true;
   }
 
-  /** Para de grabar y devuelve lo grabado (intercalado) y su frecuencia. */
-  pararToma(): Promise<{ muestras: Float32Array; frecuencia: number } | null> {
-    const nodo = this.grabador;
-    const ctx = this.ctx;
-    if (!nodo || !ctx) return Promise.resolve(null);
+  /** Un grabador: de la salida de la Mesa o, `aparte`, de lo que se le enchufe (con el mismo volumen general y limitador) */
+  private nuevoGrabador(ctx: AudioContext, aparte: boolean): Grabador {
+    const nodo = new AudioWorkletNode(ctx, "clavija-toma", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 2, channelCountMode: "explicit" });
+    const g: Grabador = { nodo, trozos: [], inicio: null, entrada: this.salida! };
+    if (aparte) {
+      g.general = ctx.createGain();
+      g.general.gain.value = this.puestos ? generalEntradas(this.puestos) : 1;
+      g.limitador = this.nuevoLimitador(ctx);
+      g.general.connect(g.limitador).connect(nodo);
+      g.entrada = g.general;
+    } else this.salida!.connect(nodo);
+    nodo.port.onmessage = (e: MessageEvent) => {
+      if (e.data instanceof Float32Array) g.trozos.push(e.data);
+      else if (typeof e.data?.inicio === "number") g.inicio = e.data.inicio;
+    };
+    // Sin salida conectada algunos navegadores no lo hacen funcionar (no suena: no escribe nada)
+    nodo.connect(ctx.destination);
+    return g;
+  }
+
+  /** El canal de una entrada, al grabador que le toca: el del piano o el de lo demás */
+  private aSuGrabador(i: number) {
+    const a = this.pianos[i] ? this.grabadorPiano : this.grabador;
+    const otro = this.pianos[i] ? this.grabador : this.grabadorPiano;
+    const salida = this.canales[i]?.salida;
+    if (!salida || !a || !otro) return;
+    try {
+      salida.disconnect(otro.entrada);
+    } catch {
+      /* no estaba en ese */
+    }
+    salida.connect(a.entrada);
+  }
+
+  /** Para de grabar y devuelve lo grabado; con el piano enchufado, él y sus notas, aparte (`piano`). */
+  async pararToma(): Promise<(Grabado & { piano?: GrabadoPiano }) | null> {
+    const { ctx, grabador, grabadorPiano, tocado } = this;
+    if (!grabador || !ctx) return null;
     this.grabador = null;
+    this.grabadorPiano = null;
+    if (this.piano) this.piano.alTocar = null;
+    // Los mandos del canal del piano: con ellos se podrá volver a sacar su sonido
+    const i = this.pianos.findIndex(Boolean);
+    const a = this.puestos;
+    const canal = a && i >= 0 ? { canal: conMaestros(a.canales[i], a.maestros), general: generalEntradas(a) } : undefined;
+    const [resto, piano] = await Promise.all([this.recoger(ctx, grabador), grabadorPiano ? this.recoger(ctx, grabadorPiano) : null]);
+    if (!piano) return resto;
+    const final = piano.inicio + piano.muestras.length / 2 / piano.frecuencia;
+    const notas = notasDeEventos(tocado.eventos, piano.inicio, final, tocado.pedal);
+    return { ...resto, piano: { ...piano, notas: canal ? { ...notas, canal } : notas } };
+  }
+
+  /** Para un grabador y junta lo que llevaba */
+  private recoger(ctx: AudioContext, g: Grabador): Promise<Grabado> {
+    const { nodo } = g;
     return new Promise((listo) => {
       const acabar = () => {
         nodo.port.onmessage = null;
         nodo.disconnect();
-        try {
-          this.salida?.disconnect(nodo);
-        } catch {
-          /* ya desconectada (la Mesa se apagó) */
+        if (g.general) {
+          this.canales.forEach((c) => {
+            try {
+              c.salida.disconnect(g.entrada);
+            } catch {
+              /* no estaba en ese */
+            }
+          });
+          g.general.disconnect();
+          g.limitador?.disconnect();
+        } else {
+          try {
+            g.entrada.disconnect(nodo);
+          } catch {
+            /* ya desconectada (la Mesa se apagó) */
+          }
         }
-        const total = this.trozosToma.reduce((n, t) => n + t.length, 0);
+        const total = g.trozos.reduce((n, t) => n + t.length, 0);
         const muestras = new Float32Array(total);
         let i = 0;
-        for (const t of this.trozosToma) {
+        for (const t of g.trozos) {
           muestras.set(t, i);
           i += t.length;
         }
-        this.trozosToma = [];
-        listo({ muestras, frecuencia: ctx.sampleRate });
+        g.trozos = [];
+        // (sin su aviso de cuándo empezó —el grabador de antes, aún guardado en el aparato—, a ojo)
+        listo({ muestras, frecuencia: ctx.sampleRate, inicio: g.inicio ?? ctx.currentTime - total / 2 / ctx.sampleRate });
       };
       const antes = nodo.port.onmessage;
       nodo.port.onmessage = (e: MessageEvent) => {
@@ -867,11 +974,10 @@ export class Mesa {
   }
 
   apagar() {
-    if (this.grabador) {
-      this.grabador.disconnect();
-      this.grabador = null;
-      this.trozosToma = [];
-    }
+    for (const g of [this.grabador, this.grabadorPiano]) g?.nodo.disconnect();
+    this.grabador = null;
+    this.grabadorPiano = null;
+    this.puestos = null;
     this.salida = null;
     this.escucha = null;
     this.canales.forEach((c) => c.parar());

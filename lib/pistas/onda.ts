@@ -2,6 +2,8 @@
 // Se calcula al abrir la canción (antes de que las pistas pasen al hilo de audio) mirando unas
 // pocas muestras de cada trozo: es para dibujar, no hace falta más y es instantáneo.
 
+import type { NotasPiano } from "../piano/notas";
+
 const MUESTRAS_POR_PUNTO = 96;
 
 export function ondaDe(pistas: Int16Array[], frames: number, puntos = 480): Float32Array {
@@ -39,10 +41,11 @@ export const ONDA_POR_SEGUNDO = 25;
 /** Y de su onda al detalle, para cuando se acerca mucho (uno cada 5 ms: se ve dónde empieza cada golpe) */
 export const ONDA_DETALLE_POR_SEGUNDO = 200;
 
-/** Las dos ondas de una pista o toma: la de lejos y la de cerca */
+/** Las dos ondas de una pista o toma: la de lejos y la de cerca. Las de una toma de piano, con sus notas */
 export interface Ondas {
   gruesa: Float32Array;
   fina: Float32Array;
+  notas?: NotasPiano;
 }
 
 /**

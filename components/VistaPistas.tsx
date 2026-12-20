@@ -47,6 +47,7 @@ import { conMomentos, finDe, lineaEn, type LineaLetra } from "@/lib/pistas/letra
 import { usePasoAtras } from "@/lib/atras";
 import { conCorte, piezasDe, trozoMovido, type Edicion } from "@/lib/pistas/editar";
 import { ONDA_DETALLE_POR_SEGUNDO, ONDA_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
+import { alturaDeNotas, FUERZAS, grupoDeFuerza, type NotasPiano } from "@/lib/piano/notas";
 import { nombreTonalidad, type Modo as ModoEscala, type Tonalidad } from "@/lib/pistas/afinarVoz";
 import { esCopiaAlRitmo, puntosRejilla, REJILLAS, type Rejilla } from "@/lib/pistas/alRitmo";
 import { leerPreferencias } from "@/lib/preferencias";
@@ -287,9 +288,9 @@ function Iniciales({ nombre, uid }: { nombre: string; uid: string }) {
   );
 }
 
-/** El icono de una voz: en un equipo, el del instrumento de su músico (lib/pistas/musicos) */
+/** El icono de una voz: en un equipo, el del instrumento de su músico (lib/pistas/musicos); si no, un micro (o un piano, si es lo que hay grabado) */
 const ICONO_INSTRUMENTO: Record<string, TipoPista> = { voz: "voz", acustica: "guitarra", electrica: "guitarra", bajo: "bajo", piano: "piano", bateria: "bateria", otro: "cinta" };
-const iconoDeVoz = (v: VozCancion | undefined): TipoPista => (v?.musico ? (ICONO_INSTRUMENTO[v.musico.instrumento] ?? "voz") : "voz");
+const iconoDeVoz = (v: VozCancion | undefined, conPiano = false): TipoPista => (v?.musico ? (ICONO_INSTRUMENTO[v.musico.instrumento] ?? "voz") : conPiano ? "piano" : "voz");
 
 /** El icono de cada clase de pista (dibujado a trazo, como grabado en una placa) */
 function IconoPista({ tipo }: { tipo: TipoPista }) {
@@ -510,6 +511,52 @@ function caminoGuardado(onda: Float32Array, k: number): string {
     m.set(k, c);
   }
   return c;
+}
+
+/** Cada cuántos segundos se parten las notas de una toma de piano al verlas de cerca, y lo que mide un segundo en su dibujo */
+const TROZO_NOTAS = 5;
+const PUNTOS_NOTA = 200;
+const dibujosNotas = new WeakMap<NotasPiano, Map<number, string[]>>();
+/** El dibujo de las notas del trozo `k` (−1: todas): una barra por nota, más arriba la más aguda, en tres grupos según su fuerza */
+function dibujoDeNotas(x: NotasPiano, k: number): string[] {
+  let m = dibujosNotas.get(x);
+  if (!m) {
+    m = new Map();
+    dibujosNotas.set(x, m);
+  }
+  const ya = m.get(k);
+  if (ya) return ya;
+  const { max } = alturaDeNotas(x);
+  const d = Array.from({ length: FUERZAS }, () => "");
+  const a = k < 0 ? 0 : k * TROZO_NOTAS;
+  const b = k < 0 ? Infinity : a + TROZO_NOTAS;
+  for (const n of x.notas) {
+    const ini = Math.max(a, n.ini / FRECUENCIA);
+    const fin = Math.min(b, n.fin / FRECUENCIA);
+    if (fin <= ini) continue;
+    const ancho = Math.max(1, Math.round((fin - ini) * PUNTOS_NOTA));
+    d[grupoDeFuerza(n.fuerza)] += `M${Math.round((ini - a) * PUNTOS_NOTA)} ${max - n.midi + 0.08}h${ancho}v.84h-${ancho}z`;
+  }
+  m.set(k, d);
+  return d;
+}
+
+/** Las notas de una toma de piano, como barras (como en el rollo de un piano), en la misma ventana que su onda */
+function Notas({ notas, pxs, desde, ini, fin, lectura, largo }: { notas: NotasPiano; pxs: number; desde: number; ini: number; fin: number; lectura: number; largo: number }) {
+  const { min, max } = alturaDeNotas(notas);
+  const alto = max - min + 1;
+  const ultima = notas.notas.reduce((m, n) => Math.max(m, n.fin), 0) / FRECUENCIA;
+  const de = (k: number, izq: number, dura: number) => (
+    <svg key={k} className="vp-teclas" style={{ left: (izq - lectura) * pxs, width: dura * pxs }} viewBox={`0 0 ${Math.max(1, dura * PUNTOS_NOTA)} ${alto}`} preserveAspectRatio="none" aria-hidden="true">
+      {dibujoDeNotas(notas, k).map((d, f) => d && <path key={f} className={`f${f}`} d={d} />)}
+    </svg>
+  );
+  if (pxs < PX_DETALLE) return de(-1, 0, ultima);
+  const k0 = Math.max(0, Math.floor((Math.max(0, ini - desde) + lectura) / TROZO_NOTAS));
+  const k1 = Math.min(Math.floor(ultima / TROZO_NOTAS), Math.floor((Math.min(fin - desde, largo) + lectura) / TROZO_NOTAS));
+  const trozos: number[] = [];
+  for (let k = k0; k <= k1; k++) trozos.push(k);
+  return <>{trozos.map((k) => de(k, k * TROZO_NOTAS, TROZO_NOTAS))}</>;
 }
 
 /**
@@ -1479,15 +1526,17 @@ export default function VistaPistas({
   // «Afinar» (las notas de una toma) y «Cortar» (su fila en grande, con su propio zoom)
   const [abajo, setAbajo] = useState<{ fila: string; clave: string | null; pestana: "afinar" | "cortar" | "partitura" } | null>(null);
   const tomaAbajo = abajo?.clave?.startsWith("t:") ? (tomas.find((x) => `t:${x.id}` === abajo.clave) ?? null) : null;
-  /** La toma de abajo, si se puede afinar («Lo mejor» no: se hace con trozos de las demás) */
-  const tomaAfinable = tomaAbajo && !tomaAbajo.trozos ? tomaAbajo : null;
+  /** Tocada en el piano de Galileo: tiene sus notas (no se afina, y su partitura es exacta) */
+  const tocada = (t: TomaCancion) => !!ondas[claveOnda(t)]?.notas;
+  /** La toma de abajo, si se puede afinar («Lo mejor» no: se hace con trozos de las demás; un piano, tampoco) */
+  const tomaAfinable = tomaAbajo && !tomaAbajo.trozos && !tocada(tomaAbajo) ? tomaAbajo : null;
   const tomaNotas = abajo?.pestana === "afinar" ? tomaAfinable : null;
   /** De qué sale la partitura de abajo: la toma tocada o, en una fila de pista, su sonido */
   const fuenteAbajo = ((): { fuente: FuentePartitura; clave: string; nombre: string; instrumento: InstrumentoPartitura | null } | null => {
     if (!abajo) return null;
     if (tomaAbajo) {
       const m = tomaAbajo.musico;
-      return { fuente: { toma: tomaAbajo.id }, clave: `t:${tomaAbajo.id}`, nombre: tomaAbajo.nombre, instrumento: m ? instrumentoDe(m.instrumento) : "voz" };
+      return { fuente: { toma: tomaAbajo.id }, clave: `t:${tomaAbajo.id}`, nombre: tomaAbajo.nombre, instrumento: tocada(tomaAbajo) ? "piano" : m ? instrumentoDe(m.instrumento) : "voz" };
     }
     const clip = abajo.clave?.startsWith("p:") ? clips.find((x) => `p:${x.id}` === abajo.clave) : undefined;
     const f = clip ? clip.fuente : abajo.fila[0] === "p" ? Number(abajo.fila.slice(2)) : -1;
@@ -3102,8 +3151,8 @@ export default function VistaPistas({
     toqueAntes.current = { clave, x: e.clientX, y: e.clientY, t: e.timeStamp };
     return false;
   };
-  /** Dos toques en una toma: una de voz se abre en «Afinar»; «Lo mejor», en «Cortar» */
-  const dobleEnToma = (t: TomaCancion) => (t.trozos ? abrirCorte(`v:${vozDe(t)}`, `t:${t.id}`) : abrirNotas(t));
+  /** Dos toques en una toma: una de voz se abre en «Afinar»; «Lo mejor» y las de piano, en «Cortar» */
+  const dobleEnToma = (t: TomaCancion) => (t.trozos || tocada(t) ? abrirCorte(`v:${vozDe(t)}`, `t:${t.id}`) : abrirNotas(t));
 
   const bloque = (t0: TomaCancion, o: ComoBloque) => {
     // (mientras sacas o metes un borde, se ve ya como quedará: con lo que vuelve de su archivo)
@@ -3118,7 +3167,7 @@ export default function VistaPistas({
       <Fragment key={t0.id}>
         {copiando && <div className="vp-sombra" style={{ left: izq, width: Math.max(4, (t.frames / FRECUENCIA) * pxs) }} aria-hidden="true" />}
         <div
-          className={`vp-bloque${o.clase ?? ""}${t.aparte ? " aparte" : ""}${t.silencio ? " callada" : ""}${elegida?.id === t.id && elegida.carpeta === o.carpeta ? " elegida" : ""}${movida?.ids.includes(t.id) ? " moviendo" : ""}${claseArrastre(clave)}`}
+          className={`vp-bloque${o.clase ?? ""}${tocada(t) ? " de-piano" : ""}${t.aparte ? " aparte" : ""}${t.silencio ? " callada" : ""}${elegida?.id === t.id && elegida.carpeta === o.carpeta ? " elegida" : ""}${movida?.ids.includes(t.id) ? " moviendo" : ""}${claseArrastre(clave)}`}
           style={{ left: izq, width: Math.max(4, ((al ? al.largo : t.frames) / FRECUENCIA) * pxs), "--izq": `${izq}px`, ...estiloArrastre(clave) } as CSSProperties}
           data-unidad={clave}
           onPointerDown={(e) => {
@@ -3194,6 +3243,17 @@ export default function VistaPistas({
               ini={verIni}
               fin={verFin}
               k={altoOnda * (t.silencio ? 1 : t.volumen)}
+            />
+          )}
+          {ondas[claveOnda(t)]?.notas && (
+            <Notas
+              notas={ondas[claveOnda(t)].notas!}
+              pxs={pxs}
+              desde={desdeDe(t) / FRECUENCIA}
+              lectura={lecturaDeToma(t) / FRECUENCIA}
+              largo={t.frames / FRECUENCIA}
+              ini={verIni}
+              fin={verFin}
             />
           )}
           <span className="vp-bloque-nombre">
@@ -4260,7 +4320,8 @@ export default function VistaPistas({
         alternarAuto();
         return true;
       case "editorNotas":
-        if (tomaSel) abrirNotas(tomaSel);
+        if (tomaSel && tocada(tomaSel)) setAviso("Esta toma es de piano: no se afina. Sus notas se ven en «Partitura».");
+        else if (tomaSel) abrirNotas(tomaSel);
         else setAviso("Elige una toma de voz para abrir el editor de notas (o haz doble clic en ella).");
         return true;
       case "exportar":
@@ -4408,7 +4469,7 @@ export default function VistaPistas({
         className={tomaNotas ? "activa" : ""}
         disabled={!tomaAfinable}
         onClick={() => tomaAfinable && setAbajo({ ...abajo, pestana: "afinar" })}
-        title={tomaAfinable ? `Las notas de «${tomaAfinable.nombre}»` : "Toca una de tus tomas para afinarla («Lo mejor» y las pistas de la canción no se afinan)"}
+        title={tomaAfinable ? `Las notas de «${tomaAfinable.nombre}»` : "Toca una de tus tomas para afinarla («Lo mejor», el piano y las pistas de la canción no se afinan)"}
       >
         ♪ Afinar
       </button>
@@ -4968,7 +5029,7 @@ export default function VistaPistas({
                     {voces[f.voz].musico ? <Iniciales nombre={voces[f.voz].musico!.nombre} uid={voces[f.voz].musico!.uid} /> : pistas.length + f.voz + 1}
                   </span>
                   <span className="vp-cab-icono">
-                    <IconoPista tipo={iconoDeVoz(voces[f.voz])} />
+                    <IconoPista tipo={iconoDeVoz(voces[f.voz], tomas.some((t) => vozDe(t) === f.voz && tocada(t)))} />
                   </span>
                   <button
                     type="button"
@@ -5278,6 +5339,7 @@ export default function VistaPistas({
           nombre={fuenteAbajo.nombre}
           color={abajo?.fila[0] === "v" ? colorVoz(Number(abajo.fila.slice(2))) : filaCorte.color}
           instrumento={fuenteAbajo.instrumento}
+          tocada={!!tomaAbajo && tocada(tomaAbajo)}
           notacion={notacion}
           posicion={posicion}
           cargar={(instrumento, progreso, deNuevo) => onPartitura(fuenteAbajo.fuente, instrumento, progreso, deNuevo)}
@@ -5591,9 +5653,11 @@ export default function VistaPistas({
               </div>
             ) : (
               <div className="vp-pie-botones vp-editar">
-                <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirNotas(tomaSel)}>
-                  ♪ Editar notas
-                </button>
+                {!tocada(tomaSel) && (
+                  <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirNotas(tomaSel)}>
+                    ♪ Editar notas
+                  </button>
+                )}
                 <button
                   type="button"
                   className="boton-secundario"
@@ -5606,9 +5670,11 @@ export default function VistaPistas({
                 >
                   𝄞 Partitura
                 </button>
-                <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirAfinar(tomaSel)}>
-                  Afinar la voz
-                </button>
+                {!tocada(tomaSel) && (
+                  <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirAfinar(tomaSel)}>
+                    Afinar la voz
+                  </button>
+                )}
                 {tomaSel.afinado && (
                   <button
                     type="button"

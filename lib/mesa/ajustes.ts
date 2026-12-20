@@ -265,12 +265,14 @@ export function leerAjustesMesa(): AjustesMesa {
     const p = JSON.parse(localStorage.getItem(CLAVE) ?? "null") as (Partial<AjustesMesa> & { v?: number }) | null;
     if (!p || !Array.isArray(p.canales)) return structuredClone(AJUSTES_INICIALES);
     let general = typeof p.general === "number" ? p.general : AJUSTES_INICIALES.general;
-    if (p.v !== 2 && p.v !== 3 && general === GENERAL_ANTIGUO) general = AJUSTES_INICIALES.general;
+    if ((p.v ?? 1) < 2 && general === GENERAL_ANTIGUO) general = AJUSTES_INICIALES.general;
     const canales: AjustesMesa["canales"] = [completar(p.canales[0], AJUSTES_INICIALES.canales[0]), completar(p.canales[1], AJUSTES_INICIALES.canales[1])];
     // Desde la versión 3 todo empieza en 0 dB: lo guardado antes se pone a 0 dB una vez (los efectos se quedan)
     const maestros = leerMaestros(p.maestros);
     const equipo = (v: unknown): InstrumentoEntrada | null => (v === "electrica" || v === "acustica" || v === "piano" ? v : null);
     const equipos: AjustesMesa["equipos"] = Array.isArray(p.equipos) ? [equipo(p.equipos[0]), equipo(p.equipos[1])] : [null, null];
+    // Desde la versión 4, un piano suena sin el compresor de serie (aplasta la fuerza con que tocas): se le apaga una vez
+    if ((p.v ?? 1) < 4) equipos.forEach((e, i) => e === "piano" && (canales[i] = { ...canales[i], compresor: { ...canales[i].compresor, activo: false } }));
     if ((p.v ?? 1) < 3) return { canales: canales.map(aCero) as AjustesMesa["canales"], general: 1, maestros, equipos };
     return { canales, general, maestros, equipos };
   } catch {
@@ -280,7 +282,7 @@ export function leerAjustesMesa(): AjustesMesa {
 
 export function guardarAjustesMesa(a: AjustesMesa) {
   try {
-    localStorage.setItem(CLAVE, JSON.stringify({ ...a, v: 3 }));
+    localStorage.setItem(CLAVE, JSON.stringify({ ...a, v: 4 }));
   } catch {
     /* sin almacenamiento: vale para esta visita */
   }

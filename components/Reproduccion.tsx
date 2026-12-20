@@ -21,6 +21,8 @@ import {
   leerAudios,
   leerCancion,
   leerSonidoUnido,
+  fuentesConNotas,
+  leerNotasToma,
   limpiarAudiosSueltos,
   renombrarCancion,
 } from "@/lib/pistas/almacen";
@@ -78,7 +80,8 @@ import { IconoMarca } from "./TransporteMesa";
 import { leerPistasDeCancion, pulsoDeCancion } from "@/lib/pistas/cargar";
 import { guardarPartitura, leerPartitura } from "@/lib/pistas/partiturasGuardadas";
 import { escuchar, partituraDe, type FuentePartitura, type InstrumentoPartitura, type Partitura } from "@/lib/pistas/partitura";
-import { escucharAcordes, partituraDeAcordes } from "@/lib/pistas/acordes";
+import { escucharAcordes, partituraDeAcordes, partituraTocada } from "@/lib/pistas/acordes";
+import { callarNotas, componerNotas, correrNotas, estirarNotas, juntarNotas, moverNotas, ventanaNotas, type NotasPiano } from "@/lib/piano/notas";
 import {
   ajustesPorDefecto,
   guardarAjustesCancion,
@@ -385,6 +388,23 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const unidasEnRep = useRef<(string | null)[]>([]);
   /** Ha llegado el sonido de alguna toma de otro aparato: que la vista vuelva a pedir las ondas que faltaban */
   const [audiosNuevos, setAudiosNuevos] = useState(0);
+  /** Los archivos de toma que son de piano (tienen sus notas guardadas: lib/piano/notas) */
+  const [, setConNotas] = useState<ReadonlySet<string>>(new Set());
+  const conNotasAhora = useRef<ReadonlySet<string>>(new Set());
+  const ponerConNotas = useCallback((f: (ya: ReadonlySet<string>) => ReadonlySet<string>) => {
+    conNotasAhora.current = f(conNotasAhora.current);
+    setConNotas(conNotasAhora.current);
+  }, []);
+  // (al abrir la canción y cuando llega el sonido de una toma de otro músico)
+  useEffect(() => {
+    let vivo = true;
+    void fuentesConNotas(cancion.id)
+      .then((l) => vivo && ponerConNotas((ya) => (l.length === ya.size && l.every((x) => ya.has(x)) ? ya : new Set(l))))
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, [cancion.id, audiosNuevos, ponerConNotas]);
   const ondasTomas = useRef(new Map<string, Ondas>());
   /** El archivo entero de cada toma (por su fuente): de él sale lo que suena de cada una (su ventana) */
   const fuentesTomas = useRef(new Map<string, Int16Array>());
@@ -716,6 +736,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // Las voces de la canción: las apuntadas y las de sus tomas (aunque este aparato no las tuviera)
   const nVoces = Math.min(MAX_VOCES, Math.max(voces.length, ...tomasCancion.map((t) => vozDe(t) + 1)));
   const vocesTodas = nVoces > voces.length ? [...voces, ...Array.from({ length: nVoces - voces.length }, (_, i) => vozNueva(voces.length + i))] : voces;
+  /** Las voces, al día (al grabar dos pistas seguidas, antes de repintar) */
+  const vocesAhora = useRef(vocesTodas);
+  useEffect(() => {
+    vocesAhora.current = vocesTodas;
+  });
   // Cuánto suena cada voz y a qué lado: al reproductor (y al guardar la mezcla)
   const sonidoVoces = JSON.stringify(mezclaVoces(vocesTodas));
   useEffect(() => {
@@ -938,31 +963,37 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
    * va a su carpeta: si lo tapa entero, como «la buena» (lo de antes se aparta, sin borrarse); si solo un
    * trozo, «Lo mejor» se compone con la nueva en su trozo y lo de antes en lo demás (como en Logic).
    */
-  const grabarToma = async (toma: Toma, capa: boolean, grupo?: string): Promise<{ error: string } | { enGrupo: boolean; grupo: string; enTrozo: boolean; aviso: string | null }> => {
+  const grabarToma = async (
+    toma: Toma,
+    capa: boolean,
+    grupo?: string,
+    conPiano = false,
+  ): Promise<{ error: string } | { enGrupo: boolean; grupo: string; enTrozo: boolean; aviso: string | null; pista: string }> => {
     if (cerradoRef.current) return { error: "Este equipo está terminado: ya no se puede grabar." };
     const id = cancion.id;
     soltarFichas();
     try {
       const yo = miMusico?.uid ?? cosasProyecto?.yo;
-      // En un equipo, a tu pista: si aún no la tienes con este instrumento, sale ahora
-      let voz = vozRec;
-      if (miMusico) {
-        voz = pistaDe(vocesTodas, miMusico.uid, miMusico.instrumento, miMusico.n ?? 1);
-        if (voz < 0) {
-          if (vocesTodas.length >= MAX_VOCES) return { error: `Ya hay ${MAX_VOCES} pistas en la canción: graba en una tuya (en la Mesa, la tecla de REC «¿Qué grabas?»).` };
-          voz = vocesTodas.length;
-          setVoces([...vocesTodas, vozDeMusico(miMusico)]);
-        }
+      // En un equipo, a tu pista: si aún no la tienes con este instrumento, sale ahora. Lo tocado en el
+      // piano va a la pista del piano y, si estaba enchufado, lo de la otra entrada, a la suya
+      const d = toma.notas ? destinoDe("piano", vocesAhora.current) : conPiano ? destinoDe("otra", vocesAhora.current) : destinoDe("rec", vocesAhora.current);
+      const { voz, musico } = d;
+      if (voz >= MAX_VOCES) return { error: `Ya hay ${MAX_VOCES} pistas en la canción: borra alguna que no uses en la vista de pistas.` };
+      const nombrePista = d.nombre;
+      if (d.nuevas) {
+        vocesAhora.current = d.nuevas;
+        setVoces(d.nuevas);
       }
       const mia = (t: TomaCancion) => (t.musico ? t.musico.uid === yo : !t.proyecto || t.proyecto.autor === yo);
-      const { ficha, datos, apartadas, enTrozo } = await guardarTomaGrabada(id, toma, tomasAhora.current, { capa, grupo, voz, mia, musico: miMusico ?? undefined });
-      if (idVivo.current !== id) return { enGrupo: false, grupo: grupoDeToma(ficha), enTrozo: false, aviso: null };
+      const { ficha, datos, apartadas, enTrozo } = await guardarTomaGrabada(id, toma, tomasAhora.current, { capa, grupo, voz, mia, musico });
+      if (idVivo.current !== id) return { enGrupo: false, grupo: grupoDeToma(ficha), enTrozo: false, aviso: null, pista: nombrePista };
+      if (toma.notas) ponerConNotas((ya) => new Set([...ya, fuenteDeToma(ficha)]));
       for (const a of apartadas) rep.current?.quitarToma(a);
       if (!ficha.aparte) rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha), fundidos: fundidosDeToma(ficha) });
       ponerTomas([...tomasAhora.current.map((t) => (apartadas.includes(t.id) ? { ...t, aparte: true } : t)), ficha]);
       // Solo un trozo: «Lo mejor» con ella en lo que grabaste (si no se puede, se queda guardada aparte en su carpeta)
       const motivo = enTrozo && ficha.grupo ? await entrarEnTrozo(ficha.grupo, ficha) : null;
-      return { enGrupo: !!ficha.grupo, grupo: grupoDeToma(ficha), enTrozo, aviso: motivo ? `Guardada aparte en su carpeta, pero no ha podido sonar: ${motivo}` : null };
+      return { enGrupo: !!ficha.grupo, grupo: grupoDeToma(ficha), enTrozo, aviso: motivo ? `Guardada aparte en su carpeta, pero no ha podido sonar: ${motivo}` : null, pista: nombrePista };
     } catch (e) {
       const m = (e as Error).message || "";
       return { error: /quota|QuotaExceeded/i.test(m) ? "No cabe en el aparato: borra tomas o canciones que no uses." : m || "No se ha podido guardar la toma." };
@@ -1019,6 +1050,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   };
   /** Lo que suena de una toma: su ventana en su archivo (no pasarlo al reproductor: puede ser el guardado) */
   const fuenteDe = async (t: TomaCancion) => ventanaDe(await enteraDe(t), t).datos;
+  /** Las notas de lo que suena de una toma de piano (null: no es de piano) */
+  const notasDe = async (t: TomaCancion): Promise<NotasPiano | null> => {
+    const n = await leerNotasToma(cancion.id, fuenteDeToma(t)).catch(() => null);
+    return n && ventanaNotas(n, lecturaDeToma(t), lecturaDeToma(t) + t.frames);
+  };
   /** Las partituras ya escuchadas (por toma o pista, instrumento y pulso): volver a la pestaña no las repite */
   const partituras = useRef(new Map<string, Partitura>());
   /** Escucha un sonido y lo escribe en los compases de la canción */
@@ -1047,8 +1083,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         const clave = `${cancion.id}:t:${fuenteDeToma(t)}:${lecturaDeToma(t)}:${t.frames}:${t.desde}:${t.ver ?? ""}:${instrumento}:${pulsoClave}`;
         const ya = partituras.current.get(clave);
         if (ya) return ya;
-        const datos = await fuenteDe(t);
-        const p = await escribirPartitura(datos, instrumento, t.desde / FRECUENCIA, c, la4, progreso);
+        // (tocada en el piano de Galileo: sus notas se saben, sin escucharla)
+        const tocadas = instrumento === "piano" ? await notasDe(t) : null;
+        const p = tocadas ? partituraTocada(tocadas, t.desde / FRECUENCIA, c) : await escribirPartitura(await fuenteDe(t), instrumento, t.desde / FRECUENCIA, c, la4, progreso);
         partituras.current.set(clave, p);
         return p;
       }
@@ -1076,15 +1113,17 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
    * Compone y guarda «Lo mejor» de una carpeta con esos trozos (en lugar de `antes`, si lo había).
    * Con `sonar`, pasa a ser la que suena de la carpeta; si no, se queda como estaba `antes`.
    */
-  const montarLoMejor = async (grupo: string, trozos: Trozo[], antes: TomaCancion | undefined, sonar: boolean, igualar = antes?.igualado !== false): Promise<string | null> => {
+  const montarLoMejor = async (grupo: string, trozos: Trozo[], antes: TomaCancion | undefined, sonar: boolean, igualado?: boolean): Promise<string | null> => {
     const id = cancion.id;
     const g = tomasAhora.current.filter((t) => grupoDeToma(t) === grupo);
-    const fuentes = new Map<string, { datos: Int16Array; desde: number }>();
+    // (las de piano, con su fuerza tal cual: tocar un trozo más suave es tocar, no grabar flojo)
+    const igualar = igualado ?? (antes ? antes.igualado !== false : !g.some((t) => conNotasAhora.current.has(fuenteDeToma(t))));
+    const fuentes = new Map<string, { datos: Int16Array; desde: number; notas: NotasPiano | null }>();
     try {
       for (const z of trozos) {
         if (fuentes.has(z.toma)) continue;
         const t = g.find((x) => x.id === z.toma);
-        if (t) fuentes.set(t.id, { datos: await fuenteDe(t), desde: t.desde });
+        if (t) fuentes.set(t.id, { datos: await fuenteDe(t), desde: t.desde, notas: await notasDe(t) });
       }
     } catch (e) {
       return motivoDe(e, "No se ha podido leer esa toma.");
@@ -1093,6 +1132,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     // (cada trozo, al nivel de los demás: que no se note que uno se cantó más bajito)
     const { datos, desde } = componer(trozos, fuentes, igualar);
     if (datos.length < 2) return null;
+    const notas = componerNotas(trozos, fuentes);
     soltarFichas();
     const ficha: TomaCancion = {
       ...fichaLoMejor(idNuevo(), grupo, Math.max(0, desde + (antes ? corridaDe(antes) : 0)), datos.length >> 1, trozos, antes),
@@ -1103,9 +1143,15 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     };
     const apartar = (t: TomaCancion) => sonar && grupoDeToma(t) === grupo && !t.aparte;
     try {
-      await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), sonar ? MAX_TOMAS_CANCION : Infinity, (lista) =>
-        lista.filter((t) => t.id !== antes?.id).map((t) => (apartar(t) ? { ...t, aparte: true } : t)),
+      await guardarTomaCancion(
+        id,
+        ficha,
+        crearWav(datos, FRECUENCIA),
+        sonar ? MAX_TOMAS_CANCION : Infinity,
+        (lista) => lista.filter((t) => t.id !== antes?.id).map((t) => (apartar(t) ? { ...t, aparte: true } : t)),
+        notas,
       );
+      if (notas) ponerConNotas((ya) => new Set([...ya, fuenteDeToma(ficha)]));
     } catch (e) {
       return motivoDe(e, "No se ha podido guardar «Lo mejor».");
     }
@@ -1460,11 +1506,17 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       const orden = [...ts].sort((a, b) => a.desde - b.desde || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       const piezas = orden.map((t) => ({ inicio: t.desde, largo: t.frames, fe: t.fe, fs: t.fs, ce: t.ce, cs: t.cs }));
       const encima = encimaDe(piezas, juntos);
+      // Si son todas de piano, la unida también: con las notas de todas (menos las tapadas)
+      const partes: NotasPiano[] = [];
+      let dePiano = true;
       try {
         for (let i = 0; i < orden.length; i++) {
           const g = gananciaDeToma(orden[i]);
           if (!g) continue;
           const d = await fuenteDe(orden[i]);
+          const suyas = dePiano ? await notasDe(orden[i]) : null;
+          if (suyas) partes.push(correrNotas(encima[i].reduce((x, k) => callarNotas(x, piezas[k].inicio - orden[i].desde, piezas[k].inicio + piezas[k].largo - orden[i].desde), suyas), orden[i].desde - ini));
+          else dePiano = false;
           sumarPieza(
             L,
             R,
@@ -1519,7 +1571,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       const ids = new Set(ts.map((t) => t.id));
       soltarFichas();
       try {
-        await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), Infinity, (lista) => lista.filter((t) => !ids.has(t.id)));
+        const notas = dePiano && partes.length ? juntarNotas(partes) : null;
+        await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), Infinity, (lista) => lista.filter((t) => !ids.has(t.id)), notas);
+        if (notas) ponerConNotas((ya) => new Set([...ya, fuenteDeToma(ficha)]));
       } catch (e) {
         return motivoDe(e, "No se ha podido guardar la toma unida.");
       }
@@ -1625,7 +1679,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       const cortes = (t.cortes ?? []).map((x) => Math.round(x * k)).filter((x) => x >= MINIMO_CLIP && x <= datos.length / 2 - MINIMO_CLIP);
       apuntarPaso(antes);
       try {
-        await guardarConSonido(t, datos, { fe: escala(t.fe), fs: escala(t.fs), cortes: cortes.length ? cortes : undefined });
+        const notas = await notasDe(t);
+        await guardarConSonido(t, datos, { fe: escala(t.fe), fs: escala(t.fs), cortes: cortes.length ? cortes : undefined }, notas && estirarNotas(notas, k, tono));
       } catch (e) {
         return motivoDe(e, "No se ha podido guardar la toma estirada.");
       }
@@ -1634,11 +1689,12 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
 
   // ---- Editar una toma: recortar sus bordes, cortarla y borrar el trozo que sobra (lib/pistas/editar) ----
   /** Una toma con sonido nuevo (callar un trozo, mover un trozo): se guarda como un archivo nuevo, sin tocar el de antes (para deshacer) */
-  const guardarConSonido = async (t: TomaCancion, datos: Int16Array, cambio: Partial<TomaCancion>) => {
+  const guardarConSonido = async (t: TomaCancion, datos: Int16Array, cambio: Partial<TomaCancion>, notas: NotasPiano | null) => {
     // (lo afinado queda dentro del sonido nuevo: «Como estaba» ya no sabría volver)
     const ficha: TomaCancion = { ...t, ...cambio, fuente: idNuevo(), lectura: undefined, total: undefined, frames: datos.length >> 1, ver: idNuevo(), afinado: undefined };
     soltarFichas();
-    await guardarTomaCancion(cancion.id, ficha, crearWav(datos, FRECUENCIA));
+    await guardarTomaCancion(cancion.id, ficha, crearWav(datos, FRECUENCIA), Infinity, undefined, notas);
+    if (notas) ponerConNotas((ya) => new Set([...ya, fuenteDeToma(ficha)]));
     fuentesTomas.current.set(`${cancion.id}:${fuenteDeToma(ficha)}`, datos);
     await sincronizarTomas(tomasAhora.current.map((x) => (x.id === t.id ? ficha : x)));
     return ficha;
@@ -1658,21 +1714,24 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         const paso = Math.max(-(t.desde + e.ini), Math.round(e.d));
         if (!paso) return "Ya está al principio de la canción: no puede entrar antes.";
         let datos: Int16Array;
+        let notas: NotasPiano | null;
         try {
           datos = await fuenteDe(t);
+          notas = await notasDe(t);
         } catch (err) {
           return motivoDe(err, "No se ha podido leer esa toma.");
         }
-        // (el trozo va tal cual; lo de al lado se estira o encoge un poco para que no queden huecos)
+        // (el trozo va tal cual; lo de al lado se estira o encoge un poco para que no queden huecos. En
+        // una de piano no: se mueve y ya)
         let r: Awaited<ReturnType<typeof moverTrozoFlex>>;
         try {
-          r = await moverTrozoFlex(datos, t.cortes ?? [], e.ini, e.fin, paso);
+          r = await moverTrozoFlex(datos, t.cortes ?? [], e.ini, e.fin, paso, !!notas);
         } catch (err) {
           return motivoDe(err, "No se ha podido mover ese trozo.");
         }
         const movida = fichaMovida(t, e.ini, e.fin, paso, r.empieza, r.datos.length >> 1, idNuevo());
         try {
-          const ficha = await guardarConSonido(t, r.datos, { desde: movida.desde, cortes: movida.cortes });
+          const ficha = await guardarConSonido(t, r.datos, { desde: movida.desde, cortes: movida.cortes }, notas && moverNotas(notas, e.ini, e.fin, paso, r.empieza));
           return rehacerLoMejorDe(ficha);
         } catch (err) {
           return motivoDe(err, "No se ha podido guardar el cambio.");
@@ -1694,7 +1753,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         return motivoDe(err, "No se ha podido leer esa toma.");
       }
       try {
-        const ficha = await guardarConSonido(t, callarSonido(datos, como.ini, como.fin), {});
+        const notas = await notasDe(t);
+        const ficha = await guardarConSonido(t, callarSonido(datos, como.ini, como.fin), {}, notas && callarNotas(notas, como.ini, como.fin));
         return rehacerLoMejorDe(ficha);
       } catch (err) {
         return motivoDe(err, "No se ha podido guardar el cambio.");
@@ -2221,6 +2281,39 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       setInstrumentoRec(m.instrumento);
       setNumeroRec(m.n ?? 1);
     }
+  };
+  /**
+   * La pista donde cae una toma: `rec`, la elegida para REC; `piano`, lo tocado en el piano; `otra`, lo que
+   * entra por la otra entrada con el piano enchufado. El piano va a la pista elegida si está vacía o ya es
+   * de piano y, si no, a la suya («Piano»): nunca encima de lo que has cantado. `nuevas`: la lista con ella,
+   * si hay que crearla (o ponerle su nombre).
+   */
+  const destinoDe = (que: "rec" | "piano" | "otra", lista: VozCancion[]): { voz: number; nombre: string; musico?: MusicoToma; nuevas?: VozCancion[] } => {
+    const tomasDe = (v: number) => tomasAhora.current.filter((t) => vozDe(t) === v);
+    if (miMusico) {
+      const mio = deMiInstrumento(leerMiInstrumento());
+      const instrumento = que === "piano" ? "piano" : que === "otra" && miMusico.instrumento === "piano" ? (mio === "piano" ? "voz" : mio) : miMusico.instrumento;
+      const musico: MusicoToma = instrumento === miMusico.instrumento ? miMusico : { uid: miMusico.uid, nombre: miMusico.nombre, instrumento };
+      const ya = pistaDe(lista, musico.uid, musico.instrumento, musico.n ?? 1);
+      return ya >= 0 ? { voz: ya, nombre: lista[ya].nombre, musico } : { voz: lista.length, nombre: nombrePistaMusico(musico), musico, nuevas: [...lista, vozDeMusico(musico)] };
+    }
+    const rec = Math.min(vozRec, lista.length - 1);
+    const de = (v: number) => ({ voz: v, nombre: lista[v]?.nombre.trim() || `Voz ${v + 1}` });
+    if (que === "rec") return de(vozRec);
+    const dePiano = (v: number) => /piano/i.test(lista[v].nombre) || tomasDe(v).some((t) => conNotasAhora.current.has(fuenteDeToma(t)));
+    if (que === "otra") {
+      if (!dePiano(rec)) return de(rec);
+      const i = lista.findIndex((v, k) => !v.musico && !dePiano(k));
+      return i >= 0 ? de(i) : { voz: lista.length, nombre: `Voz ${lista.length + 1}`, nuevas: [...lista, vozNueva(lista.length)] };
+    }
+    if (dePiano(rec)) return de(rec);
+    if (!tomasDe(rec).length) {
+      // (vacía y con el nombre de fábrica: pasa a llamarse «Piano»)
+      if (lista[rec].nombre.trim() && lista[rec].nombre.trim() !== `Voz ${rec + 1}`) return de(rec);
+      return { voz: rec, nombre: "Piano", nuevas: lista.map((v, k) => (k === rec ? { ...v, nombre: "Piano" } : v)) };
+    }
+    const i = lista.findIndex((v, k) => !v.musico && dePiano(k));
+    return i >= 0 ? de(i) : { voz: lista.length, nombre: "Piano", nuevas: [...lista, { ...vozNueva(lista.length), nombre: "Piano" }] };
   };
   const musicoMesa = miMusico
     ? {
@@ -3028,7 +3121,14 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
 
   // ---- Guardar la mezcla ----
   /** Los que suenan, para el nombre del archivo */
-  const musicosSuenan = suyas.filter((s) => ganancias[salidaDeMusico(s.voz)] > 0 && !voces[s.voz]?.silencio).map((s) => nombreVoz(s.voz));
+  const propiasSuenan = vocesTodas.flatMap((v, i) => {
+    if ((conMusicos && v.musico) || v.silencio || v.volumen <= 0 || (canalesVoces[i] >= 0 && !(ganancias[canalesVoces[i]] > 0))) return [];
+    return tomasCancion.some((t) => !t.aparte && vozDe(t) === i) ? [nombreVoz(i)] : [];
+  });
+  const musicosSuenan = [
+    ...suyas.filter((s) => ganancias[salidaDeMusico(s.voz)] > 0 && !voces[s.voz]?.silencio).map((s) => nombreVoz(s.voz)),
+    ...(propiasSuenan.length > 2 ? ["tus pistas"] : propiasSuenan),
+  ];
   /** El canal de cada músico, en el orden de sus salidas (detrás de las pistas), para que la mezcla guardada suene igual */
   const canalesMusicos = suyas.length ? Array.from({ length: MAX_VOCES }, (_, v) => musicosTodos[suyas.find((s) => s.voz === v)?.clave ?? ""] ?? AJUSTES_PISTA) : [];
   const prepararMezcla = async () => {
@@ -3148,6 +3248,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     },
     letra,
     retrasoSalida: () => rep.current?.retrasoSalida() ?? 0,
+    oidaEnMesa: async (segundo, inicio) => (await rep.current?.oidaEnMesa(segundo, inicio)) ?? null,
     escucharToma: async (toma: Toma) => {
       const r = rep.current;
       if (!r || cargando || toma.desde === null) return;
@@ -3168,6 +3269,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       canales: canalesVoces,
       onVozRec: elegirVozRec,
       musico: musicoMesa,
+      pistaPiano: () => {
+        const d = destinoDe("piano", vocesTodas);
+        return { voz: d.voz, nombre: d.nombre };
+      },
       grabar: grabarToma,
       sinGrabar: terminado ? "Equipo terminado: ya no se graba" : undefined,
       elegir: (idToma: string) => sonarToma(idToma, true),
@@ -3321,7 +3426,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
           const ya = ondasTomas.current.get(clave);
           if (ya) return ya;
           try {
-            const o = ondasDe(await sonidoEntero(cancion.id, t));
+            const [sonido, notas] = await Promise.all([sonidoEntero(cancion.id, t), leerNotasToma(cancion.id, fuenteDeToma(t)).catch(() => null)]);
+            const o: Ondas = { ...ondasDe(sonido), ...(notas ? { notas } : {}) };
             ondasTomas.current.set(clave, o);
             return o;
           } catch {

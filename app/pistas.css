@@ -4510,6 +4510,26 @@ button.vp-lcd-celda:focus-visible {
   height: calc(100% - 19px);
   fill: color-mix(in oklab, var(--color) 28%, #0f0905);
 }
+/* Una toma de piano: sus notas como barras y, detrás, su onda muy tenue */
+.vp-teclas {
+  position: absolute;
+  top: 18px;
+  height: calc(100% - 22px);
+  fill: color-mix(in oklab, var(--color) 22%, #0f0905);
+  pointer-events: none;
+}
+.vp-teclas .f0 {
+  opacity: 0.55;
+}
+.vp-teclas .f1 {
+  opacity: 0.78;
+}
+.vp-bloque.de-piano .vp-onda {
+  opacity: 0.22;
+}
+.vp-bloque.aparte .vp-teclas {
+  fill: color-mix(in oklab, var(--color) 55%, #e8d8b8);
+}
 .vp-bloque.aparte {
   background: linear-gradient(color-mix(in oklab, var(--color) 40%, #2a2019) 0 15px, color-mix(in oklab, var(--color) 22%, #1a120c) 15px);
 }

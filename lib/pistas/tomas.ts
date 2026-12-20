@@ -8,7 +8,7 @@
 // canción, repetir un trozo o tocar más lento. Lleva ya los efectos con que se grabó; aquí solo
 // tiene volumen y silencio.
 
-import { tomaInt16, type Toma } from "../mesa/toma";
+import { notasDeToma, notasDeTrozo, tomaInt16, type Toma } from "../mesa/toma";
 import { guardarTomaCancion, leerAudioToma, leerCancion } from "./almacen";
 import { BORDE_CLIP } from "./clips";
 import { fuenteDeToma, FRECUENCIA, grupoDeToma, lecturaDeToma, vozDe, type MusicoToma, type TomaCancion } from "./tipos";
@@ -169,7 +169,7 @@ export async function guardarTomaGrabada(
   };
   const apartar = (t: TomaCancion) => grupo !== null && !enTrozo && !t.aparte && grupoDeToma(t) === grupo;
   const apartadas = lista.filter(apartar).map((t) => t.id);
-  await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), MAX_TOMAS_CANCION, (antes) => antes.map((t) => (apartar(t) ? { ...t, aparte: true } : t)));
+  await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), MAX_TOMAS_CANCION, (antes) => antes.map((t) => (apartar(t) ? { ...t, aparte: true } : t)), notasDeToma(toma));
   return { ficha, datos, apartadas, enTrozo };
 }
 
@@ -190,6 +190,7 @@ export function vueltasDeToma(toma: Toma, { a, b, v }: { a: number; b: number; v
     frecuencia: f,
     desde,
     recorte: 0,
+    notas: notasDeTrozo(toma, toma.recorte + ini, toma.recorte + fin),
   });
   const enteras: Toma[] = [];
   // Hasta la primera vuelta al principio del trozo: lo que suena desde donde empezaste

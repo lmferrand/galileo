@@ -8,6 +8,7 @@
 
 import { FRECUENCIA, MAX_VOCES, PISTAS } from "./tipos";
 import { Canal, medidoresPorLado, mesa, picoDe } from "../mesa/mesa";
+import { oidoEn } from "../mesa/reloj";
 import type { ClickCancion } from "./ajustesCancion";
 import { conMaestros, generalCancion, leerAjustesMesa, leerAjustesPistas, paraPista, type AjustesCanal } from "../mesa/ajustes";
 import type { Fundidos } from "./fundidos";
@@ -132,6 +133,10 @@ export class Reproductor {
           if (m.tipo === "pos") this.alCambiar({ tocando: m.tocando, segundo: m.frame / FRECUENCIA });
           else if (m.tipo === "fin") this.alCambiar({ tocando: false, segundo: this.frames / FRECUENCIA });
           else if (m.tipo === "vuelta") this.alDarVuelta();
+          else if (m.tipo === "ancla") {
+            this.anclas.push({ t: m.t, s: m.s, v: m.v });
+            if (this.anclas.length > 2000) this.anclas.shift();
+          }
           else if (m.tipo === "unido") {
             this.uniendo.get(m.id)?.(m.datos as Int16Array);
             this.uniendo.delete(m.id);
@@ -201,6 +206,7 @@ export class Reproductor {
       /* navegador sin audioSession */
     }
     await this.ctx!.resume().catch(() => undefined);
+    this.anclas = [];
     const cuenta = new Promise<number>((ok) => {
       this.esperandoCuenta = ok;
       setTimeout(() => ok(0), 600);
@@ -397,6 +403,38 @@ export class Reproductor {
       /* ya parada */
     }
     this.toma = null;
+  }
+
+  /** Por dónde va la canción desde que suena: en el reloj del sonido `t` sonaba el segundo `s`, a velocidad `v` (al entrar y en cada salto) */
+  private anclas: { t: number; s: number; v: number }[] = [];
+
+  /**
+   * Cuántos segundos después de `inicio` (reloj del sonido de la Mesa) se oyó ese segundo de la canción:
+   * para poner una toma de piano donde la oíste al tocarla (la canción y la Mesa suenan cada una con su
+   * motor y su retraso). Null si no se sabe.
+   */
+  async oidaEnMesa(segundo: number, inicio: number): Promise<number | null> {
+    const ctx = this.ctx;
+    const otro = mesa.ctx;
+    const anclas = [...this.anclas];
+    if (!ctx || !otro || !anclas.length) return null;
+    // El momento, en el reloj de la canción, en que se puso a grabar
+    const aqui = ctx.currentTime + oidoEn(otro, inicio) - oidoEn(ctx, ctx.currentTime);
+    let suena: number | null = null;
+    for (let i = 0; i < anclas.length && suena === null; i++) {
+      const { t, s, v } = anclas[i];
+      const en = t + (segundo - s) / v;
+      // (en el tramo que empieza en esta ancla, y no antes de ponerse a grabar: medio segundo de margen)
+      if (en >= t - 0.05 && en <= (anclas[i + 1]?.t ?? Infinity) + 0.05 && en >= aqui - 0.5) suena = en;
+    }
+    if (suena === null) return null;
+    // (el reloj de lo que sale por los cascos baila un poco: la mediana de unas cuantas medidas)
+    const medidas: number[] = [];
+    for (let k = 0; k < 9; k++) {
+      if (k) await new Promise((ok) => setTimeout(ok, 11));
+      medidas.push(oidoEn(ctx, suena) - oidoEn(otro, inicio));
+    }
+    return medidas.sort((a, b) => a - b)[medidas.length >> 1];
   }
 
   /** Lo que tarda la canción en salir por los cascos (segundos) */

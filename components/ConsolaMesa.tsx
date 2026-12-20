@@ -36,8 +36,8 @@ import {
   type AjustesMesa,
   type InstrumentoEntrada,
 } from "@/lib/mesa/ajustes";
-import { mesa } from "@/lib/mesa/mesa";
-import { duracionToma, nivelarToma, type Toma } from "@/lib/mesa/toma";
+import { mesa, type GrabadoPiano } from "@/lib/mesa/mesa";
+import { duracionToma, nivelarToma, notasDeToma, picoDeMuestras, type Toma } from "@/lib/mesa/toma";
 import { archivoDeToma, guardarArchivo } from "@/lib/pistas/exportar";
 import { leerFormato, type Formato } from "@/lib/pistas/formato";
 import SelectorFormato from "./SelectorFormato";
@@ -63,6 +63,9 @@ import { puedeTumbarse } from "@/lib/mesa/tumbada";
 import { AJUSTE_MAXIMO, ajusteRetraso, calibrar, guardarCalibracion, leerCalibracion, type Calibracion } from "@/lib/mesa/calibrar";
 import { Posicion } from "@/lib/pistas/posicion";
 import { useHidratado } from "@/lib/hidratado";
+
+/** Con el piano enchufado, lo que tiene que sonar por la otra entrada (pico, −40 dB) para que sea una toma y no ruido */
+const PICO_DE_ALGUIEN = 0.01;
 
 /** Tus tomas guardadas con la canción: suenan con ella, como una pista más (lib/pistas/tomas) */
 export interface TomasDeCancion {
@@ -97,8 +100,19 @@ export interface TomasDeCancion {
   };
   /** Las partes marcadas de la canción (para nombrar los grupos de tomas) */
   partes: Marca[];
-  /** Guarda con la canción una toma grabada con ella (`capa`: suena con las demás aunque sea de la misma parte; `grupo`: a ese, sin mirar) */
-  grabar: (t: Toma, capa: boolean, grupo?: string) => Promise<{ error: string } | { enGrupo: boolean; grupo: string; enTrozo: boolean; aviso: string | null }>;
+  /** Dónde cae lo que tocas en el piano (la pista elegida si está vacía o ya es de piano; si no, la suya) */
+  pistaPiano: () => { voz: number; nombre: string };
+  /**
+   * Guarda con la canción una toma grabada con ella (`capa`: suena con las demás aunque sea de la misma parte;
+   * `grupo`: a ese, sin mirar; `conPiano`: lo de la otra entrada, con el piano enchufado). Una con notas va a
+   * la pista del piano. `pista`: el nombre de donde ha caído.
+   */
+  grabar: (
+    t: Toma,
+    capa: boolean,
+    grupo?: string,
+    conPiano?: boolean,
+  ) => Promise<{ error: string } | { enGrupo: boolean; grupo: string; enTrozo: boolean; aviso: string | null; pista: string }>;
   /** Una apartada pasa a ser «la buena» de su grupo; devuelve el motivo si no se puede */
   elegir: (id: string) => Promise<string | null>;
   /** Una apartada suena también (sale de su grupo, como otra capa) */
@@ -153,6 +167,8 @@ export interface PistasMesa {
   transporte: Transporte;
   /** Lo que tarda la canción en salir por los cascos (segundos), para poner la toma a tiempo */
   retrasoSalida: () => number;
+  /** Cuántos segundos después de `inicio` (reloj del sonido de la Mesa) se oyó ese segundo de la canción (null: no se sabe) */
+  oidaEnMesa: (segundo: number, inicio: number) => Promise<number | null>;
   /** Escuchar la toma de REC con la canción, desde donde empezó */
   escucharToma: (t: Toma) => void;
   pararToma: () => void;
@@ -581,10 +597,20 @@ export default function ConsolaMesa({
     cambiar({ ...ajustes, canales });
   };
   // El ampli y la pedalera por los que pasa una entrada antes de su canal (lib/ampli), y su pantalla
+  const compresorAntes = useRef<[boolean | null, boolean | null]>([null, null]);
   const ponerEquipo = (i: number, tipo: InstrumentoEntrada | null) => {
+    const antes = ajustes.equipos[i];
     const equipos = [...ajustes.equipos] as AjustesMesa["equipos"];
     equipos[i] = tipo;
-    cambiar({ ...ajustes, equipos });
+    const canales = [...ajustes.canales] as AjustesMesa["canales"];
+    const ponerCompresor = (activo: boolean) => (canales[i] = { ...canales[i], compresor: { ...canales[i].compresor, activo } });
+    // El compresor viene encendido para la voz, pero en un piano deja igual de fuerte lo que tocas flojo y lo
+    // que tocas fuerte: al enchufarlo se apaga (se puede encender) y, al quitarlo, vuelve como estaba
+    if (tipo === "piano" && antes !== "piano") {
+      compresorAntes.current[i] = canales[i].compresor.activo;
+      ponerCompresor(false);
+    } else if (antes === "piano" && tipo !== "piano" && !canales[i].compresor.activo) ponerCompresor(compresorAntes.current[i] ?? AJUSTES_INICIALES.canales[i].compresor.activo);
+    cambiar({ ...ajustes, equipos, canales });
   };
   const [verEquipo, setVerEquipo] = useState<0 | 1 | null>(null);
   const cerrarEquipo = useCallback(() => setVerEquipo(null), []);
@@ -760,6 +786,8 @@ export default function ConsolaMesa({
   };
 
   // ---------- REC: grabar lo que tocas ----------
+  /** Hay un piano de cola en alguna entrada: él se graba en su pista, con sus notas */
+  const conPiano = ajustes.equipos.includes("piano");
   // REC: una cuenta de unos 3 s (se puede quitar en el metrónomo) y empieza a grabar donde esté la
   // canción (y la pone a sonar). Con el ritmo de la canción, la cuenta la da el reproductor en su
   // rejilla y la canción entra a tiempo; la toma empieza al pulsar y luego se le quita lo que dura la
@@ -841,6 +869,7 @@ export default function ConsolaMesa({
     setGrabando(null);
     sonoGrabando.current = false;
     const datos = await mesa.pararToma();
+    const dePiano = datos?.piano && g ? await tomaDePiano(datos.piano, g) : null;
     if (calladas.current.length) {
       calladas.current = [];
       ultimasPistas.current?.tomas.callar(null);
@@ -855,49 +884,75 @@ export default function ConsolaMesa({
     // (más el ajuste de la calibración, si este aparato dice de menos o de más: lib/mesa/calibrar)
     const retrasoTotal = g.desde === null ? 0 : Math.max(0, (ultimasPistas.current?.retrasoSalida() ?? 0) + mesa.retrasoEntrada() + ajusteRetraso());
     const recorte = Math.round((retrasoTotal + (g.cuenta ?? 0)) * datos.frecuencia);
-    if (datos.muestras.length / 2 < recorte + datos.frecuencia * 0.3) return avisarRec("Has parado antes de empezar: no se ha guardado nada");
+    const entera = datos.muestras.length / 2 >= recorte + datos.frecuencia * 0.3;
+    if (!entera && !dePiano) return avisarRec("Has parado antes de empezar: no se ha guardado nada");
+    // Con el piano enchufado, por la otra entrada puede no tocar nadie: el ruido de fondo no es una toma
+    const alguien = entera && (!datos.piano || picoDeMuestras(datos.muestras, recorte * 2) >= PICO_DE_ALGUIEN);
     // Sin sonido no se guarda; si ha entrado bajo, se sube solo
-    const subida = nivelarToma(datos.muestras, recorte * 2);
-    if (subida === null) {
+    const subida = alguien ? nivelarToma(datos.muestras, recorte * 2) : null;
+    const pianoMudo = dePiano === "mudo";
+    const tocada = dePiano && dePiano !== "mudo" ? dePiano : null;
+    if (subida === null && !tocada) {
       setEstadoToma(null);
-      return avisarRec("No ha entrado sonido: canta cerca del micro y mira que se mueva la aguja del VU 1");
+      return avisarRec(
+        pianoMudo
+          ? "El canal del piano estaba callado (el botón rojo o el fader abajo): no se ha guardado nada"
+          : datos.piano
+            ? "No ha entrado sonido: toca el piano (o canta cerca del micro) mientras REC está en rojo"
+            : "No ha entrado sonido: canta cerca del micro y mira que se mueva la aguja del VU 1",
+      );
     }
-    const notas = [...notasRec.current, ...(subida >= 1 ? [`Entraba baja: la he subido ${Math.round(subida)} dB para que se oiga con la canción.`] : [])];
+    const notas = [
+      ...notasRec.current,
+      ...(subida !== null && subida >= 1 ? [`Entraba baja: la he subido ${Math.round(subida)} dB para que se oiga con la canción.`] : []),
+      ...(pianoMudo ? ["El canal del piano estaba callado: lo del piano no se ha guardado."] : []),
+    ];
     notasRec.current = [];
     const conNotas = (texto: string | null) => [texto, ...notas].filter(Boolean).join(" ") || null;
-    const toma: Toma = { ...datos, desde: g.desde, recorte };
+    // La voz (o la guitarra) y el piano, cada uno a su pista: primero la voz, a la elegida
+    const partes: Toma[] = [...(subida !== null ? [{ muestras: datos.muestras, frecuencia: datos.frecuencia, desde: g.desde, recorte }] : []), ...(tocada ? [tocada] : [])];
+    const toma = partes[0];
     let aviso = tomas.length >= MAX_TOMAS ? `Se guardan las ${MAX_TOMAS} últimas: la más antigua se ha quitado.` : null;
     // Con la canción, se guarda con ella (en su grupo, si es otra toma de una parte tuya). Repitiendo
     // un trozo, una toma por vuelta, todas en el mismo grupo: suena la última («la buena»).
     const p = ultimasPistas.current;
-    let sinGuardar = [toma];
+    let sinGuardar = partes;
     if (p && g.desde !== null) {
       setPreparada(null);
       setVerTomas(true);
       const vueltas = g.bucle ? vueltasDeToma(toma, g.bucle) : [toma];
       sinGuardar = [];
-      let grupo: string | undefined;
       let enGrupo = false;
       let enTrozo = false;
       let avisoTrozo: string | null = null;
-      for (const [i, v] of vueltas.entries()) {
-        setEstadoToma(vueltas.length > 1 ? `Guardando la vuelta ${i + 1} de ${vueltas.length}…` : "Guardando la toma con la canción…");
-        const r = await p.tomas.grabar(v, encima === "capa", grupo);
-        if ("error" in r) {
-          aviso = r.error;
-          sinGuardar.push(v);
-          continue;
+      const donde: string[] = [];
+      for (const parte of partes) {
+        const suyas = parte === toma ? vueltas : g.bucle ? vueltasDeToma(parte, g.bucle) : [parte];
+        let grupo: string | undefined;
+        for (const [i, v] of suyas.entries()) {
+          setEstadoToma(suyas.length > 1 ? `Guardando la vuelta ${i + 1} de ${suyas.length}…` : "Guardando la toma con la canción…");
+          const r = await p.tomas.grabar(v, encima === "capa", grupo, !!datos.piano);
+          if ("error" in r) {
+            aviso = r.error;
+            sinGuardar.push(v);
+            continue;
+          }
+          grupo = r.grupo;
+          enGrupo ||= r.enGrupo;
+          enTrozo ||= r.enTrozo;
+          avisoTrozo = r.aviso ?? avisoTrozo;
+          if (!donde.includes(r.pista)) donde.push(r.pista);
         }
-        grupo = r.grupo;
-        enGrupo ||= r.enGrupo;
-        enTrozo ||= r.enTrozo;
-        avisoTrozo = r.aviso ?? avisoTrozo;
       }
+      // (dónde ha caído: con el piano no tiene por qué ser la pista elegida para REC)
+      if (tocada && partes.length === 1 && donde[0]) notas.unshift(`Está en la pista «${donde[0]}», con las notas que has tocado.`);
       if (!sinGuardar.length) {
         setEstadoToma(
           conNotas(
             avisoTrozo ??
-              (vueltas.length > 1
+              (partes.length > 1
+                ? `Guardado en dos pistas: lo del piano, en «${donde[1] ?? donde[0]}», con sus notas, y lo de la otra entrada, en «${donde[0]}».${vueltas.length > 1 ? ` ${vueltas.length} vueltas en cada una: suena la última (★).` : ""}`
+                : vueltas.length > 1
                 ? `${vueltas.length} vueltas, ${vueltas.length} tomas de esa parte: suena la última (★). Escucha las demás y elige la que más te guste.`
                 : enTrozo
                   ? "Guardada en su carpeta: en lo que has grabado suena la nueva y, en lo demás, la de antes (★ «Lo mejor»). Las dos siguen enteras."
@@ -918,6 +973,30 @@ export default function ConsolaMesa({
     setTomas((ts) => [...nuevas.reverse(), ...ts].slice(0, MAX_TOMAS));
     setPreparada(null);
     setVerTomas(true);
+  };
+  /**
+   * Lo tocado en el piano, como una toma con sus notas (null: no has tocado nada; «mudo»: su canal estaba
+   * callado). El piano lo hace la Mesa: no hay nada que volver por la interfaz. Se pone donde lo oíste al
+   * tocarlo: en el punto de la canción que sonaba a la vez.
+   */
+  const tomaDePiano = async (x: GrabadoPiano, g: { desde: number | null; cuenta?: number; bucle?: { v: number } | null }): Promise<Toma | "mudo" | null> => {
+    const p = ultimasPistas.current;
+    let desde = g.desde;
+    let sobra = g.cuenta ?? 0;
+    if (p && desde !== null) {
+      const oida = await p.oidaEnMesa(desde, x.inicio);
+      const ctx = mesa.ctx as (AudioContext & { outputLatency?: number }) | null;
+      // (sin saberlo, con los retrasos que dice el navegador)
+      sobra = oida ?? sobra + Math.max(0, p.retrasoSalida() - (ctx ? ctx.baseLatency + (ctx.outputLatency ?? 0) : 0));
+      // (ese punto sonó un pelo antes de ponerse a grabar: la toma empieza después)
+      if (sobra < 0) {
+        desde -= sobra * (g.bucle?.v ?? p.transporte.velocidad);
+        sobra = 0;
+      }
+    }
+    const toma: Toma = { muestras: x.muestras, frecuencia: x.frecuencia, desde, recorte: Math.round(sobra * x.frecuencia), notas: x.notas };
+    if (duracionToma(toma) < 0.3 || !notasDeToma(toma)?.notas.length) return null;
+    return picoDeMuestras(x.muestras, toma.recorte * 2) < 0.001 ? "mudo" : toma;
   };
   const cancelarCuenta = () => {
     relojCuenta.current.forEach(clearTimeout);
@@ -946,9 +1025,11 @@ export default function ConsolaMesa({
     if (p && desde !== null && encima === "toma") {
       const yo = p.tomas.proyecto?.yo;
       const trozo = bucle ? { desde: bucle.a * FRECUENCIA, frames: (bucle.b - bucle.a) * FRECUENCIA } : null;
+      // (con el piano enchufado, lo de la pista del piano: lo cantado sigue sonando para tocar encima)
+      const enVoz = conPiano ? p.tomas.pistaPiano().voz : p.tomas.vozRec;
       const ids = p.tomas.lista
         // (solo las de la voz en que grabas: las otras voces siguen sonando, como un coro)
-        .filter((x) => !x.aparte && !x.silencio && vozDe(x) === p.tomas.vozRec && (!x.proyecto || x.proyecto.autor === yo) && (trozo ? pisan(x, trozo) > 0 : x.desde + x.frames > desde * FRECUENCIA))
+        .filter((x) => !x.aparte && !x.silencio && vozDe(x) === enVoz && (!x.proyecto || x.proyecto.autor === yo) && (trozo ? pisan(x, trozo) > 0 : x.desde + x.frames > desde * FRECUENCIA))
         .map((x) => x.id);
       if (ids.length) {
         calladas.current = ids;
@@ -980,16 +1061,19 @@ export default function ConsolaMesa({
    * botón rojo, el fader abajo o el «Solo» de la otra entrada), grabaría silencio. Se enciende la 1.
    */
   const asegurarEntradas = () => {
-    const usadas = entradas >= 2 ? [0, 1] : [0];
+    // (el piano también es una entrada, aunque la interfaz no dé sonido por ella)
+    const pianoEn = ajustes.equipos.indexOf("piano");
+    const usadas = entradas >= 2 || pianoEn === 1 ? [0, 1] : [0];
     const callada = (i: number) => ajustes.canales[i].silencio || ajustes.canales[i].volumen < 0.05 || (soloEnEntradas && !soloEntradas[i]);
     notasRec.current = [];
     if (!usadas.every(callada)) return;
+    const i = Math.max(0, pianoEn);
     const canales = [...ajustes.canales] as AjustesMesa["canales"];
-    canales[0] = { ...canales[0], silencio: false, volumen: canales[0].volumen < 0.05 ? 1 : canales[0].volumen };
+    canales[i] = { ...canales[i], silencio: false, volumen: canales[i].volumen < 0.05 ? 1 : canales[i].volumen };
     if (soloEnEntradas) setSoloEntradas([false, false]);
     cambiar({ ...ajustes, canales });
-    notasRec.current = ["La entrada 1 estaba callada (el botón rojo silencia): la he encendido para grabarte."];
-    avisarRec("Entrada 1 encendida: estaba callada");
+    notasRec.current = [`La entrada ${i + 1} estaba callada (el botón rojo silencia): la he encendido para grabarte.`];
+    avisarRec(`Entrada ${i + 1} encendida: estaba callada`);
   };
   const pulsarRec = async (elegido = false) => {
     if (grabando) return parar();
@@ -1997,6 +2081,13 @@ export default function ConsolaMesa({
     return k >= 0 ? 2 + k : ("musicos" as const);
   };
 
+  // En «¿En qué voz grabas?»: con el piano enchufado, dónde va lo suyo
+  const avisoPiano =
+    conPiano && pistas ? (
+      <p className="toma-ayuda">
+        Tienes el piano enchufado: lo que tocas en él se graba en <b>«{pistas.tomas.pistaPiano().nombre}»</b>, con sus notas. Aquí eliges dónde va lo que entre por la otra entrada.
+      </p>
+    ) : null;
   // (al cambiar de canción, la comparación A/B empieza de cero)
   const ab: ParAB = pistas && parAB.cancion === pistas.id ? parAB : { a: null, b: null };
   const propsCinta = {
@@ -2018,8 +2109,8 @@ export default function ConsolaMesa({
       : null,
     voz: pistas
       ? {
-          texto: pistas.tomas.musico ? pistas.tomas.musico.corto : `V${pistas.tomas.vozRec + 1}`,
-          nombre: pistas.tomas.musico ? pistas.tomas.musico.nombre : pistas.tomas.voces[pistas.tomas.vozRec]?.nombre || `Voz ${pistas.tomas.vozRec + 1}`,
+          texto: conPiano ? "PNO" : pistas.tomas.musico ? pistas.tomas.musico.corto : `V${pistas.tomas.vozRec + 1}`,
+          nombre: conPiano ? pistas.tomas.pistaPiano().nombre : pistas.tomas.musico ? pistas.tomas.musico.nombre : pistas.tomas.voces[pistas.tomas.vozRec]?.nombre || `Voz ${pistas.tomas.vozRec + 1}`,
           libre: !grabando && cuenta === null,
           onAbrir: () => setVerVoces(true),
         }
@@ -2490,6 +2581,7 @@ export default function ConsolaMesa({
               </button>
             </header>
             <div className="hoja-cuerpo modo-hoja">
+              {avisoPiano}
               {pistas.tomas.musico.mias.length > 0 && <h3 className="voz-seccion">Tus pistas</h3>}
               {pistas.tomas.musico.mias.map((m) => (
                 <button
@@ -2561,6 +2653,7 @@ export default function ConsolaMesa({
               </button>
             </header>
             <div className="hoja-cuerpo modo-hoja">
+              {avisoPiano}
               {pistas.tomas.voces.map((v, i) => {
                 const n = pistas.tomas.lista.filter((t) => vozDe(t) === i).length;
                 return (

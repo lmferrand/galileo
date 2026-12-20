@@ -180,6 +180,7 @@ export default function PianoMesa({
         </div>
       </div>
 
+      <p className="piano-ayuda">REC graba las notas que tocas, con su fuerza y el pedal, en la pista del piano. Se ven en la vista de pistas y en «Partitura».</p>
       <p className="piano-credito">Piano de cola: «Salamander Grand Piano», de Alexander Holm (licencia CC BY 3.0).</p>
     </div>
   );

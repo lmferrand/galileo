@@ -4904,6 +4904,12 @@ html.con-mesa body::before {
   text-align: center;
   pointer-events: none;
 }
+.piano-ayuda {
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  color: rgba(243, 232, 214, 0.82);
+  text-align: center;
+}
 .piano-credito {
   margin: 2px 0 0;
   font-size: 12px;

@@ -3,6 +3,7 @@
 // oye: en qué momento empieza cada una, hasta cuándo suena y cuánta fuerza tiene. Después,
 // lib/pistas/partitura las coloca en los compases.
 
+import { FOTOGRAMAS, hastaElPedal, type NotasPiano } from "../piano/notas";
 import { mono, tonalidadDe } from "./afinarVoz";
 import type { ClickCancion } from "./ajustesCancion";
 import { FRECUENCIA } from "./tipos";
@@ -306,20 +307,39 @@ export function escribirAcordes(acordes: { q: number; notas: NotaFuerte[] }[], g
 
 /** Todo junto: de lo que oye el modelo a la partitura con sus acordes, con el pulso de la canción */
 export function partituraDeAcordes(o: Oido, instrumento: "guitarra" | "piano", empieza: number, pulso: ClickCancion, la4 = 440): Partitura {
-  const oidas = instrumento === "piano" ? oirPiano(o, empieza, la4) : notasDeAcordes(o, instrumento, empieza, la4);
-  const acordes = acordesDe(oidas, pulso.golpes, instrumento);
-  let notas: NotaEscrita[];
-  if (instrumento === "piano") {
-    // Cada mano, por su lado: con sus notas y con lo que duran las suyas
-    const cuantas = repartirManos(acordes.map((a) => ({ q: a.q, midis: a.notas.map((n) => n.midi) })));
-    const deUna = (izq: boolean) =>
-      escribirAcordes(
-        acordes.map((a, i) => ({ q: a.q, notas: izq ? a.notas.slice(0, cuantas[i]) : a.notas.slice(cuantas[i]) })).filter((a) => a.notas.length),
-        pulso.golpes,
-        true,
-      );
-    notas = ordenar([...deUna(true).map((n) => ({ ...n, izq: true })), ...deUna(false)]).notas;
-  } else notas = escribirAcordes(repasar(acordes, o, instrumento, empieza, la4), pulso.golpes);
+  if (instrumento === "piano") return partituraDePiano(oirPiano(o, empieza, la4), pulso);
+  const oidas = notasDeAcordes(o, instrumento, empieza, la4);
+  return montar(oidas, escribirAcordes(repasar(acordesDe(oidas, pulso.golpes, instrumento), o, instrumento, empieza, la4), pulso.golpes), instrumento, pulso);
+}
+
+/** La partitura de un piano, en sus dos pentagramas, de las notas que se han oído (o de las que se sabe que se tocaron) */
+export function partituraDePiano(oidas: NotaFuerte[], pulso: ClickCancion): Partitura {
+  const acordes = acordesDe(oidas, pulso.golpes, "piano");
+  // Cada mano, por su lado: con sus notas y con lo que duran las suyas
+  const cuantas = repartirManos(acordes.map((a) => ({ q: a.q, midis: a.notas.map((n) => n.midi) })));
+  const deUna = (izq: boolean) =>
+    escribirAcordes(
+      acordes.map((a, i) => ({ q: a.q, notas: izq ? a.notas.slice(0, cuantas[i]) : a.notas.slice(cuantas[i]) })).filter((a) => a.notas.length),
+      pulso.golpes,
+      true,
+    );
+  return montar(oidas, ordenar([...deUna(true).map((n) => ({ ...n, izq: true })), ...deUna(false)]).notas, "piano", pulso);
+}
+
+/**
+ * La partitura de una toma tocada en el piano de Galileo: sus notas se saben (lib/piano/notas), no hay que
+ * escucharlas. `empieza`: dónde empieza la toma en la canción (s). Cada una dura hasta que se suelta la
+ * tecla o, con el pedal pisado, hasta que se levanta.
+ */
+export function partituraTocada(x: NotasPiano, empieza: number, pulso: ClickCancion): Partitura {
+  const s = (f: number) => empieza + f / FOTOGRAMAS;
+  return partituraDePiano(
+    hastaElPedal(x).map((n) => ({ ini: s(n.ini), fin: s(n.fin), midi: n.midi, fuerza: n.fuerza / 127, ataque: 1 })),
+    pulso,
+  );
+}
+
+function montar(oidas: NotaFuerte[], notas: NotaEscrita[], instrumento: "guitarra" | "piano", pulso: ClickCancion): Partitura {
   // La tonalidad, con lo que dura cada nota (como si se oyera una cada 10 ms)
   const f0: number[] = [];
   for (const n of oidas) for (let k = 0; k < (n.fin - n.ini) * 100; k++) f0.push(440 * 2 ** ((n.midi - 69) / 12));

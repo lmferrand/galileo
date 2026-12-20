@@ -105,8 +105,9 @@ function estirarZona(x: Int16Array, f0: Float32Array, marcas: number[], s0: numb
  * Mueve el trozo [ini, fin) `paso` fotogramas sin dejar huecos: lo de antes y lo de después se estiran
  * o encogen (sin cambiar la nota) hasta los cortes de al lado. `cortes`: los de la toma. Si se sale por
  * delante, la toma empieza antes: `empieza` (0 o negativo). `flex`: si se ha podido estirar algún lado.
+ * `entero`: sin estirar lo de al lado (un piano, con varias notas a la vez, no se puede estirar así).
  */
-export async function moverTrozoFlex(datos: Int16Array, cortes: number[], ini: number, fin: number, paso: number): Promise<{ datos: Int16Array; empieza: number; flex: boolean }> {
+export async function moverTrozoFlex(datos: Int16Array, cortes: number[], ini: number, fin: number, paso: number, entero = false): Promise<{ datos: Int16Array; empieza: number; flex: boolean }> {
   const frames = datos.length >> 1;
   const a = Math.max(0, Math.min(ini, frames));
   const b = Math.max(a, Math.min(fin, frames));
@@ -129,11 +130,11 @@ export async function moverTrozoFlex(datos: Int16Array, cortes: number[], ini: n
   // Lado de antes: [z0, a) → [z0, a + d). Hace falta si se pisa voz (d < 0) o si se corta voz (d > 0)
   const z0 = Math.max(antes, a - L);
   const vozAntes = d < 0 ? conVoz(a + d, a) : conVoz(a - V, a);
-  const flexAntes = a > 0 && vozAntes && cabe(a - z0, a + d - z0);
+  const flexAntes = !entero && a > 0 && vozAntes && cabe(a - z0, a + d - z0);
   // Lado de después: [b, z1) → [b + d, z1)
   const z1 = Math.min(despues, b + L);
   const vozDespues = d > 0 ? conVoz(b, b + d) : conVoz(b - V, b) || conVoz(b, b + V);
-  const flexDespues = b < frames && vozDespues && cabe(z1 - b, z1 - (b + d));
+  const flexDespues = !entero && b < frames && vozDespues && cabe(z1 - b, z1 - (b + d));
 
   // La voz de las zonas (y algo más) para saber sus periodos
   let zonaAntes: Float32Array | null = null;
@@ -169,15 +170,20 @@ export async function moverTrozoFlex(datos: Int16Array, cortes: number[], ini: n
     tramos.push({ desde: z0 - m, lee: deZona(zonaAntes, z0 - PAD), igual: true });
     tramos.push({ desde: a + d + m, lee: trozo, igual: true });
   } else {
-    if (a > 0) {
-      tramos.push({ desde: -Infinity, lee: original, igual: false });
-      if (d >= F) tramos.push({ desde: a, lee: silencio, igual: false });
-    }
-    tramos.push({ desde: a > 0 ? a + d : -Infinity, lee: trozo, igual: false });
+    if (a > 0) tramos.push({ desde: -Infinity, lee: original, igual: false });
+    if (d >= F) tramos.push({ desde: a > 0 ? a : -Infinity, lee: silencio, igual: false });
+    // (si salta por encima de lo que venía detrás, eso se queda donde estaba)
+    if (b < frames && a + d - b >= F) tramos.push({ desde: b, lee: original, igual: false });
+    tramos.push({ desde: tramos.length ? a + d : -Infinity, lee: trozo, igual: false });
   }
   if (b < frames && flexDespues && zonaDespues) {
     tramos.push({ desde: b + d - m, lee: deZona(zonaDespues, b + d - PAD), igual: true });
     tramos.push({ desde: z1 + m, lee: original, igual: true });
+  } else if (a - (b + d) >= F) {
+    // (igual hacia atrás: lo de en medio se queda donde estaba, y el hueco es el suyo)
+    tramos.push({ desde: b + d, lee: original, igual: false });
+    tramos.push({ desde: a, lee: silencio, igual: false });
+    if (b < frames) tramos.push({ desde: b, lee: original, igual: false });
   } else if (b < frames) {
     if (-d >= F) {
       tramos.push({ desde: b + d, lee: silencio, igual: false });

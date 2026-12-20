@@ -177,6 +177,9 @@ class MezcladorPistas extends AudioWorkletProcessor {
     this.golpe = null; // cuántos golpes de la lista han pasado ya
     this.sonando = -1; // muestras desde que empezó el click que suena
     this.acento = false;
+    this.segClick = -Infinity; // el segundo de la última muestra del click
+    this.espero = null; // el segundo de la canción que toca en el bloque siguiente (null: avisar de cuál es)
+    this.vAncla = 1;
     this.previa = null; // la cuenta de entrada: { t, hasta, golpes } en segundos de la canción
     this.segBloque = new Float32Array(4096);
     const varias = (largo) => Array.from({ length: NS }, () => new Float32Array(largo));
@@ -427,6 +430,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
       case "tocar":
         if (this.analisis >= this.total() - 1) this.reiniciar(this.bucle ? this.bucle.a : 0);
         this.tocando = true;
+        this.espero = null;
         // La cuenta de entrada: con el click puesto o, si se fuerza (al grabar en la Mesa), aunque no lo esté
         if (m.cuenta && (this.click.activo || m.forzar) && this.click.golpes.length > 1) this.empezarCuenta(m.segundos || 0);
         // Lo que dura (en segundos de reloj): la Mesa lo necesita para cuadrar la toma
@@ -834,10 +838,15 @@ class MezcladorPistas extends AudioWorkletProcessor {
       vz.r += (vz.rObjetivo - vz.r) * 0.6;
     }
 
-    if (this.bucle && this.analisis >= this.bucle.b) {
-      // Vuelta al principio del trozo: el solape funde el final con el inicio.
-      this.analisis = this.bucle.a;
-      this.previo = this.bucle.a - Math.round(HS * this.r);
+    const salto = HS * this.velocidad;
+    if (this.bucle && this.analisis + 2 * salto > this.bucle.b) {
+      // Vuelta al principio del trozo: el solape funde el final con el inicio. Se entra un pelo antes del
+      // principio (de 23 a 46 ms), lo mismo que faltaba para acabar. Así cada vuelta dura justo lo que dura
+      // el trozo (si no, al grabar en bucle cada toma entraría un poco más tarde que la anterior) y el
+      // fundido ya ha acabado cuando llega el golpe del «uno».
+      const falta = this.bucle.b - this.analisis;
+      this.analisis = this.bucle.a - (falta > 0 ? falta : 0);
+      this.previo = Math.round(this.analisis) - Math.round(HS * this.r);
       // Para el entrenador de velocidad (sube un poco en cada vuelta)
       this.port.postMessage({ tipo: "vuelta" });
     }
@@ -878,7 +887,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
     }
     this.fHay += HS;
     this.previo = inicio;
-    this.analisis += HS * this.velocidad;
+    this.analisis += salto;
   }
 
   process(_entradas, salidas) {
@@ -904,6 +913,16 @@ class MezcladorPistas extends AudioWorkletProcessor {
     }
     while (this.fHay < n && this.tocando) this.generar();
     const cuantos = Math.min(n, this.fHay);
+    // Al entrar, al saltar (bucle, moverse) y al cambiar de velocidad: qué segundo de la canción suena y a
+    // qué hora del sonido (con eso la Mesa pone las notas del piano donde las oíste: lib/mesa/reloj)
+    if (this.salidaClick >= 0 && cuantos > 0) {
+      const s = this.segFifo[this.fLeer];
+      if (this.espero === null || Math.abs(s - this.espero) > 0.003 || this.vAncla !== this.velocidad) {
+        this.vAncla = this.velocidad;
+        this.port.postMessage({ tipo: "ancla", t: currentTime, s, v: this.velocidad });
+      }
+      this.espero = s + (cuantos * this.velocidad) / sampleRate;
+    }
     // Sin recortar: lo que pase de 1 lo frena el limitador del final, ya mezclado
     // (las salidas sin nada llegan ya en silencio)
     for (let s = 0; s < this.ns && s < salidas.length; s++) {
@@ -954,7 +973,10 @@ MezcladorPistas.prototype.escribirClick = function (salida, cuantos, enCuenta) {
     if (c.activo || enCuenta) {
       const seg = this.segBloque[i];
       const k = this.golpe;
-      if (k === null || (k > 0 && lista[k - 1] > seg + 0.05)) {
+      // (hacia atrás: ha dado la vuelta un bucle)
+      const atras = seg < this.segClick - 0.001;
+      this.segClick = seg;
+      if (k === null || atras || (k > 0 && lista[k - 1] > seg + 0.05)) {
         // Al empezar, tras moverse o al dar la vuelta un bucle: no suena de golpe
         this.golpe = contar(lista, seg);
       } else if (k < lista.length && lista[k] <= seg) {

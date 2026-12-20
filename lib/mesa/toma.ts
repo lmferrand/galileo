@@ -4,6 +4,7 @@
 // por la interfaz, para que la toma caiga a tiempo con la canción.
 
 import { crearWav } from "../pistas/wav";
+import { ventanaNotas, type NotasPiano } from "../piano/notas";
 
 export interface Toma {
   /** Intercalada: izquierda, derecha, izquierda… (−1 a 1) */
@@ -11,9 +12,29 @@ export interface Toma {
   frecuencia: number;
   desde: number | null;
   recorte: number;
+  /** Si es de piano, lo que tocaste: contado (a 44,1 kHz) desde la primera de `muestras`, sin recortar */
+  notas?: NotasPiano;
 }
 
+/** Las notas de un trozo de la toma (de `ini` a `fin`, muestras suyas sin recortar), contadas desde él */
+export function notasDeTrozo(t: Toma, ini: number, fin: number): NotasPiano | undefined {
+  const k = 44100 / t.frecuencia;
+  return t.notas && ventanaNotas(t.notas, Math.round(ini * k), Math.round(fin * k));
+}
+/** Las notas de la toma ya recortada, como su sonido (tomaInt16) */
+export const notasDeToma = (t: Toma) => notasDeTrozo(t, t.recorte, t.muestras.length / 2);
+
 export const duracionToma = (t: Toma) => Math.max(0, t.muestras.length / 2 - t.recorte) / t.frecuencia;
+
+/** Lo más fuerte que suena, desde esa posición (0–1) */
+export function picoDeMuestras(m: Float32Array, desde = 0): number {
+  let pico = 0;
+  for (let i = desde; i < m.length; i++) {
+    const v = Math.abs(m[i]);
+    if (v > pico) pico = v;
+  }
+  return pico;
+}
 
 /** Por debajo de esto (−60 dB) no ha entrado sonido */
 const SIN_SONIDO = 0.001;
@@ -24,11 +45,7 @@ const SIN_SONIDO = 0.001;
  * sonido.
  */
 export function nivelarToma(m: Float32Array, desde = 0): number | null {
-  let pico = 0;
-  for (let i = desde; i < m.length; i++) {
-    const v = Math.abs(m[i]);
-    if (v > pico) pico = v;
-  }
+  const pico = picoDeMuestras(m, desde);
   if (pico < SIN_SONIDO) return null;
   if (pico >= 0.5) return 0;
   const veces = Math.min(10, 0.708 / pico);

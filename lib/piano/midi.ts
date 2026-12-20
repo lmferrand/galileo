@@ -12,7 +12,7 @@ let acceso: MIDIAccess | null = null;
 let estado: EstadoMidi = "sin-pedir";
 let pedido: Promise<void> | null = null;
 let aparatos: string[] = [];
-const oyentesNotas = new Set<(d: Uint8Array) => void>();
+const oyentesNotas = new Set<(d: Uint8Array, hora: number) => void>();
 const oyentesEstado = new Set<() => void>();
 
 const hayMidi = () => typeof navigator !== "undefined" && typeof navigator.requestMIDIAccess === "function";
@@ -24,7 +24,7 @@ function avisarEstado() {
 function llega(e: Event) {
   const d = (e as MIDIMessageEvent).data;
   if (!d || d.length < 2) return;
-  oyentesNotas.forEach((f) => f(d));
+  oyentesNotas.forEach((f) => f(d, e.timeStamp));
 }
 
 /** Escucha a todos los teclados enchufados (también a los que se enchufen luego) */
@@ -66,8 +66,8 @@ export function pedirMidi(): Promise<void> {
   return pedido;
 }
 
-/** Lo que tocas, mensaje a mensaje. Devuelve cómo dejar de escuchar. */
-export function escucharMidi(f: (d: Uint8Array) => void): () => void {
+/** Lo que tocas, mensaje a mensaje y con su hora (reloj del aparato, ms). Devuelve cómo dejar de escuchar. */
+export function escucharMidi(f: (d: Uint8Array, hora: number) => void): () => void {
   oyentesNotas.add(f);
   void pedirMidi();
   return () => {

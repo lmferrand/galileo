@@ -90,6 +90,8 @@ interface Props {
   instrumento: InstrumentoPartitura | null;
   notacion: Notacion;
   posicion: Posicion;
+  /** Es de una toma tocada en el piano de Galileo: sale de sus notas, no de escucharla */
+  tocada?: boolean;
   /** La guardada, si está corregida; si no (o con `deNuevo`), la que se oye */
   cargar: (instrumento: InstrumentoPartitura, progreso: (p: number) => void, deNuevo?: boolean) => Promise<Partitura | string>;
   /** Guarda la corregida (false: no cabe en el aparato) */
@@ -107,7 +109,7 @@ const leerVista = (): Vista => {
   }
 };
 
-export default function EditorPartitura({ pestanas, cancion, equipo, nombre, color, instrumento, notacion, posicion, cargar, guardar, onIr, onCerrar }: Props) {
+export default function EditorPartitura({ pestanas, cancion, equipo, nombre, color, instrumento, tocada, notacion, posicion, cargar, guardar, onIr, onCerrar }: Props) {
   const [instr, setInstr] = useState<InstrumentoPartitura>(instrumento ?? "voz");
   const [resultado, setResultado] = useState<{ instr: InstrumentoPartitura; valor: Partitura | string } | null>(null);
   const [progreso, setProgreso] = useState(0);
@@ -513,7 +515,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
         {pestanas}
         <span className="vp-notas-titulo">
           <b>Partitura de «{nombre}»</b>
-          <span>{!p ? "Escuchando…" : corregida ? "Corregida a mano" : "Como la oye Galileo"}</span>
+          <span>{!p ? "Escuchando…" : corregida ? "Corregida a mano" : tocada && instr === "piano" ? "Las notas que has tocado" : "Como la oye Galileo"}</span>
         </span>
         <label className="vp-notas-mando">
           <span>Se oye como</span>
@@ -662,7 +664,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
             </select>
           </label>
           {corregida && (
-            <button type="button" className="vp-parti-denuevo" onClick={() => void deNuevo()} disabled={escuchando} title="Vuelve a lo que oye Galileo (con ↶ recuperas lo tuyo)">
+            <button type="button" className="vp-parti-denuevo" onClick={() => void deNuevo()} disabled={escuchando} title={`Vuelve a ${tocada && instr === "piano" ? "las notas que has tocado" : "lo que oye Galileo"} (con ↶ recuperas lo tuyo)`}>
               Volver a escuchar
             </button>
           )}

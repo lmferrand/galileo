@@ -9,6 +9,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as EventoPuntero, type ReactNode } from "react";
 import { limitarBorde } from "@/lib/pistas/clips";
 import { ONDA_DETALLE_POR_SEGUNDO, ONDA_POR_SEGUNDO, type Ondas } from "@/lib/pistas/onda";
+import { alturaDeNotas, grupoDeFuerza } from "@/lib/piano/notas";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { FRECUENCIA } from "@/lib/pistas/tipos";
 import { usePasoAtras } from "@/lib/atras";
@@ -425,6 +426,29 @@ export default function EditorCorte(p: Props) {
       g.stroke();
     };
 
+    /** Las notas de una toma de piano entre los fotogramas a y b de la canción: una barra por nota, más arriba la más aguda */
+    const barras = (x: PiezaCorte, a: number, b: number, dx: number, fuerte: number) => {
+      const notas = x.ondas?.notas;
+      if (!notas) return;
+      const { min, max } = alturaDeNotas(notas);
+      const alto = (bot - top - 8) / (max - min + 1);
+      const antes = g.globalAlpha;
+      g.fillStyle = "#f6e7c8";
+      for (const v of x.vueltas) {
+        for (const n of notas.notas) {
+          const ia = Math.max(a, v.inicio, v.inicio + n.ini - v.lectura);
+          const ib = Math.min(b, v.inicio + v.largo, v.inicio + n.fin - v.lectura);
+          if (ib <= ia) continue;
+          const xa = xDe(ia + dx);
+          const xb = xDe(ib + dx);
+          if (xb < 0 || xa > W) continue;
+          g.globalAlpha = antes * fuerte * (0.5 + 0.25 * grupoDeFuerza(n.fuerza));
+          g.fillRect(xa, top + 4 + (max - n.midi) * alto, Math.max(1.5, xb - xa), Math.max(1.5, alto * 0.84));
+        }
+      }
+      g.globalAlpha = antes;
+    };
+
     const ordenadas = [...piezas].sort((a, b) => a.inicio - b.inicio);
     for (const x0 of ordenadas) {
       const x = comoVa(x0);
@@ -449,14 +473,21 @@ export default function EditorCorte(p: Props) {
         g.globalAlpha = x.callado ? 0.45 : 1;
       }
       // (lo que se está moviendo se queda apagado en su sitio: su fantasma va donde lo llevas)
-      const tinta = elegida ? "#f6e7c8" : "rgba(246, 231, 200, 0.82)";
+      // (en una de piano mandan sus notas: la onda, detrás y tenue)
+      const tinta = x.ondas?.notas ? "rgba(246, 231, 200, 0.2)" : elegida ? "#f6e7c8" : "rgba(246, 231, 200, 0.82)";
       if (ge?.tipo === "mover" && ge.d && ge.clave === x.clave) {
         const ma = x.inicio + ge.trozo.ini;
         const mb = x.inicio + ge.trozo.fin;
         onda(x, x.inicio, ma, 0, tinta);
         onda(x, mb, x.inicio + x.largo, 0, tinta);
         onda(x, ma, mb, 0, "rgba(246, 231, 200, 0.22)");
-      } else onda(x, x.inicio, x.inicio + x.largo, 0, tinta);
+        barras(x, x.inicio, ma, 0, 1);
+        barras(x, mb, x.inicio + x.largo, 0, 1);
+        barras(x, ma, mb, 0, 0.25);
+      } else {
+        onda(x, x.inicio, x.inicio + x.largo, 0, tinta);
+        barras(x, x.inicio, x.inicio + x.largo, 0, 1);
+      }
       // Los cortes
       g.strokeStyle = "rgba(255, 236, 200, 0.85)";
       g.setLineDash([4, 3]);
@@ -547,7 +578,8 @@ export default function EditorCorte(p: Props) {
         g.globalAlpha = 0.4;
         g.fillRect(xa, top + 6, Math.max(2, xb - xa), bot - top - 12);
         g.globalAlpha = 1;
-        onda(x, a, b, ge.d, "#fff4de");
+        onda(x, a, b, ge.d, x.ondas?.notas ? "rgba(255, 244, 222, 0.2)" : "#fff4de");
+        barras(x, a, b, ge.d, 1);
         g.setLineDash([5, 3]);
         g.strokeStyle = "#fff4de";
         g.lineWidth = 1.5;

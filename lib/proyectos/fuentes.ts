@@ -6,11 +6,14 @@
 // Al bajarlo se le quita el silencio que mete el MP3 al principio (lib/proyectos/tomas: retrasoMp3) y se
 // deja del largo que tenía: así queda clavado, muestra a muestra, como el de quien lo grabó (los cortes y
 // las notas del afinador, contados dentro del sonido, caen en el mismo sitio).
+//
+// Una toma de piano lleva además sus notas (lib/piano/notas), en una etiqueta delante del MP3.
 
-import { guardarAudioSuelto, hayAudioSuelto, leerAudioToma, leerSonidoUnido } from "@/lib/pistas/almacen";
+import { guardarAudioSuelto, hayAudioSuelto, leerAudioToma, leerNotasToma, leerSonidoUnido } from "@/lib/pistas/almacen";
 import { FRECUENCIA } from "@/lib/pistas/tipos";
 import { crearWav, leerWav } from "@/lib/pistas/wav";
 import { codificar } from "@/lib/nube/subir";
+import { etiquetaDeNotas, leerEtiqueta, type NotasPiano } from "@/lib/piano/notas";
 import { enlacesDeFuentes, subirFuenteProyecto } from "./cliente";
 import type { TipoFuente } from "./edicionPiezas";
 import { retrasoMp3 } from "./tomas";
@@ -25,7 +28,8 @@ export async function subirFuente(pid: string, cancionId: string, clave: string,
   const frames = datos.length >> 1;
   if (frames < 1) throw new Error("Ese sonido está vacío.");
   const mp3 = await codificar(datos);
-  await subirFuenteProyecto(pid, clave, frames, new Blob([mp3], { type: "audio/mpeg" }));
+  const notas = tipo === "toma" ? await leerNotasToma(cancionId, clave).catch(() => null) : null;
+  await subirFuenteProyecto(pid, clave, frames, new Blob(notas ? [etiquetaDeNotas(notas), mp3] : [mp3], { type: "audio/mpeg" }));
   return frames;
 }
 
@@ -44,8 +48,13 @@ export async function bajarFuentes(pid: string, cancionId: string, pedidas: { cl
     const res = await fetch(u.url).catch(() => null);
     if (!res?.ok) continue;
     let leida: Int16Array;
+    let notas: NotasPiano | null;
     try {
-      leida = await leerWav(new Blob([await res.arrayBuffer()], { type: "audio/mpeg" }));
+      // (se descomprime sin la etiqueta de las notas: así el retraso del MP3 es el medido)
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const etiqueta = leerEtiqueta(bytes);
+      notas = etiqueta.notas;
+      leida = await leerWav(new Blob([bytes.subarray(etiqueta.largo)], { type: "audio/mpeg" }));
     } catch {
       continue;
     }
@@ -56,7 +65,7 @@ export async function bajarFuentes(pid: string, cancionId: string, pedidas: { cl
     const hasta = Math.max(0, -retraso);
     const n = Math.min(u.frames - hasta, (leida.length >> 1) - desde);
     if (n > 0) datos.set(leida.subarray(desde * 2, (desde + n) * 2), hasta * 2);
-    await guardarAudioSuelto(cancionId, p.tipo, p.clave, crearWav(datos, FRECUENCIA));
+    await guardarAudioSuelto(cancionId, p.tipo, p.clave, crearWav(datos, FRECUENCIA), notas);
     hechas.push(p.clave);
   }
   return hechas;

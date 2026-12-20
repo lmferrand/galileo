@@ -5,10 +5,13 @@
 // una toma no se reescribe nunca (lib/pistas/clips): un cambio de sonido se guarda con una fuente nueva, y
 // lo que ya no usa ninguna toma se borra al volver a abrir la canción (limpiarAudiosSueltos), así deshacer
 // siempre encuentra lo de antes.
+// Si la toma es de piano, sus notas (lib/piano/notas) van al lado de su audio, con la clave
+// "<id>:notas:<fuente>": son del archivo, como él, y se borran con él.
 
 import { fuenteDeToma, MAX_TOMAS_GUARDADAS, PISTAS, type Cancion, type Pista, type TomaCancion } from "./tipos";
 import { olvidarVersiones } from "@/lib/mesa/versiones";
 import { olvidarPartituras } from "./partiturasGuardadas";
+import { escribirNotas, leerNotas, type NotasPiano } from "../piano/notas";
 
 const BD = "clavija-pistas";
 const VERSION = 1;
@@ -103,6 +106,7 @@ export async function leerCancion(id: string): Promise<Cancion | null> {
 }
 
 const claveToma = (id: string, toma: string) => `${id}:toma:${toma}`;
+const claveNotas = (id: string, toma: string) => `${id}:notas:${toma}`;
 const claveClip = (id: string, clave: string) => `${id}:clip:${clave}`;
 const claveCaratula = (id: string) => `${id}:caratula`;
 
@@ -174,8 +178,9 @@ export async function leerSonidoUnido(id: string, clave: string): Promise<Blob |
 /**
  * Guarda una toma con la canción. `tope`: cuántas pueden sonar (las «aparte» no cuentan); `ajustar`:
  * cambia las que ya había en la misma escritura (al llegar «la buena» de un grupo, la anterior se aparta).
+ * `notas`: las suyas, si es de piano.
  */
-export async function guardarTomaCancion(id: string, toma: TomaCancion, audio: Blob, tope = Infinity, ajustar?: (antes: TomaCancion[]) => TomaCancion[]) {
+export async function guardarTomaCancion(id: string, toma: TomaCancion, audio: Blob, tope = Infinity, ajustar?: (antes: TomaCancion[]) => TomaCancion[], notas?: NotasPiano | null) {
   const db = await abrir();
   const tx = db.transaction(["canciones", "audios"], "readwrite");
   const store = tx.objectStore("canciones");
@@ -191,6 +196,7 @@ export async function guardarTomaCancion(id: string, toma: TomaCancion, audio: B
     else if (antes.length >= MAX_TOMAS_GUARDADAS) fallo = new Error(`Ya hay ${MAX_TOMAS_GUARDADAS} tomas guardadas en esta canción: borra alguna para grabar otra.`);
     if (fallo) return tx.abort();
     tx.objectStore("audios").put(audio, claveToma(id, fuenteDeToma(toma)));
+    if (notas) tx.objectStore("audios").put(escribirNotas(notas), claveNotas(id, fuenteDeToma(toma)));
     store.put({ ...cancion, tomas: [...antes, toma], id });
   };
   try {
@@ -201,11 +207,33 @@ export async function guardarTomaCancion(id: string, toma: TomaCancion, audio: B
 }
 
 /** Guarda solo el audio de una toma o de un sonido unido (el que llega de un proyecto: su ficha va aparte) */
-export async function guardarAudioSuelto(id: string, tipo: "toma" | "unido", clave: string, audio: Blob) {
+export async function guardarAudioSuelto(id: string, tipo: "toma" | "unido", clave: string, audio: Blob, notas?: NotasPiano | null) {
   const db = await abrir();
   const tx = db.transaction("audios", "readwrite");
   tx.objectStore("audios").put(audio, tipo === "toma" ? claveToma(id, clave) : claveClip(id, clave));
+  if (notas && tipo === "toma") tx.objectStore("audios").put(escribirNotas(notas), claveNotas(id, clave));
   await hecho(tx);
+}
+
+/** Las notas de una toma de piano: las de su fuente (null: no es de piano) */
+export async function leerNotasToma(id: string, fuente: string): Promise<NotasPiano | null> {
+  const db = await abrir();
+  return new Promise((ok, mal) => {
+    const pet = db.transaction("audios").objectStore("audios").get(claveNotas(id, fuente));
+    pet.onsuccess = () => ok(typeof pet.result === "string" ? leerNotas(pet.result) : null);
+    pet.onerror = () => mal(pet.error);
+  });
+}
+
+/** Qué sonidos de las tomas de la canción son de piano (tienen sus notas), sin leerlas */
+export async function fuentesConNotas(id: string): Promise<string[]> {
+  const db = await abrir();
+  const antes = claveNotas(id, "");
+  return new Promise((ok, mal) => {
+    const pet = db.transaction("audios").objectStore("audios").getAllKeys(IDBKeyRange.bound(antes, `${antes}\uffff`));
+    pet.onsuccess = () => ok(pet.result.map((k) => String(k).slice(antes.length)));
+    pet.onerror = () => mal(pet.error);
+  });
 }
 
 /** ¿Está en el aparato el audio de esa toma o de ese sonido unido? (sin leerlo) */
@@ -252,6 +280,7 @@ export async function borrarAudioToma(id: string, fuente: string) {
   const db = await abrir();
   const tx = db.transaction("audios", "readwrite");
   tx.objectStore("audios").delete(claveToma(id, fuente));
+  tx.objectStore("audios").delete(claveNotas(id, fuente));
   await hecho(tx);
 }
 
@@ -271,6 +300,7 @@ export async function limpiarAudiosSueltos(id: string): Promise<number> {
       for (const k of claves.result) {
         if (typeof k === "string" && !usados.has(k)) {
           tx.objectStore("audios").delete(k);
+          tx.objectStore("audios").delete(claveNotas(id, k.slice(claveToma(id, "").length)));
           borrados++;
         }
       }
@@ -327,6 +357,7 @@ export async function borrarCancion(id: string, pistas: Pista[]) {
   for (const p of pistas) tx.objectStore("audios").delete(`${id}:${p}`);
   // Y sus tomas añadidas y la foto de su carátula
   tx.objectStore("audios").delete(IDBKeyRange.bound(`${id}:toma:`, `${id}:toma:\uffff`));
+  tx.objectStore("audios").delete(IDBKeyRange.bound(`${id}:notas:`, `${id}:notas:\uffff`));
   tx.objectStore("audios").delete(claveCaratula(id));
   await hecho(tx);
   // (y sus versiones de la mezcla guardadas en este aparato)
