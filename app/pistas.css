@@ -8623,6 +8623,10 @@ body:has(.reacciones-barra) .app-pistas {
   overflow: hidden;
   cursor: pointer;
 }
+/* (en el piano, las de la mano izquierda, más oscuras) */
+.vp-parti-nota.izq {
+  filter: brightness(0.72);
+}
 .vp-parti-nota.elegida {
   z-index: 2;
   outline: 2px solid #f6e7c8;
@@ -8832,6 +8836,12 @@ body:has(.reacciones-barra) .app-pistas {
 }
 .pg-papel-fondo .vp-parti-cabezal.piano {
   background: #14796a;
+}
+/* El piano, con sus dos pentagramas, pide algo más de alto */
+@media (min-width: 761px) and (min-height: 481px) {
+  .vp-parti.dos-manos {
+    height: clamp(260px, 52vh, 520px);
+  }
 }
 /* El móvil tumbado: la partitura ocupa la pantalla entera */
 @media (max-height: 480px) and (orientation: landscape) {

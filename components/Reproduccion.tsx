@@ -906,7 +906,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   /** Escucha un sonido y lo escribe en los compases de la canción */
   const escribirPartitura = async (datos: Int16Array, instrumento: InstrumentoPartitura, empieza: number, c: ClickCancion, la4: number, progreso: (p: number) => void): Promise<Partitura> => {
     // (la guitarra toca varias notas a la vez: la escucha el lector de acordes)
-    if (instrumento === "guitarra") return partituraDeAcordes(await escucharAcordes(datos, progreso), instrumento, empieza, c, la4);
+    if (instrumento === "guitarra" || instrumento === "piano") return partituraDeAcordes(await escucharAcordes(datos, progreso), instrumento, empieza, c, la4);
     const { f0, ataques } = await escuchar(datos, instrumento, progreso);
     return partituraDe(f0, ataques, instrumento, empieza, c, la4);
   };

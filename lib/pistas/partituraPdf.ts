@@ -3,7 +3,7 @@
 // trazos (no es una foto): se ve nítida a cualquier tamaño. El PDF lo escribe Galileo, sin ninguna librería.
 
 import type { Tonalidad } from "./afinarVoz";
-import { anchoCabecera, CUERDA, dibujarCabecera, dibujarCompas, LETRA, LINEA, lineas, medirPentagrama, SIGNOS, type MedidasPentagrama, type Pieza } from "./dibujoPartitura";
+import { anchoCabecera, CUERDA, dibujarCabecera, dibujarCompas, LETRA, LINEA, lineas, margenLlave, medirPentagrama, SIGNOS, type MedidasPentagrama, type Pieza } from "./dibujoPartitura";
 import { REGISTROS, type Partitura } from "./partitura";
 import { AFINACION, maquetar, trastes as ponerTrastes, type CompasEscrito } from "./pentagrama";
 
@@ -34,8 +34,7 @@ interface LineaPdf {
 /** Los compases en líneas: cuántos van en cada una para que todas queden igual de llenas, y estirados hasta el margen */
 export function repartirEnLineas(compases: CompasEscrito[], t: Tonalidad, instrumento: Partitura["instrumento"], cuerdas: number, ancho = (ANCHO - 2 * MARGEN_X) / ESP): LineaPdf[] {
   const n = compases.length;
-  const { clave } = REGISTROS[instrumento];
-  const sitio = (a: number) => ancho - anchoCabecera(t, clave, a === 0);
+  const sitio = (a: number) => ancho - anchoCabecera(instrumento, t, a === 0);
   // El mejor reparto: lo que se estira cada línea, al cuadrado (la última puede quedar corta)
   const coste: number[] = [0];
   const desde: number[] = [0];
@@ -64,21 +63,13 @@ export function repartirEnLineas(compases: CompasEscrito[], t: Tonalidad, instru
     const llena = sitio(a) / natural;
     const k = i === cortes.length - 1 && llena > 1.35 ? 1.15 : llena;
     let x = cabecera;
-    let alto = 8;
-    let bajo = 0;
     const estirados = suyos.map((c) => {
       const x0 = x;
-      const eventos = c.eventos.map((e) => {
-        for (const k of e.cabezas) {
-          alto = Math.max(alto, k.paso);
-          bajo = Math.min(bajo, k.paso);
-        }
-        return { ...e, x: x0 + (e.x - c.x) * k };
-      });
+      const eventos = c.eventos.map((e) => ({ ...e, x: x0 + (e.x - c.x) * k }));
       x += c.ancho * k;
       return { ...c, x: x0, ancho: c.ancho * k, eventos };
     });
-    return { compases: estirados, medidas: medirPentagrama({ alto, bajo }, cuerdas) };
+    return { compases: estirados, medidas: medirPentagrama(estirados, cuerdas, REGISTROS[instrumento].dosManos) };
   });
 }
 
@@ -231,7 +222,7 @@ export function hacerPdf({ titulo, parte, partitura: p, tablatura }: DatosPdf): 
       const { medidas, compases } = f;
       const fin = compases[compases.length - 1];
       const primera = f === filas[0];
-      const piezas: Pieza[] = [...lineas(medidas, fin.x + fin.ancho), ...dibujarCabecera(p.instrumento, t, primera ? p.compas : null, medidas)];
+      const piezas: Pieza[] = [...lineas(medidas, fin.x + fin.ancho - margenLlave(p.instrumento), margenLlave(p.instrumento)), ...dibujarCabecera(p.instrumento, t, primera ? p.compas : null, medidas)];
       // (con tablatura, una raya a la izquierda une las dos cosas)
       if (medidas.cuerdas) piezas.push({ t: "raya", x: -LINEA / 2, y: medidas.arriba, w: LINEA * 1.3, h: medidas.tab + (medidas.cuerdas - 1) * CUERDA - medidas.arriba });
       compases.forEach((c, i) => {

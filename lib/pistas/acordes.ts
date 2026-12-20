@@ -5,8 +5,11 @@
 
 import { mono, tonalidadDe } from "./afinarVoz";
 import type { ClickCancion } from "./ajustesCancion";
+import { FRECUENCIA } from "./tipos";
 import { DIVISIONES, golpeDe, type NotaEscrita, type NotaOida, type Partitura } from "./partitura";
-import { AFINACION, digitar } from "./pentagrama";
+import { soloTocadas } from "./oidoPiano";
+import { repartirManos } from "./manos";
+import { AFINACION, digitar, ordenar } from "./pentagrama";
 
 /** Lo que oye el modelo: en cada momento (cada 11,6 ms), cuánto suena cada tecla del piano y si empieza ahí (de 0 a 1) */
 export interface Oido {
@@ -14,9 +17,24 @@ export interface Oido {
   empieza: Float32Array;
   /** El segundo de cada momento */
   tiempos: Float32Array;
+  /** Solo los graves del sonido (con pocas muestras por segundo), para las notas que el modelo no oye bien */
+  graves: Float32Array;
+  muestrasGraves: number;
 }
 
 const TECLAS = 88;
+/** Cuántas muestras seguidas se juntan en una para quedarse con los graves */
+const JUNTAR = 8;
+/** Los graves de un sonido */
+export function soloGraves(x: Float32Array): Float32Array {
+  const r = new Float32Array(Math.floor(x.length / JUNTAR));
+  for (let i = 0; i < r.length; i++) {
+    let s = 0;
+    for (let k = 0; k < JUNTAR; k++) s += x[i * JUNTAR + k];
+    r[i] = s / JUNTAR;
+  }
+  return r;
+}
 /** La0, la primera tecla del piano */
 const PRIMERA = 21;
 
@@ -35,7 +53,7 @@ interface Oreja {
 }
 export const OREJAS: Record<"guitarra" | "piano", Oreja> = {
   guitarra: { min: 40, max: 88, aLaVez: 6, ataque: 0.55, suena: 0.3, corta: 4 },
-  piano: { min: 21, max: 108, aLaVez: 10, ataque: 0.6, suena: 0.3, corta: 4 },
+  piano: { min: 21, max: 108, aLaVez: 10, ataque: 0.55, suena: 0.3, corta: 4 },
 };
 
 /** Una nota oída, con su fuerza y lo claro que se oye su principio (de 0 a 1) */
@@ -63,7 +81,7 @@ export function escucharAcordes(datos: Int16Array, progreso?: (p: number) => voi
       w.onmessage = (e) => {
         const m = e.data;
         if (m.tipo === "progreso") progreso?.(m.p);
-        else if (m.tipo === "hecho") ok({ suena: m.suena, empieza: m.empieza, tiempos: m.tiempos });
+        else if (m.tipo === "hecho") ok({ suena: m.suena, empieza: m.empieza, tiempos: m.tiempos, graves, muestrasGraves: FRECUENCIA / JUNTAR });
         else if (m.tipo === "error") roto(/fetch|import|modelo/i.test(m.mensaje) ? "Para leer acordes por primera vez hace falta conexión (son unos 3 MB). Después ya funciona sin ella." : "No se han podido leer los acordes de esa pista.");
       };
       w.onerror = (e) => {
@@ -71,6 +89,7 @@ export function escucharAcordes(datos: Int16Array, progreso?: (p: number) => voi
         roto("No se han podido leer los acordes de esa pista.");
       };
       const m = mono(datos);
+      const graves = soloGraves(m);
       w.postMessage({ tipo: "escuchar", sonido: m }, [m.buffer]);
     });
   const esta = turno.then(una, una);
@@ -130,6 +149,17 @@ export function notasDeAcordes(o: Oido, instrumento: "guitarra" | "piano", empie
     .sort((a, b) => a.ini - b.ini || a.midi - b.midi);
 }
 
+/** Los graves del piano se oyen flojos (el modelo casi no los nota): por debajo del Mi2 se escuchan con el listón más bajo */
+export const GRAVES: Oreja = { min: 21, max: 40, aLaVez: 10, ataque: 0.3, suena: 0.16, corta: 4 };
+
+/** Todo lo que puede ser una nota de un piano, también los fantasmas (los quita soloTocadas) */
+export function candidatasPiano(o: Oido, empieza = 0, la4 = 440): NotaFuerte[] {
+  const medias = notasDeAcordes(o, "piano", empieza, la4, { ...OREJAS.piano, min: GRAVES.max + 1 });
+  return [...medias, ...notasDeAcordes(o, "piano", empieza, la4, GRAVES)].sort((a, b) => a.ini - b.ini || a.midi - b.midi);
+}
+/** Las notas que se han tocado en un piano */
+export const oirPiano = (o: Oido, empieza = 0, la4 = 440) => soloTocadas(candidatasPiano(o, empieza, la4), o, empieza, la4, RASGUEO);
+
 /**
  * Los ecos de una nota (sus armónicos) que el modelo puede oír como otra: a cuántos semitonos por encima caen (más arriba hay tantos que vale cualquiera). Es
  * un eco si suena bastante más flojo que la de abajo y, además, no se oye claro que empiece ahí: las octavas de
@@ -173,16 +203,18 @@ export function acordesDe(oidas: NotaFuerte[], golpes: number[], instrumento: "g
       /** Ya sonaba justo antes */
       const sigue = (n: NotaFuerte) => oidas.some((x) => x.midi === n.midi && x.ini < n.ini - 0.03 && Math.abs(x.fin - n.ini) < 0.04);
       // (la que seguía sonando y apenas se oye empezar, no empieza)
-      let quedan = [...una.values()].filter((n) => n.ataque >= 0.3 || !sigue(n));
+      // (en el piano ya se ha hecho: lib/pistas/oidoPiano)
+      const yaLimpias = instrumento === "piano";
+      let quedan = [...una.values()].filter((n) => yaLimpias || n.ataque >= 0.3 || !sigue(n));
       // Un arpegio: la nota de antes sigue sonando y, al tocar la siguiente, parece que empieza otra vez
       const nuevas = quedan.filter((n) => !sigue(n) && !eco(n));
-      if (nuevas.length && quedan.filter((n) => !eco(n)).length <= 3 && !nuevas.some((n) => antes.has(n.midi))) {
+      if (!yaLimpias && nuevas.length && quedan.filter((n) => !eco(n)).length <= 3 && !nuevas.some((n) => antes.has(n.midi))) {
         const clara = Math.max(...nuevas.map((n) => n.ataque));
         quedan = quedan.filter((n) => !sigue(n) || n.ataque >= Math.max(0.85, clara));
       }
       // Los ecos (con una nota suelta, el eco se oye tan claro como ella; en un acorde, la octava puede ser suya)
       const suelta = quedan.filter((n) => !eco(n)).length === 1 && quedan.length <= 2;
-      quedan = quedan.filter((n) => !eco(n) || (!suelta && n.ataque >= ECO.ataque));
+      if (!yaLimpias) quedan = quedan.filter((n) => !eco(n) || (!suelta && n.ataque >= ECO.ataque));
       antes = new Set(quedan.map((n) => n.midi));
       const fuertes = quedan.sort((a, b) => b.fuerza - a.fuerza);
       const notas: NotaFuerte[] = [];
@@ -249,19 +281,23 @@ export function repasar(acordes: { q: number; notas: NotaFuerte[] }[], o: Oido, 
   });
 }
 
-/** Los acordes, escritos en semicorcheas: cada uno dura hasta el siguiente o, si hay hueco, lo que suena */
-export function escribirAcordes(acordes: { q: number; notas: NotaFuerte[] }[], golpes: number[]): NotaEscrita[] {
+/**
+ * Los acordes, escritos en semicorcheas: cada uno dura hasta el siguiente o, si hay hueco, lo que suena: hasta que se
+ * apaga la mitad de sus notas o, en el piano (`masLarga`), la última (las agudas se dejan de oír antes de soltarlas)
+ */
+export function escribirAcordes(acordes: { q: number; notas: NotaFuerte[] }[], golpes: number[], masLarga = false): NotaEscrita[] {
   const escritas: NotaEscrita[] = [];
   acordes.forEach((a, i) => {
-    // (lo que suena: hasta que se apaga la mitad de sus notas)
     const fines = a.notas.map((n) => n.fin).sort((x, y) => x - y);
-    const fin = Math.max(a.q + 1, Math.round(golpeDe(golpes, fines[fines.length >> 1]) * DIVISIONES));
+    const fin = Math.max(a.q + 1, Math.round(golpeDe(golpes, masLarga ? fines[fines.length - 1] : fines[fines.length >> 1]) * DIVISIONES));
     const sig = acordes[i + 1]?.q ?? Infinity;
     let hasta = Math.min(fin, sig);
     if (sig - hasta <= DIVISIONES) hasta = sig;
     else {
       const golpe = Math.ceil(hasta / DIVISIONES) * DIVISIONES;
       if (golpe - hasta <= 2 && golpe <= sig) hasta = golpe;
+      // (una semicorchea de más después del golpe es que aún se estaba apagando)
+      else if (golpe - hasta === DIVISIONES - 1 && hasta - a.q > DIVISIONES) hasta--;
     }
     for (const n of a.notas) escritas.push({ midi: n.midi, q: a.q, d: hasta - a.q });
   });
@@ -270,8 +306,20 @@ export function escribirAcordes(acordes: { q: number; notas: NotaFuerte[] }[], g
 
 /** Todo junto: de lo que oye el modelo a la partitura con sus acordes, con el pulso de la canción */
 export function partituraDeAcordes(o: Oido, instrumento: "guitarra" | "piano", empieza: number, pulso: ClickCancion, la4 = 440): Partitura {
-  const oidas = notasDeAcordes(o, instrumento, empieza, la4);
-  const notas = escribirAcordes(repasar(acordesDe(oidas, pulso.golpes, instrumento), o, instrumento, empieza, la4), pulso.golpes);
+  const oidas = instrumento === "piano" ? oirPiano(o, empieza, la4) : notasDeAcordes(o, instrumento, empieza, la4);
+  const acordes = acordesDe(oidas, pulso.golpes, instrumento);
+  let notas: NotaEscrita[];
+  if (instrumento === "piano") {
+    // Cada mano, por su lado: con sus notas y con lo que duran las suyas
+    const cuantas = repartirManos(acordes.map((a) => ({ q: a.q, midis: a.notas.map((n) => n.midi) })));
+    const deUna = (izq: boolean) =>
+      escribirAcordes(
+        acordes.map((a, i) => ({ q: a.q, notas: izq ? a.notas.slice(0, cuantas[i]) : a.notas.slice(cuantas[i]) })).filter((a) => a.notas.length),
+        pulso.golpes,
+        true,
+      );
+    notas = ordenar([...deUna(true).map((n) => ({ ...n, izq: true })), ...deUna(false)]).notas;
+  } else notas = escribirAcordes(repasar(acordes, o, instrumento, empieza, la4), pulso.golpes);
   // La tonalidad, con lo que dura cada nota (como si se oyera una cada 10 ms)
   const f0: number[] = [];
   for (const n of oidas) for (let k = 0; k < (n.fin - n.ini) * 100; k++) f0.push(440 * 2 ** ((n.midi - 69) / 12));

@@ -1,7 +1,8 @@
 // Las partituras corregidas a mano, guardadas en este aparato: una por canción, por pista o toma y por
 // instrumento. Solo se guardan al cambiar algo; las demás se vuelven a escuchar (tarda un segundo).
 
-import type { FuentePartitura, InstrumentoPartitura, Partitura } from "./partitura";
+import { ponerManos } from "./manos";
+import { REGISTROS, type FuentePartitura, type InstrumentoPartitura, type NotaEscrita, type Partitura } from "./partitura";
 
 const PREFIJO = "galileo:partitura:";
 export const claveFuente = (f: FuentePartitura) => ("toma" in f ? `t:${f.toma}` : `p:${f.pista}`);
@@ -10,10 +11,12 @@ const clave = (cancion: string, f: FuentePartitura, i: InstrumentoPartitura) => 
 /** La guardada (null: no hay, o no se entiende) */
 export function leerPartitura(cancion: string, f: FuentePartitura, i: InstrumentoPartitura): Partitura | null {
   try {
-    const g = JSON.parse(localStorage.getItem(clave(cancion, f, i)) ?? "null") as (Omit<Partitura, "notas"> & { n: number[] }) | null;
+    const g = JSON.parse(localStorage.getItem(clave(cancion, f, i)) ?? "null") as (Omit<Partitura, "notas"> & { n: number[]; izq?: string }) | null;
     if (!g || !Array.isArray(g.n) || !Array.isArray(g.golpes) || g.golpes.length < 2 || g.instrumento !== i) return null;
-    const notas = [];
-    for (let k = 0; k + 2 < g.n.length; k += 3) notas.push({ midi: g.n[k], q: g.n[k + 1], d: g.n[k + 2] });
+    let notas: NotaEscrita[] = [];
+    for (let k = 0; k + 2 < g.n.length; k += 3) notas.push({ midi: g.n[k], q: g.n[k + 1], d: g.n[k + 2], ...(g.izq?.[k / 3] === "1" ? { izq: true } : {}) });
+    // (las de piano de antes de los dos pentagramas no decían de qué mano es cada nota)
+    if (REGISTROS[i].dosManos && typeof g.izq !== "string") notas = ponerManos(notas);
     return { instrumento: i, notas, compas: g.compas, uno: g.uno, golpes: g.golpes, bpm: g.bpm, tonalidad: g.tonalidad, corregida: true };
   } catch {
     return null;
@@ -26,7 +29,9 @@ export function guardarPartitura(cancion: string, f: FuentePartitura, p: Partitu
     // (las notas, en una sola fila de números; los golpes, a la décima de milisegundo: ocupa poco)
     const { notas, golpes, compas, uno, bpm, tonalidad, instrumento } = p;
     const n = notas.flatMap((x) => [x.midi, x.q, x.d]);
-    localStorage.setItem(clave(cancion, f, instrumento), JSON.stringify({ instrumento, n, compas, uno, golpes: golpes.map((s) => Math.round(s * 1e4) / 1e4), bpm, tonalidad }));
+    // (en el piano, de qué mano es cada una: un 1 las de la izquierda)
+    const izq = REGISTROS[instrumento].dosManos ? notas.map((x) => (x.izq ? "1" : "0")).join("") : undefined;
+    localStorage.setItem(clave(cancion, f, instrumento), JSON.stringify({ instrumento, n, izq, compas, uno, golpes: golpes.map((s) => Math.round(s * 1e4) / 1e4), bpm, tonalidad }));
     return true;
   } catch {
     return false;
