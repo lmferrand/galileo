@@ -1,0 +1,206 @@
+// Qué hay que pintar de la partitura (la cabecera y cada compás), en piezas sueltas: signos, rayas, puntos,
+// formas y letras, en «espacios» del pentagrama y con la y hacia abajo. Lo usan igual la pantalla
+// (components/Pentagrama) y el PDF (lib/pistas/partituraPdf): así lo que se imprime es lo que se ve.
+
+import type { Tonalidad } from "./afinarVoz";
+import { ALTERACIONES, CABEZA, CABEZA_HUECA, CABEZA_REDONDA, CLAVE_FA, CLAVE_SOL, CORCHETE, SILENCIOS } from "./glifos";
+import { REGISTROS, type InstrumentoPartitura } from "./partitura";
+import { signosArmadura, type CompasEscrito, type Evento } from "./pentagrama";
+
+/** Los signos con nombre (en el PDF, cada uno se guarda una sola vez) */
+export const SIGNOS: Record<string, string> = {
+  sol: CLAVE_SOL,
+  fa: CLAVE_FA,
+  negra: CABEZA,
+  blanca: CABEZA_HUECA,
+  redonda: CABEZA_REDONDA,
+  corchete: CORCHETE,
+  ...Object.fromEntries(Object.entries(SILENCIOS).map(([k, d]) => [`s${k}`, d])),
+  ...Object.fromEntries(Object.entries(ALTERACIONES).map(([k, d]) => [`a${k}`, d])),
+};
+
+export type Pieza =
+  /** Un signo en su sitio (`alReves`: boca abajo, para los corchetes de las plicas que bajan) */
+  | { t: "signo"; s: string; x: number; y: number; alReves?: boolean }
+  | { t: "raya"; x: number; y: number; w: number; h: number; ayuda?: boolean }
+  | { t: "punto"; x: number; y: number; r: number }
+  | { t: "forma"; d: string }
+  /** El hueco de papel detrás del número de un traste */
+  | { t: "papel"; x: number; y: number; w: number; h: number }
+  | { t: "texto"; clase: "compas" | "tab" | "traste"; x: number; y: number; texto: string };
+
+/** El tamaño de cada letra (espacios) */
+export const LETRA = { compas: 3.02, tab: 1.7, traste: 1.45 };
+
+/** Entre las líneas de la tablatura (espacios) */
+export const CUERDA = 1.35;
+/** Del pentagrama a la tablatura, cuando la hay */
+const HUECO_TAB = 1;
+export const LINEA = 0.1;
+const PLICA = 0.12;
+
+export interface MedidasPentagrama {
+  /** Sitio encima de la línea de arriba, para las notas más agudas */
+  arriba: number;
+  /** Dónde empieza la tablatura (0: no hay) */
+  tab: number;
+  cuerdas: number;
+  alto: number;
+}
+
+/** Lo que ocupa de alto, según lo aguda y lo grave que llegue la melodía y las cuerdas de la tablatura */
+export function medirPentagrama(m: { alto: number; bajo: number }, cuerdas: number): MedidasPentagrama {
+  const arriba = Math.max(4.5, (m.alto - 8) / 2 + 4.2);
+  const abajo = Math.max(4, -m.bajo / 2 + 4.2);
+  const tab = cuerdas ? arriba + 4 + abajo + HUECO_TAB : 0;
+  return { arriba, tab, cuerdas, alto: cuerdas ? tab + (cuerdas - 1) * CUERDA + 2 : arriba + 4 + abajo };
+}
+
+/** La y de un paso (línea o espacio) */
+export const yDe = (arriba: number, paso: number) => arriba + 4 - paso / 2;
+
+/** Las cinco líneas y, si hay, las cuerdas */
+export const lineas = (medidas: MedidasPentagrama, ancho: number, x = 0): Pieza[] => [
+  ...[0, 1, 2, 3, 4].map((i): Pieza => ({ t: "raya", x, y: medidas.arriba + i - LINEA / 2, w: ancho, h: LINEA })),
+  ...Array.from({ length: medidas.cuerdas }, (_, i): Pieza => ({ t: "raya", x, y: medidas.tab + i * CUERDA - LINEA / 2, w: ancho, h: LINEA })),
+];
+
+/** Lo que ocupa la clave, la armadura y (si va) el compás (espacios) */
+export const anchoCabecera = (t: Tonalidad, clave: "sol" | "fa", conCompas = true) => 4 + signosArmadura(t, clave).length * 0.95 + (conCompas ? 2.8 : 0.6);
+
+/** La clave, la armadura, el compás (null: sin él, en las líneas que siguen) y el «TAB» */
+export function dibujarCabecera(instrumento: InstrumentoPartitura, tonalidad: Tonalidad, compas: number | null, medidas: MedidasPentagrama): Pieza[] {
+  const { clave } = REGISTROS[instrumento];
+  const signos = signosArmadura(tonalidad, clave);
+  const y = (paso: number) => yDe(medidas.arriba, paso);
+  const piezas: Pieza[] = [{ t: "signo", s: clave, x: 0.7, y: y(clave === "sol" ? 2 : 6) }];
+  signos.forEach((s, i) => piezas.push({ t: "signo", s: `a${s.alt}`, x: 4.2 + i * 0.95, y: y(s.paso) }));
+  if (compas !== null) {
+    const x = 4 + signos.length * 0.95 + 1.1;
+    piezas.push({ t: "texto", clase: "compas", x, y: y(4) - 0.04, texto: String(compas) }, { t: "texto", clase: "compas", x, y: y(0) - 0.04, texto: "4" });
+  }
+  if (medidas.cuerdas > 0)
+    ["T", "A", "B"].forEach((l, i) => piezas.push({ t: "texto", clase: "tab", x: 1.7, y: medidas.tab + ((medidas.cuerdas - 1) * CUERDA) / 2 + (i - 1) * 1.55 + 0.55, texto: l }));
+  return piezas;
+}
+
+/** Las líneas de más, por encima o por debajo del pentagrama */
+export function ayudas(x: number, paso: number, arriba: number, ancho = 1.1): Pieza[] {
+  const piezas: Pieza[] = [];
+  const raya = (p: number) => piezas.push({ t: "raya", x: x - ancho, y: yDe(arriba, p) - 0.07, w: ancho * 2, h: 0.14, ayuda: true });
+  for (let p = 10; p <= paso; p += 2) raya(p);
+  for (let p = -2; p >= paso; p -= 2) raya(p);
+  return piezas;
+}
+
+/** Una ligadura: una media luna entre dos notas (lado 1: por debajo) */
+function ligadura(x1: number, x2: number, y: number, lado: number): Pieza {
+  const b = Math.max(x2, x1 + 0.6);
+  const h = Math.min(1.3, 0.45 + (b - x1) * 0.09) * lado;
+  const m = (x1 + b) / 2;
+  return { t: "forma", d: `M${x1} ${y}Q${m} ${y + h * 1.25} ${b} ${y}Q${m} ${y + h * 0.75} ${x1} ${y}Z` };
+}
+
+export interface DibujoCompas {
+  /** Cada nota o silencio (en el orden de los eventos del compás), con lo suyo */
+  eventos: { nota: number; x: number; y: number; piezas: Pieza[] }[];
+  /** Las barras que unen las figuras y las del final del compás */
+  resto: Pieza[];
+}
+
+/**
+ * Un compás: sus notas con plicas, corchetes o barras, alteraciones, puntillos y ligaduras; los silencios; y la
+ * tablatura. `sig`: el compás que va a su lado (null: aquí acaba la línea, y la ligadura que siga se corta ahí);
+ * `abre`: empieza una línea (la ligadura que venga de la de antes se ve entrar).
+ */
+export function dibujarCompas(
+  c: CompasEscrito,
+  sig: CompasEscrito | null,
+  final: boolean,
+  medidas: MedidasPentagrama,
+  trastes: ({ cuerda: number; traste: number } | null)[] | null,
+  abre = false,
+): DibujoCompas {
+  const { arriba, tab, cuerdas } = medidas;
+  const y = (paso: number) => yDe(arriba, paso);
+  const resto: Pieza[] = [];
+  // Hacia dónde va la plica y dónde acaba (las unidas, en su barra)
+  const plica = new Map<number, { sube: boolean; fin: number }>();
+  const barra = (x1: number, y1: number, x2: number, y2: number, sube: boolean) => {
+    const g = sube ? 0.5 : -0.5;
+    const [a, b] = [x1 - PLICA / 2, x2 + PLICA / 2];
+    resto.push({ t: "forma", d: `M${a} ${y1}L${b} ${y2}L${b} ${y2 + g}L${a} ${y1 + g}Z` });
+  };
+  for (const g of c.grupos) {
+    const es = g.map((j) => c.eventos[j]);
+    const sube = es.reduce((s, e) => s + e.paso - 4, 0) < 0;
+    const xs = es.map((e) => e.x + (sube ? 0.58 : -0.58));
+    const ys = es.map((e) => y(e.paso));
+    const largo = es.some((e) => e.fig === 1) ? 3.2 : 2.9;
+    const lado = sube ? -1 : 1;
+    const n = es.length - 1;
+    // Inclinada un poco, como va la melodía, y sin que ninguna plica quede corta
+    const dy = Math.max(-1, Math.min(1, (ys[n] - ys[0]) * 0.5));
+    const pend = dy / Math.max(0.1, xs[n] - xs[0]);
+    let base = ys[0] + lado * 3.4;
+    const en = (x: number) => base + (x - xs[0]) * pend;
+    es.forEach((_, i) => {
+      // (y las de muy abajo o muy arriba, hasta la línea de en medio)
+      const punta = lado * Math.max(lado * (ys[i] + lado * largo), lado * y(4));
+      const falta = lado * (punta - en(xs[i]));
+      if (falta > 0) base += lado * falta;
+    });
+    es.forEach((_, i) => plica.set(g[i], { sube, fin: en(xs[i]) }));
+    barra(xs[0], en(xs[0]), xs[n], en(xs[n]), sube);
+    // La segunda barra, en las semicorcheas (una sola: un trozo corto hacia su vecina)
+    const dos = es.map((e) => e.fig === 1);
+    const otra = (a: number, b: number) => barra(a, en(a) - lado * 0.78, b, en(b) - lado * 0.78, sube);
+    dos.forEach((d, i) => {
+      if (!d) return;
+      if (dos[i + 1]) otra(xs[i], xs[i + 1]);
+      else if (!dos[i - 1]) otra(i < n ? xs[i] : xs[i] - 0.9, i < n ? xs[i] + 0.9 : xs[i]);
+    });
+  }
+  const suelta = (e: Evento) => {
+    const sube = e.paso < 4;
+    const fin = sube ? Math.min(y(e.paso) - 3.5, y(4)) : Math.max(y(e.paso) + 3.5, y(4));
+    return { sube, fin };
+  };
+
+  const eventos = c.eventos.map((e, j) => {
+    if (e.nota < 0) return { nota: -1, x: e.x, y: y(4), piezas: [{ t: "signo", s: `s${e.entero ? 16 : e.fig}`, x: e.x, y: y(4) }] as Pieza[] };
+    const p = plica.get(j) ?? suelta(e);
+    const yn = y(e.paso);
+    const unida = plica.has(j);
+    const xp = e.x + (p.sube ? 0.58 : -0.58);
+    const piezas = ayudas(e.x, e.paso, arriba, e.fig === 16 ? 1.3 : 1.1);
+    if (e.alt !== null) piezas.push({ t: "signo", s: `a${e.alt}`, x: e.x - (e.fig === 16 ? 1.65 : 1.4), y: yn });
+    piezas.push({ t: "signo", s: e.fig === 16 ? "redonda" : e.fig === 8 ? "blanca" : "negra", x: e.x, y: yn });
+    if (e.fig < 16) piezas.push({ t: "raya", x: xp - PLICA / 2, y: Math.min(p.fin, yn) + (p.sube ? 0 : 0.12), w: PLICA, h: Math.abs(p.fin - yn) - 0.12 });
+    if (!unida && e.fig <= 2) piezas.push({ t: "signo", s: "corchete", x: xp - 0.04, y: p.fin, alReves: !p.sube });
+    if (!unida && e.fig === 1) piezas.push({ t: "signo", s: "corchete", x: xp - 0.04, y: p.fin + (p.sube ? 0.85 : -0.85), alReves: !p.sube });
+    if (e.puntillo) piezas.push({ t: "punto", x: e.x + (e.fig === 16 ? 1.3 : !unida && e.fig <= 2 && p.sube ? 1.65 : 1.1), y: e.paso % 2 === 0 ? yn - 0.5 : yn, r: 0.2 });
+    const lado = p.sube ? 1 : -1;
+    if (e.ligada) {
+      const s = c.eventos[j + 1] ?? sig?.eventos[0];
+      piezas.push(ligadura(e.x + 0.5, s ? s.x - 0.5 : c.x + c.ancho - 0.2, yn + lado * 0.75, lado));
+    }
+    if (abre && j === 0 && e.viene) piezas.push(ligadura(e.x - 2, e.x - 0.5, yn + lado * 0.75, lado));
+    const t = trastes?.[e.nota];
+    if (t && !e.viene) {
+      const dos = t.traste > 9;
+      piezas.push(
+        { t: "papel", x: e.x - (dos ? 0.85 : 0.5), y: tab + t.cuerda * CUERDA - 0.6, w: dos ? 1.7 : 1, h: 1.2 },
+        { t: "texto", clase: "traste", x: e.x, y: tab + t.cuerda * CUERDA + 0.5, texto: String(t.traste) },
+      );
+    }
+    return { nota: e.nota, x: e.x, y: yn, piezas };
+  });
+
+  // La barra del final del compás (la última, doble)
+  const xf = c.x + c.ancho;
+  resto.push({ t: "raya", x: xf - (final ? 0.4 : LINEA / 2), y: arriba, w: final ? 0.4 : LINEA * 1.3, h: 4 });
+  if (final) resto.push({ t: "raya", x: xf - 0.8, y: arriba, w: LINEA * 1.3, h: 4 });
+  if (cuerdas > 0) resto.push({ t: "raya", x: xf - LINEA / 2, y: tab, w: LINEA * 1.3, h: (cuerdas - 1) * CUERDA });
+  return { eventos, resto };
+}

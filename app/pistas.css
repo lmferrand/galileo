@@ -8717,6 +8717,28 @@ body:has(.reacciones-barra) .app-pistas {
   width: 18px;
   fill: currentColor;
 }
+.vp-parti-pdf {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid #0b0705;
+  border-radius: 9px;
+  background: linear-gradient(#e6c27a, #b98a3e);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  color: #24170e;
+  font: 700 12.5px/1 var(--f-ui);
+  cursor: pointer;
+}
+.vp-parti-pdf:active {
+  translate: 0 1px;
+}
+.vp-parti-pdf:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.vp-parti-pdf:focus-visible {
+  outline: 2px solid #f6e7c8;
+  outline-offset: 2px;
+}
 .vp-parti-denuevo {
   height: 32px;
   padding: 0 12px;

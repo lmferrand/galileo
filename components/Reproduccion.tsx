@@ -2411,6 +2411,21 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     toma: "ha quitado una toma",
     mezcla: "ha quitado una mezcla guardada",
   };
+  /** Las partituras en PDF que he mandado yo con ese nombre de archivo */
+  const misPartituras = (archivo: string) => cosasProyecto?.partituras.filter((p) => p.autor === cosasProyecto.yo && p.ext === "pdf" && `${p.nombre}.pdf` === archivo) ?? [];
+  /** Desde el pentagrama: la partitura en PDF, con las demás del equipo (la mía de antes con el mismo nombre se quita cuando la nueva ya ha subido) */
+  const partituraAlEquipo = {
+    yaMandada: (archivo: string) => misPartituras(archivo).length > 0,
+    mandar: async (pdf: File) => {
+      const pid = cancion.proyecto;
+      if (!pid) return;
+      if (cerradoRef.current) throw new Error("Este equipo está terminado: ya no se puede cambiar nada.");
+      const viejas = misPartituras(pdf.name);
+      await subirPartitura(pid, pdf);
+      await Promise.all(viejas.map((v) => quitarDelProyecto(pid, "partitura", v.id).catch(() => undefined)));
+      cambiado(viejas.length ? "ha corregido una partitura" : "ha subido una partitura");
+    },
+  };
   const vistaProyecto: VistaProyecto = {
     cosas: cosasProyecto,
     error: errorCosas,
@@ -3182,6 +3197,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onNotas={notasToma}
         onPartitura={partituraDeFuente}
         onGuardarPartitura={(fuente, p) => guardarPartitura(cancion.id, fuente, p)}
+        partituraAlEquipo={cancion.proyecto && cosasProyecto && !terminado ? partituraAlEquipo : undefined}
         onAfinarNotas={(idT, sesion, receta, p) => afinarEnSitio(idT, receta, sesion, p)}
         pulso={click}
         buscandoPulso={buscandoPulso}

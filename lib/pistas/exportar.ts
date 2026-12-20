@@ -422,7 +422,7 @@ export type ResultadoGuardar = "compartido" | "descargado" | "cancelado";
 
 /** En el móvil abre el menú de compartir (Archivos, WhatsApp…); en el ordenador, descarga. */
 export async function guardarArchivo(blob: Blob, nombre: string): Promise<ResultadoGuardar> {
-  const archivo = new File([blob], nombre, { type: /\.mp3$/i.test(nombre) ? "audio/mpeg" : "audio/wav" });
+  const archivo = new File([blob], nombre, { type: /\.pdf$/i.test(nombre) ? "application/pdf" : /\.mp3$/i.test(nombre) ? "audio/mpeg" : "audio/wav" });
   const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
   const esMovil = /iPhone|iPad|Android/i.test(navigator.userAgent);
   if (esMovil && nav.canShare?.({ files: [archivo] })) {

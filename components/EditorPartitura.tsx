@@ -7,7 +7,8 @@
 //
 // Se corrige a mano: tocando una nota se elige y se sube, se baja, se le cambia la figura, se mueve o se
 // borra; con el lápiz se añaden. ↶ ↷ dentro, y cada cambio se guarda solo en este aparato (lo guarda la
-// canción). Solo cambia lo escrito: el sonido de la pista no se toca. «Oír lo escrito» lo toca con el piano
+// canción). «PDF» la reparte en hojas A4 (lib/pistas/partituraPdf) para guardarla, imprimirla o mandarla al
+// equipo, con las demás partituras. Solo cambia lo escrito: el sonido de la pista no se toca. «Oír lo escrito» lo toca con el piano
 // de cola (una versión ligera, lib/piano/cola) desde la línea, para comparar con lo que suena.
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -29,8 +30,11 @@ import {
   type Partitura,
 } from "@/lib/pistas/partitura";
 import { AFINACION, maquetar, nombreDe, ordenar, trastes as ponerTrastes, xDeQ } from "@/lib/pistas/pentagrama";
-import Pentagrama, { anchoCabecera, CabeceraPentagrama, Figura, medirPentagrama } from "./Pentagrama";
+import { anchoCabecera, medirPentagrama } from "@/lib/pistas/dibujoPartitura";
+import Pentagrama, { CabeceraPentagrama, Figura } from "./Pentagrama";
 import { PianoCola } from "@/lib/piano/cola";
+import { guardarArchivo } from "@/lib/pistas/exportar";
+import { hacerPdf, nombrePdf } from "@/lib/pistas/partituraPdf";
 
 /** Alto de cada semitono en «Notas» (px) */
 const FILA = 13;
@@ -63,9 +67,20 @@ interface Estado {
   tonalidad: Tonalidad;
 }
 
+/** En una canción de equipo: mandarle la partitura en PDF */
+export interface PartituraAlEquipo {
+  /** Si ya mandé una que se llama así (la nueva la sustituye) */
+  yaMandada: (nombre: string) => boolean;
+  mandar: (pdf: File) => Promise<void>;
+}
+
 interface Props {
   /** Las pestañas del editor de abajo (las pone la vista de pistas) */
   pestanas?: ReactNode;
+  /** La canción (el título del PDF) */
+  cancion: string;
+  /** Falta si la canción no es de un equipo (o el equipo está terminado) */
+  equipo?: PartituraAlEquipo;
   nombre: string;
   color: string;
   /** El instrumento que parece (null: la batería, que no tiene notas) */
@@ -89,7 +104,7 @@ const leerVista = (): Vista => {
   }
 };
 
-export default function EditorPartitura({ pestanas, nombre, color, instrumento, notacion, posicion, cargar, guardar, onIr, onCerrar }: Props) {
+export default function EditorPartitura({ pestanas, cancion, equipo, nombre, color, instrumento, notacion, posicion, cargar, guardar, onIr, onCerrar }: Props) {
   const [instr, setInstr] = useState<InstrumentoPartitura>(instrumento ?? "voz");
   const [resultado, setResultado] = useState<{ instr: InstrumentoPartitura; valor: Partitura | string } | null>(null);
   const [progreso, setProgreso] = useState(0);
@@ -104,6 +119,8 @@ export default function EditorPartitura({ pestanas, nombre, color, instrumento, 
   const [escuchando, setEscuchando] = useState(false);
   /** Lo cambiado a mano sobre la partitura `de`, con sus pasos atrás y adelante */
   const [cambios, setCambios] = useState<{ de: Partitura; ahora: Estado; atras: Estado[]; adelante: Estado[] } | null>(null);
+  /** El PDF: si están abiertos sus botones, si va con tablatura y cómo va (lo que se ha hecho con él) */
+  const [pdf, setPdf] = useState<{ abierto: boolean; tablatura: boolean; mandando: boolean; hecho: string | null }>({ abierto: false, tablatura: true, mandando: false, hecho: null });
   /** Arrastrando una nota: su altura de ahora (aún sin apuntar) */
   const [arrastre, setArrastre] = useState<{ i: number; midi: number } | null>(null);
   /** Lo que se ve de ancho (px), para dibujar solo esos compases */
@@ -213,6 +230,28 @@ export default function EditorPartitura({ pestanas, nombre, color, instrumento, 
     }
     hacer({ notas: r.notas, tonalidad: r.tonalidad });
     setSel(null);
+  };
+
+  // ---- El PDF ----
+  const deInstrumento = REGISTROS[instr].nombre;
+  /** Qué parte es, en el título: «Bajo», «Voz (Toma 3)» */
+  const parte = nombre.toLowerCase().includes(deInstrumento.toLowerCase()) ? nombre : `${deInstrumento} (${nombre})`;
+  const archivoPdf = nombrePdf(cancion, parte);
+  const hoja = pdf.abierto && p && estado.notas.length ? hacerPdf({ titulo: cancion, parte, partitura: p, tablatura: pdf.tablatura }) : null;
+  const movil = typeof navigator !== "undefined" && /iPhone|iPad|Android/i.test(navigator.userAgent);
+  const guardarPdf = async () => {
+    if (!hoja) return;
+    const r = await guardarArchivo(new Blob([hoja.bytes], { type: "application/pdf" }), archivoPdf);
+    if (r !== "cancelado") setPdf((x) => ({ ...x, hecho: r === "descargado" ? `Guardado en tus descargas: «${archivoPdf}».` : `Listo: «${archivoPdf}».` }));
+  };
+  const mandarPdf = async () => {
+    if (!hoja || !equipo) return;
+    setPdf((x) => ({ ...x, mandando: true, hecho: "Mandando la partitura al equipo…" }));
+    const hecho = await equipo.mandar(new File([hoja.bytes], archivoPdf, { type: "application/pdf" })).then(
+      () => "Mandada: tu equipo la tiene en «Partituras», en la hoja del equipo.",
+      (e: Error) => e.message || "No se ha podido mandar. Comprueba la conexión.",
+    );
+    setPdf((x) => ({ ...x, mandando: false, hecho }));
   };
 
   // ---- Lo que se pinta ----
@@ -406,6 +445,8 @@ export default function EditorPartitura({ pestanas, nombre, color, instrumento, 
       ? `Escuchando la pista nota a nota… ${Math.round(progreso * 100)} %`
       : aviso
         ? aviso
+        : hoja
+          ? (pdf.hecho ?? `«${archivoPdf}», ${hoja.paginas === 1 ? "una hoja" : `${hoja.paginas} hojas`} A4.${equipo?.yaMandada(archivoPdf) ? " Si la mandas al equipo, sustituye a la que ya mandaste." : ""}`)
         : !notas.length
           ? corregida
             ? "Has borrado todas las notas: con ↶ las recuperas, o «Volver a escuchar»."
@@ -441,6 +482,20 @@ export default function EditorPartitura({ pestanas, nombre, color, instrumento, 
         <button type="button" className={`boton-secundario vp-parti-oir${oyendo !== "no" ? " activo" : ""}`} onClick={() => void oir()} disabled={!notas.length}>
           {oyendo === "cargando" ? "Preparando el piano…" : oyendo === "si" ? "■ Parar" : "▶ Oír lo escrito"}
         </button>
+        <button
+          type="button"
+          className={`boton-secundario vp-parti-oir${pdf.abierto ? " activo" : ""}`}
+          aria-expanded={pdf.abierto}
+          onClick={() => {
+            setLapiz(false);
+            setPdf((x) => ({ ...x, abierto: !x.abierto, hecho: null }));
+          }}
+          disabled={!notas.length}
+          aria-label="La partitura en PDF"
+          title="Guardarla en PDF, imprimirla o mandarla al equipo"
+        >
+          PDF
+        </button>
         <span className="vp-notas-zoom">
           <button type="button" onClick={() => setZoom((z) => Math.max(0.6, z / 1.25))} aria-label="Más pequeña" disabled={zoom <= 0.6}>
             −
@@ -453,7 +508,27 @@ export default function EditorPartitura({ pestanas, nombre, color, instrumento, 
           ✕
         </button>
       </header>
-      {p && (
+      {hoja && (
+        <div className="vp-parti-mandos" role="toolbar" aria-label="La partitura en PDF">
+          {cuerdas && (
+            <button type="button" role="switch" aria-checked={pdf.tablatura} className={`vp-notas-iman${pdf.tablatura ? " activo" : ""}`} onClick={() => setPdf((x) => ({ ...x, tablatura: !x.tablatura, hecho: null }))}>
+              Con tablatura
+            </button>
+          )}
+          <button type="button" className="vp-parti-pdf" onClick={() => void guardarPdf()}>
+            {movil ? "Guardar o compartir" : "Guardar el PDF"}
+          </button>
+          {equipo && (
+            <button type="button" className="vp-parti-pdf" onClick={() => void mandarPdf()} disabled={pdf.mandando}>
+              Mandar al equipo
+            </button>
+          )}
+          <button type="button" className="vp-parti-denuevo" onClick={() => setPdf((x) => ({ ...x, abierto: false, hecho: null }))}>
+            Seguir corrigiendo
+          </button>
+        </div>
+      )}
+      {p && !hoja && (
         <div className="vp-parti-mandos" role="toolbar" aria-label="Corregir la partitura">
           <span className="vp-parti-grupo" role="group" aria-label="Cómo verla">
             <button type="button" className={penta ? "activo" : ""} aria-pressed={penta} onClick={() => cambiarVista("pentagrama")}>

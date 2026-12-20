@@ -55,7 +55,7 @@ import { IconoMarca } from "./TransporteMesa";
 import InspectorPistas, { type CanalInspector } from "./InspectorPistas";
 import EditorNotas, { type DatosNotas } from "./EditorNotas";
 import EditorCorte, { type PiezaCorte } from "./EditorCorte";
-import EditorPartitura, { esTeclaDePartitura } from "./EditorPartitura";
+import EditorPartitura, { esTeclaDePartitura, type PartituraAlEquipo } from "./EditorPartitura";
 import { instrumentoDe, type FuentePartitura, type InstrumentoPartitura, type Partitura } from "@/lib/pistas/partitura";
 import { EVENTO_AJUSTES, leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 import { atajosDeFabrica, choques, guardarAtajos, leerAtajos, MENU_HERRAMIENTAS, ORDENES, ordenDe, RESERVADAS, teclasDe, textoTeclas, type IdOrden, type MapaAtajos } from "@/lib/pistas/atajos";
@@ -148,6 +148,8 @@ interface Props {
   onPartitura: (fuente: FuentePartitura, instrumento: InstrumentoPartitura, progreso: (p: number) => void, deNuevo?: boolean) => Promise<Partitura | string>;
   /** Guarda una partitura corregida a mano (false: no cabe en el aparato) */
   onGuardarPartitura: (fuente: FuentePartitura, p: Partitura) => boolean;
+  /** En una canción de equipo: mandarle una partitura en PDF */
+  partituraAlEquipo?: PartituraAlEquipo;
   /** «Afinar la voz»: la misma toma, afinada en la tonalidad (`escala`: «sola», «cromatica» o «tónica:modo») con esa fuerza */
   onAfinar: (id: string, escala: string, tonalidad: Tonalidad, fuerza: number, progreso: (p: number) => void) => Promise<string | null>;
   /** Las notas que se cantan en una toma, sin afinar (para el afinador); el motivo si no se puede */
@@ -894,6 +896,7 @@ export default function VistaPistas({
   onTonalidad,
   onPartitura,
   onGuardarPartitura,
+  partituraAlEquipo,
   onAfinar: onAfinarFuera,
   onNotas,
   onAfinarNotas: onAfinarNotasFuera,
@@ -5257,6 +5260,8 @@ export default function VistaPistas({
         <EditorPartitura
           key={fuenteAbajo.clave}
           pestanas={pestanasAbajo}
+          cancion={nombre}
+          equipo={partituraAlEquipo}
           nombre={fuenteAbajo.nombre}
           color={abajo?.fila[0] === "v" ? colorVoz(Number(abajo.fila.slice(2))) : filaCorte.color}
           instrumento={fuenteAbajo.instrumento}
