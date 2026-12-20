@@ -81,10 +81,11 @@ import { leerPistasDeCancion, pulsoDeCancion } from "@/lib/pistas/cargar";
 import { guardarPartitura, leerPartitura } from "@/lib/pistas/partiturasGuardadas";
 import { escuchar, partituraDe, type FuentePartitura, type InstrumentoPartitura, type Partitura } from "@/lib/pistas/partitura";
 import { escucharAcordes, partituraDeAcordes, partituraTocada } from "@/lib/pistas/acordes";
-import { callarNotas, componerNotas, correrNotas, estirarNotas, juntarNotas, moverNotas, ventanaNotas, type NotasPiano } from "@/lib/piano/notas";
+import { callarNotas, componerNotas, correrNotas, estirarNotas, juntarNotas, moverNotas, ventanaNotas, type NotaPiano, type NotasPiano } from "@/lib/piano/notas";
 import type { AjustesPiano } from "@/lib/piano/ajustes";
 import { comoSeGrabo, rehacerPiano } from "@/lib/piano/rehacer";
 import type { TomaDePiano } from "./PianoDeToma";
+import type { DatosTeclas } from "./EditorTeclas";
 import {
   ajustesPorDefecto,
   guardarAjustesCancion,
@@ -1862,6 +1863,80 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       await sincronizarTomas(tomasAhora.current.map((x) => nuevas.find((n) => n.ficha.id === x.id)?.ficha ?? x));
       return rehacerLoMejorDe(nuevas[0].ficha);
     });
+  /** Las notas de una toma de piano para corregirlas: todas las de su archivo, lo que se oye de él y con qué se grabó */
+  const teclasDeToma = async (idToma: string): Promise<DatosTeclas | string> => {
+    const t = tomasAhora.current.find((x) => x.id === idToma);
+    if (!t) return "Esa toma ya no está.";
+    if (t.trozos) return "«Lo mejor» se hace con trozos de las demás tomas: corrige las notas en ellas.";
+    const notas = await leerNotasToma(cancion.id, fuenteDeToma(t)).catch(() => null);
+    if (!notas) return "Esta toma no guarda las notas que tocaste.";
+    return { notas, lectura: lecturaDeToma(t), frames: t.frames, como: comoSeGrabo(notas) };
+  };
+  /** Lo que va del editor de notas abierto: la toma como estaba al abrirlo, sus notas, si ya es un paso y los archivos que ha ido guardando */
+  const sesionTeclas = useRef<{ id: string; original: TomaCancion; notas: string; apuntado: boolean; archivos: string[] } | null>(null);
+  const claveNotas = (l: readonly NotaPiano[]) =>
+    l
+      .map((n) => `${n.ini}:${n.fin}:${n.midi}:${n.fuerza}`)
+      .sort()
+      .join(",");
+  /**
+   * Corrige las notas de una toma de piano: su sonido sale entero de las notas nuevas, con el piano y los
+   * efectos con que se grabó, como una versión nueva de la toma. Cada vez que se abre el editor (`sesion`)
+   * es un solo paso para deshacer desde la vista; si las notas vuelven a ser las de al abrirlo, vuelve a
+   * sonar la toma de antes tal cual (sin sacarla otra vez).
+   */
+  const corregirNotas = (idToma: string, sesion: string, lista: NotaPiano[], progreso?: (p: number) => void): Promise<string | null> =>
+    enCola(async () => {
+      const id = cancion.id;
+      const t = tomasAhora.current.find((x) => x.id === idToma);
+      if (!t) return "Esa toma ya no está.";
+      if (t.trozos) return "«Lo mejor» se hace con trozos de las demás tomas: corrige las notas en ellas.";
+      const antes = fotoEstado();
+      const notas = await leerNotasToma(id, fuenteDeToma(t)).catch(() => null);
+      if (!notas) return "Esta toma no guarda las notas que tocaste.";
+      if (sesionTeclas.current?.id !== sesion) sesionTeclas.current = { id: sesion, original: t, notas: claveNotas(notas.notas), apuntado: false, archivos: [] };
+      const s = sesionTeclas.current;
+      let ficha: TomaCancion;
+      if (claveNotas(lista) === s.notas) {
+        if (fuenteDeToma(t) === fuenteDeToma(s.original)) return null;
+        ficha = { ...t, fuente: fuenteDeToma(s.original), ver: idNuevo() };
+      } else {
+        const corregidas: NotasPiano = { ...notas, notas: lista };
+        let datos: Int16Array;
+        try {
+          datos = await rehacerPiano(corregidas, (await enteraDe(t)).length >> 1, comoSeGrabo(notas), progreso);
+        } catch (e) {
+          return motivoDe(e, "No se ha podido sacar el sonido de las notas: comprueba la conexión.");
+        }
+        if (idVivo.current !== id) return null;
+        ficha = { ...t, fuente: idNuevo(), ver: idNuevo() };
+        try {
+          soltarFichas();
+          await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), Infinity, undefined, corregidas);
+        } catch (e) {
+          apuntarFichas(tomasAhora.current);
+          return motivoDe(e, "No se ha podido guardar la toma con las notas corregidas.");
+        }
+        fuentesTomas.current.set(`${id}:${fuenteDeToma(ficha)}`, datos);
+        ponerConNotas((ya) => new Set([...ya, fuenteDeToma(ficha)]));
+      }
+      if (idVivo.current !== id) return null;
+      // (lo primero que cambia cada vez que se abre el editor: un paso para deshacer desde la vista)
+      if (!s.apuntado) {
+        s.apuntado = true;
+        apuntarPaso(antes);
+      }
+      await sincronizarTomas(tomasAhora.current.map((x) => (x.id === idToma ? ficha : x)));
+      // Los archivos de pasos anteriores de este rato en el editor ya no los usa nadie: fuera
+      const viejos = s.archivos;
+      s.archivos = fuenteDeToma(ficha) === fuenteDeToma(s.original) ? [] : [fuenteDeToma(ficha)];
+      for (const f of viejos) {
+        if (tomasAhora.current.some((x) => fuenteDeToma(x) === f)) continue;
+        fuentesTomas.current.delete(`${id}:${f}`);
+        void borrarAudioToma(id, f).catch(() => undefined);
+      }
+      return rehacerLoMejorDe(ficha);
+    });
   /** Lo que va del afinador abierto: los archivos que ha ido guardando (solo el último sigue haciendo falta) */
   const sesionAfinar = useRef<{ id: string; archivos: string[] } | null>(null);
   /**
@@ -3554,6 +3629,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onAfinarNotas={(idT, sesion, receta, p) => afinarEnSitio(idT, receta, sesion, p)}
         onPiano={pianoDeToma}
         onCambiarPiano={cambiarPiano}
+        onTeclas={teclasDeToma}
+        onCorregirNotas={corregirNotas}
         pulso={click}
         buscandoPulso={buscandoPulso}
         onBuscarPulso={() => void sacarElPulso(false)}

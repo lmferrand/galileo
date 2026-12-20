@@ -8899,3 +8899,292 @@ body:has(.reacciones-barra) .app-pistas {
     text-overflow: ellipsis;
   }
 }
+
+/* ---- Corregir lo tocado en el piano (EditorTeclas): el rollo de notas y, debajo, el carril de sus fuerzas ---- */
+.vp-teclas-compas {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.vp-teclas-compas .vp-notas-mando input[type="range"] {
+  width: 84px;
+}
+.vp-teclas-division {
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--linea);
+  background: var(--superficie);
+  color: var(--texto);
+  font: 600 12.5px/1 var(--f-ui);
+}
+.vp-teclas-division:disabled,
+.vp-notas-iman:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.vp-teclas-borrar:not(:disabled) {
+  color: #f3a58c;
+}
+.vp-teclas-rollo:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: -2px;
+}
+.vp-teclas-lienzo {
+  cursor: default;
+}
+.vp-teclas-cuadricula {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.vp-teclas-cuadricula path {
+  stroke: rgba(255, 200, 110, 0.13);
+  stroke-width: 1;
+}
+/* Cada nota: una barra del color de su voz, más apagada cuanto más suave se tocó */
+.vp-tecla-nota {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  height: calc(var(--fila) - 2px);
+  padding: 0 3px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.6);
+  background: linear-gradient(color-mix(in oklab, var(--color) 72%, #fff), var(--color));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  color: #0d0a08;
+  font: 800 8.5px/calc(var(--fila) - 4px) var(--f-ui);
+  white-space: nowrap;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+.vp-tecla-nota::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: #140d09;
+  opacity: calc(0.6 - var(--f, 0.6) * 0.6);
+  pointer-events: none;
+}
+.vp-tecla-nota.sel {
+  z-index: 3;
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 1px;
+}
+/* Su borde derecho: tirando de él se alarga o se acorta */
+.vp-tecla-fin {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: ew-resize;
+}
+.vp-tecla-fin::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: rgba(13, 10, 8, 0.45);
+}
+.vp-teclas-lazo {
+  position: absolute;
+  z-index: 4;
+  border: 1px dashed #f2c879;
+  background: rgba(242, 200, 121, 0.1);
+  pointer-events: none;
+}
+.vp-teclas-fuerzas {
+  flex: none;
+  overflow: hidden;
+  border-top: 1px solid #0b0705;
+  background: #120c08;
+}
+.vp-teclas-fuerzas-dentro {
+  position: relative;
+}
+.vp-teclas-fuerzas-rotulo {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  background: linear-gradient(#2a2019, #211912);
+  box-shadow: 3px 0 6px rgba(0, 0, 0, 0.45);
+  color: var(--texto-3);
+  font: 700 9px/1 var(--f-ui);
+}
+.vp-teclas-palitos {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  touch-action: none;
+}
+/* La fuerza de cada nota: un palito con su cabeza (arriba, más fuerte); se arrastra arriba o abajo */
+.vp-teclas-palito {
+  position: absolute;
+  bottom: 4px;
+  width: 3px;
+  margin-left: -1px;
+  border-radius: 2px 2px 0 0;
+  background: linear-gradient(#f6d38c, color-mix(in oklab, var(--color) 70%, #000));
+  cursor: ns-resize;
+}
+.vp-teclas-palito::before {
+  content: "";
+  position: absolute;
+  inset: -8px -6px 0;
+}
+.vp-teclas-palito::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  border-radius: 50%;
+  background: #f6d38c;
+}
+.vp-teclas-palito.sel {
+  z-index: 2;
+  background: #fff4dc;
+}
+.vp-teclas-palito.sel::after {
+  background: #fff;
+  box-shadow: 0 0 6px rgba(255, 244, 220, 0.9);
+}
+.vp-teclas-pedal {
+  position: absolute;
+  top: 3px;
+  height: 10px;
+  padding-left: 3px;
+  border-radius: 3px;
+  background: rgba(120, 160, 220, 0.2);
+  color: rgba(200, 220, 255, 0.7);
+  font: 700 8px/10px var(--f-ui);
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .vp-tecla-fin {
+    width: 12px;
+  }
+  .vp-teclas-palito::before {
+    inset: -12px -9px 0;
+  }
+}
+/* (el rollo pide algo más de alto que el afinador: lleva debajo el carril de las fuerzas; si arriba no queda
+   sitio, encoge en vez de salirse de la pantalla) */
+.vp-notas.vp-teclas-editor {
+  flex: 0 1 clamp(300px, 52vh, 580px);
+  height: auto;
+  min-height: 220px;
+}
+@media (max-width: 760px) {
+  .vp-notas.vp-teclas-editor {
+    flex-basis: 64dvh;
+  }
+}
+.vp-teclas-herramientas {
+  display: contents;
+}
+.vp-teclas-compas .boton-secundario {
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+/* El móvil de pie: arriba las pestañas y ✕; debajo, las herramientas en una fila que se desliza */
+@media (max-width: 760px) {
+  .vp-teclas-editor .vp-notas-titulo {
+    display: none;
+  }
+  .vp-teclas-editor .vp-notas-barra > .vp-abajo-pestanas {
+    flex: 1 1 auto;
+  }
+  .vp-teclas-editor .vp-notas-cerrar {
+    order: 1;
+  }
+  .vp-teclas-herramientas {
+    display: flex;
+    order: 2;
+    flex: 1 0 100%;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .vp-teclas-herramientas > * {
+    flex: none;
+  }
+  .vp-teclas-herramientas .vp-notas-pasos {
+    order: -2;
+  }
+  .vp-teclas-herramientas .vp-notas-zoom {
+    order: -1;
+  }
+  .vp-teclas-compas .vp-notas-mando input[type="range"] {
+    width: 72px;
+  }
+}
+/* El móvil tumbado: el editor de notas ocupa la pantalla entera, con todo en una fila */
+@media (max-height: 480px) and (orientation: landscape) {
+  .vp-notas.vp-teclas-editor {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    height: auto;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  .vp-teclas-editor .vp-notas-barra {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-block: 4px;
+  }
+  .vp-teclas-editor .vp-notas-barra > *,
+  .vp-teclas-herramientas > * {
+    flex: none;
+  }
+  .vp-teclas-herramientas {
+    display: contents;
+  }
+  /* (↶ ↷ nada más pasar las pestañas: lo demás se desliza) */
+  .vp-teclas-editor .vp-notas-barra > .vp-abajo-pestanas {
+    order: -3;
+  }
+  .vp-teclas-herramientas .vp-notas-pasos {
+    order: -2;
+  }
+  .vp-teclas-herramientas .vp-notas-zoom {
+    order: 0;
+  }
+  .vp-teclas-editor .vp-notas-titulo {
+    display: none;
+  }
+  .vp-teclas-editor .vp-notas-cerrar {
+    position: sticky;
+    right: 0;
+    order: 9;
+    margin-left: auto;
+  }
+  .vp-teclas-editor .vp-notas-ayuda {
+    padding-block: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .vp-teclas-panel {
+    padding-block: 3px;
+  }
+}

@@ -58,6 +58,8 @@ import type { Notacion } from "@/lib/notas";
 import { IconoMarca } from "./TransporteMesa";
 import InspectorPistas, { type CanalInspector } from "./InspectorPistas";
 import EditorNotas, { type DatosNotas } from "./EditorNotas";
+import EditorTeclas, { type DatosTeclas } from "./EditorTeclas";
+import type { NotaPiano } from "@/lib/piano/notas";
 import EditorCorte, { type PiezaCorte } from "./EditorCorte";
 import EditorPartitura, { esTeclaDePartitura, type PartituraAlEquipo } from "./EditorPartitura";
 import { instrumentoDe, type FuentePartitura, type InstrumentoPartitura, type Partitura } from "@/lib/pistas/partitura";
@@ -164,6 +166,10 @@ interface Props {
   onPiano: (id: string) => Promise<TomaDePiano | string>;
   /** Le cambia el piano o sus efectos (se puede deshacer); el motivo si no se puede */
   onCambiarPiano: (id: string, a: AjustesPiano, progreso: (p: number) => void) => Promise<string | null>;
+  /** Una toma de piano: todas sus notas, para corregirlas (o el motivo si no se puede) */
+  onTeclas: (id: string) => Promise<DatosTeclas | string>;
+  /** Le pone esas notas (su sonido se vuelve a sacar); `sesion`, cada vez que se abre el editor */
+  onCorregirNotas: (id: string, sesion: string, notas: NotaPiano[], progreso?: (p: number) => void) => Promise<string | null>;
   /** El pulso de la base (las líneas del compás y la cuadrícula con imán); null si aún no se sabe */
   pulso: ClickCancion | null;
   buscandoPulso: "no" | "buscando" | "sin";
@@ -965,6 +971,8 @@ export default function VistaPistas({
   onAfinarNotas: onAfinarNotasFuera,
   onPiano,
   onCambiarPiano: onCambiarPianoFuera,
+  onTeclas,
+  onCorregirNotas: onCorregirNotasFuera,
   pulso,
   buscandoPulso,
   onBuscarPulso,
@@ -1094,6 +1102,7 @@ export default function VistaPistas({
   const onAfinar: Props["onAfinar"] = (id, ...r) => conAviso(bloqueo(filaDeToma(id)), () => onAfinarFuera(id, ...r));
   const onAfinarNotas: Props["onAfinarNotas"] = (id, ...r) => conAviso(bloqueo(filaDeToma(id)), () => onAfinarNotasFuera(id, ...r));
   const onCambiarPiano: Props["onCambiarPiano"] = (id, ...r) => conAviso(bloqueo(filaDeToma(id)), () => onCambiarPianoFuera(id, ...r));
+  const onCorregirNotas: Props["onCorregirNotas"] = (id, ...r) => conAviso(bloqueo(filaDeToma(id)), () => onCorregirNotasFuera(id, ...r));
   const onBorrar: Props["onBorrar"] = (id) => conAviso(bloqueo(filaDeToma(id)), () => onBorrarFuera(id));
   const onEstirar: Props["onEstirar"] = (clave, ...r) => conAviso(bloqueo(filaDeClave(clave)), () => onEstirarFuera(clave, ...r));
   const onUnir: Props["onUnir"] = (c) =>
@@ -1535,14 +1544,18 @@ export default function VistaPistas({
   /** Afinando: lo que va (de 0 a 1) */
   const [afinando, setAfinando] = useState<number | null>(null);
   // El editor de abajo (doble toque o doble clic en una toma o un trozo de pista), con dos pestañas:
-  // «Afinar» (las notas de una toma) y «Cortar» (su fila en grande, con su propio zoom)
-  const [abajo, setAbajo] = useState<{ fila: string; clave: string | null; pestana: "afinar" | "cortar" | "partitura" } | null>(null);
+  // «Afinar» (las notas de una toma; en una de piano, «Notas»: corregir lo tocado) y «Cortar» (su fila en grande,
+  // con su propio zoom). `piano`: la toma que se sabe de piano (mientras se rehace, su onda nueva aún no ha llegado)
+  const [abajo, setAbajo] = useState<{ fila: string; clave: string | null; pestana: "afinar" | "cortar" | "partitura"; piano?: string } | null>(null);
   const tomaAbajo = abajo?.clave?.startsWith("t:") ? (tomas.find((x) => `t:${x.id}` === abajo.clave) ?? null) : null;
   /** Tocada en el piano de Galileo: tiene sus notas (no se afina, y su partitura es exacta) */
   const tocada = (t: TomaCancion) => !!ondas[claveOnda(t)]?.notas;
   /** La toma de abajo, si se puede afinar («Lo mejor» no: se hace con trozos de las demás; un piano, tampoco) */
-  const tomaAfinable = tomaAbajo && !tomaAbajo.trozos && !tocada(tomaAbajo) ? tomaAbajo : null;
+  const tomaAfinable = tomaAbajo && !tomaAbajo.trozos && !tocada(tomaAbajo) && abajo?.piano !== tomaAbajo.id ? tomaAbajo : null;
   const tomaNotas = abajo?.pestana === "afinar" ? tomaAfinable : null;
+  /** La toma de abajo, si es de piano (sus notas se corrigen; «Lo mejor», en las tomas de las que sale) */
+  const tomaTocada = tomaAbajo && !tomaAbajo.trozos && (tocada(tomaAbajo) || abajo?.piano === tomaAbajo.id) ? tomaAbajo : null;
+  const tomaTeclas = abajo?.pestana === "afinar" ? tomaTocada : null;
   /** De qué sale la partitura de abajo: la toma tocada o, en una fila de pista, su sonido */
   const fuenteAbajo = ((): { fuente: FuentePartitura; clave: string; nombre: string; instrumento: InstrumentoPartitura | null } | null => {
     if (!abajo) return null;
@@ -1559,12 +1572,12 @@ export default function VistaPistas({
   /** Abajo está «Partitura» */
   const verPartitura = abajo?.pestana === "partitura" && !!fuenteAbajo;
   /** Abajo está «Cortar» */
-  const verCorte = !!abajo && !tomaNotas && !verPartitura;
+  const verCorte = !!abajo && !tomaNotas && !tomaTeclas && !verPartitura;
   const abrirNotas = (t: TomaCancion) => {
     setAviso(null);
     setNota(null);
     setAfinar(null);
-    setAbajo({ fila: `v:${vozDe(t)}`, clave: `t:${t.id}`, pestana: "afinar" });
+    setAbajo({ fila: `v:${vozDe(t)}`, clave: `t:${t.id}`, pestana: "afinar", ...(tocada(t) ? { piano: t.id } : {}) });
   };
   const abrirCorte = (fila: string, clave: string | null) => {
     setAviso(null);
@@ -3163,8 +3176,8 @@ export default function VistaPistas({
     toqueAntes.current = { clave, x: e.clientX, y: e.clientY, t: e.timeStamp };
     return false;
   };
-  /** Dos toques en una toma: una de voz se abre en «Afinar»; «Lo mejor» y las de piano, en «Cortar» */
-  const dobleEnToma = (t: TomaCancion) => (t.trozos || tocada(t) ? abrirCorte(`v:${vozDe(t)}`, `t:${t.id}`) : abrirNotas(t));
+  /** Dos toques en una toma: una de voz se abre en «Afinar»; una de piano, en «Notas»; «Lo mejor», en «Cortar» */
+  const dobleEnToma = (t: TomaCancion) => (t.trozos ? abrirCorte(`v:${vozDe(t)}`, `t:${t.id}`) : abrirNotas(t));
 
   const bloque = (t0: TomaCancion, o: ComoBloque) => {
     // (mientras sacas o metes un borde, se ve ya como quedará: con lo que vuelve de su archivo)
@@ -4332,9 +4345,8 @@ export default function VistaPistas({
         alternarAuto();
         return true;
       case "editorNotas":
-        if (tomaSel && tocada(tomaSel)) setAviso("Esta toma es de piano: no se afina. Sus notas se ven en «Partitura».");
-        else if (tomaSel) abrirNotas(tomaSel);
-        else setAviso("Elige una toma de voz para abrir el editor de notas (o haz doble clic en ella).");
+        if (tomaSel) abrirNotas(tomaSel);
+        else setAviso("Elige una toma para abrir el editor de notas (o haz doble clic en ella).");
         return true;
       case "exportar":
         abrirExportar();
@@ -4372,6 +4384,11 @@ export default function VistaPistas({
       const objetivo = e.target;
       if (objetivo instanceof HTMLElement && (objetivo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(objetivo.tagName))) return;
       if (tomaNotas || pianoDe) return;
+      // (con las notas de un piano abajo, la vista solo toca y para: lo demás es para ellas)
+      if (tomaTeclas) {
+        const t = teclasDe(e);
+        if (!t || ordenDe(atajos, t) !== "tocar") return;
+      }
       // (con «Partitura» abajo: ↶ ↷, las flechas, las figuras y Supr son para ella)
       if (verPartitura && esTeclaDePartitura(e)) return;
       // (con «Cortar» abajo, Supr, Retroceso y S son para él: lo elegido allí)
@@ -4477,13 +4494,19 @@ export default function VistaPistas({
       <button
         type="button"
         role="tab"
-        aria-selected={!!tomaNotas}
-        className={tomaNotas ? "activa" : ""}
-        disabled={!tomaAfinable}
-        onClick={() => tomaAfinable && setAbajo({ ...abajo, pestana: "afinar" })}
-        title={tomaAfinable ? `Las notas de «${tomaAfinable.nombre}»` : "Toca una de tus tomas para afinarla («Lo mejor», el piano y las pistas de la canción no se afinan)"}
+        aria-selected={!!(tomaNotas || tomaTeclas)}
+        className={tomaNotas || tomaTeclas ? "activa" : ""}
+        disabled={!tomaAfinable && !tomaTocada}
+        onClick={() => (tomaAfinable || tomaTocada) && setAbajo({ ...abajo, pestana: "afinar", ...(tomaTocada ? { piano: tomaTocada.id } : {}) })}
+        title={
+          tomaTocada
+            ? `Las notas que tocaste en «${tomaTocada.nombre}»: borrar, mover, cambiar la fuerza y acercarlas al compás`
+            : tomaAfinable
+              ? `Las notas de «${tomaAfinable.nombre}»`
+              : "Toca una de tus tomas para afinarla o corregir sus notas («Lo mejor» y las pistas de la canción no se afinan)"
+        }
       >
-        ♪ Afinar
+        {tomaTocada ? "♪ Notas" : "♪ Afinar"}
       </button>
       <button
         type="button"
@@ -4561,10 +4584,11 @@ export default function VistaPistas({
       }));
   })();
   // (la cuadrícula del imán de arriba: la del pulso o, sin pulso, la de tiempo)
+  // (la cuadrícula del pulso va en segundos; los editores de abajo la quieren en fotogramas)
   const rejillaCorte = !verCorte
     ? []
     : rejilla.length
-      ? rejilla
+      ? rejilla.map((s) => Math.round(s * FRECUENCIA))
       : pasoTiempo
         ? Array.from({ length: Math.min(200000, Math.ceil(((duracion + 2) * FRECUENCIA) / pasoTiempo) + 1) }, (_, k) => k * pasoTiempo)
         : [];
@@ -4689,7 +4713,7 @@ export default function VistaPistas({
               type="button"
               className="boton-redondo vp-deshacer"
               onClick={() => void editar(null, null)}
-              disabled={editando || !!tomaNotas}
+              disabled={editando || !!tomaNotas || !!tomaTeclas}
               aria-label="Deshacer (Ctrl + Z)"
               title="Deshacer (Ctrl + Z)"
             >
@@ -4704,7 +4728,7 @@ export default function VistaPistas({
               type="button"
               className="boton-redondo vp-deshacer"
               onClick={() => void rehacerAhora()}
-              disabled={editando || !!tomaNotas}
+              disabled={editando || !!tomaNotas || !!tomaTeclas}
               aria-label="Rehacer (Ctrl + Y)"
               title="Rehacer (Ctrl + Y o Ctrl + Mayús + Z)"
             >
@@ -5342,6 +5366,26 @@ export default function VistaPistas({
           onCerrar={() => setAbajo(null)}
         />
       )}
+      {tomaTeclas && (
+        <EditorTeclas
+          key={tomaTeclas.id}
+          pestanas={pestanasAbajo}
+          nombre={tomaTeclas.nombre}
+          nombreVoz={nombreVoz(vozDe(tomaTeclas))}
+          color={colorVoz(vozDe(tomaTeclas))}
+          desde={tomaTeclas.desde}
+          posicion={posicion}
+          notacion={notacion}
+          rejilla={pulso ? puntosRejilla(pulso.golpes, pref.division).map((s) => Math.round(s * FRECUENCIA)) : []}
+          division={pref.division}
+          divisiones={REJILLAS}
+          onDivision={(d) => ponerPref({ division: d as Rejilla })}
+          cargar={() => onTeclas(tomaTeclas.id)}
+          onAplicar={(sesion, notas, p) => onCorregirNotas(tomaTeclas.id, sesion, notas, p)}
+          onIr={onIr}
+          onCerrar={() => setAbajo(null)}
+        />
+      )}
       {pianoDe && (
         <PianoDeToma
           nombre={pianoDe.nombre}
@@ -5677,11 +5721,9 @@ export default function VistaPistas({
               </div>
             ) : (
               <div className="vp-pie-botones vp-editar">
-                {!tocada(tomaSel) && (
-                  <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirNotas(tomaSel)}>
-                    ♪ Editar notas
-                  </button>
-                )}
+                <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirNotas(tomaSel)}>
+                  ♪ Editar notas
+                </button>
                 <button
                   type="button"
                   className="boton-secundario"
