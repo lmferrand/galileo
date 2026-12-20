@@ -18,6 +18,11 @@ export const PISTAS: { id: Pista; nombre: string; /** «la voz», «el bajo»…
 export const PISTA_DE_CANAL = [0, 3, 2, 1, 4, 5];
 /** El número del canal de la Mesa (3 a 8) de la pista `i` (orden de PISTAS) */
 export const canalDePista = (i: number) => 3 + PISTA_DE_CANAL.indexOf(i);
+/**
+ * En una canción de equipo, la pista de cada músico (una voz con dueño: lib/pistas/musicos) tiene su
+ * propia salida en el reproductor, detrás de las seis de la canción, con su canal de la Mesa: la de la voz `v`
+ */
+export const salidaDeMusico = (v: number) => PISTAS.length + v;
 
 export const FRECUENCIA = 44100;
 

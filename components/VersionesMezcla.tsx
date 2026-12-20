@@ -3,7 +3,7 @@
 // Las versiones guardadas de la mezcla, en una hoja de la Mesa: guardar la de ahora con su nombre,
 // volver a ponerla y comparar dos (A/B) con un toque, sin parar la canción (lib/mesa/versiones).
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { VersionMezcla } from "@/lib/mesa/versiones";
 
 export interface MezclasMesa {
@@ -44,6 +44,16 @@ export default function VersionesMezcla({ mezclas, ab, onAB, onCerrar }: { mezcl
   /** La que se va a quitar (pide confirmación) */
   const [quitando, setQuitando] = useState<string | null>(null);
   const hoja = useRef<HTMLDivElement>(null);
+  // Escape cierra esta hoja (antes de que lo oiga el estudio, que se cerraba entero)
+  useEffect(() => {
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopImmediatePropagation();
+      onCerrar();
+    };
+    document.addEventListener("keydown", tecla, true);
+    return () => document.removeEventListener("keydown", tecla, true);
+  }, [onCerrar]);
   const suena = mezclas.queSuena();
   const deId = (id: string | null) => (id ? (mezclas.lista.find((v) => v.id === id) ?? null) : null);
   const A = deId(ab.a);

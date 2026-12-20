@@ -103,6 +103,12 @@ const TIRAS: Caja[] = [
   [1251, 40, 157, 420],
 ];
 
+/**
+ * Las dos teclas de un equipo, entre las ruedas de la sección general y el rótulo MASTER: qué enseñan los
+ * seis canales de la canción, sus pistas o las de los músicos. Se tocan también por debajo (en el móvil la
+ * mesa se ve a menos de la mitad: con solo su dibujo no habría quien les diera).
+ */
+const TECLAS_BANCO: { cancion: Caja; musicos: Caja } = { cancion: [1430, 346, 104, 108], musicos: [1538, 346, 112, 108] };
 /** Las tiras, para taparlas cuando no tienen nada (sin entrada 2, sin canción) */
 const TIRA_2: Caja = [300, 40, 156, 745];
 const TIRAS_PISTAS: Caja = [458, 40, 951, 745];
@@ -272,11 +278,71 @@ function CanalDeLaFoto({ i, k, leer }: { i: number; k: CanalFoto; leer: (donde: 
   );
 }
 
+/** Las teclas CANCIÓN y MÚSICOS: qué enseñan los seis canales de la canción */
+export interface BancosFoto {
+  enMusicos: boolean;
+  pagina: number;
+  paginas: number;
+  hay: number;
+  cambiando: boolean;
+  /** En el móvil van arriba, fuera de la foto (ConsolaMesa): en su sitio las taparían las cámaras de la llamada */
+  fuera: boolean;
+  onCancion: () => void;
+  onMusicos: () => void;
+}
+/** Lo que acaba de mover otro: en qué canal, en la sección general o en el banco que no se ve */
+interface AjenoFoto {
+  donde: number | "general" | "cancion" | "musicos";
+  texto: string;
+  color: string;
+  sale: boolean;
+}
+const teclasBanco = (b: BancosFoto) => [
+  { id: "cancion" as const, texto: "CANCIÓN", on: !b.enMusicos, cuantos: "", etiqueta: "Ver los canales de la canción", alTocar: b.onCancion },
+  {
+    id: "musicos" as const,
+    texto: "MÚSICOS",
+    on: b.enMusicos,
+    cuantos: b.paginas < 2 ? "" : b.enMusicos ? `${b.pagina}/${b.paginas}` : `×${b.paginas}`,
+    etiqueta: `Ver los canales de los músicos del equipo${b.paginas > 1 ? ` (van de seis en seis: ${b.paginas} grupos)` : ""}`,
+    alTocar: b.onMusicos,
+  },
+];
+
+/**
+ * Las dos teclas: en la foto, en su sitio (`cajas`); fuera de ella, en fila y con la inicial de quien
+ * acaba de mover algo en el banco que no se ve (en la foto la pone MesaFoto)
+ */
+export function TeclasBanco({ bancos, cajas, ajenos }: { bancos: BancosFoto; cajas?: { cancion: Caja; musicos: Caja }; ajenos?: AjenoFoto[] }) {
+  return (
+    <div role="group" aria-label="Qué enseñan los canales de la mesa" className="mf-bancos">
+      {teclasBanco(bancos).map((t) => {
+        const a = ajenos?.filter((x) => x.donde === t.id).pop();
+        return (
+          <button key={t.id} type="button" className={`mf-banco${t.on ? " on" : ""}`} style={cajas && enCaja(cajas[t.id])} aria-pressed={t.on} aria-label={t.etiqueta} onClick={t.alTocar}>
+            <span>
+              {t.texto}
+              {t.cuantos && <small>{t.cuantos}</small>}
+            </span>
+            {a && (
+              <b className={`cf-banco-ajeno${a.sale ? " sale" : ""}`} style={{ background: a.color }} aria-hidden="true">
+                {a.texto}
+              </b>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export interface CanalFoto {
   /** «Entrada 1», «Voz»… */
   nombre: string;
   /** Tus pistas: su nombre, escrito en una cinta pegada sobre el rótulo de la foto (VOCALS, DRUMS…) */
   rotulo?: string;
+  /** En un equipo, la pista de un músico: sus iniciales y su color, en la cinta */
+  quien?: { iniciales: string; color: string };
   /** «la entrada 1», «la voz»… */
   titulo: string;
   c: AjustesCanal;
@@ -342,8 +408,10 @@ export function ruedasDe(k: CanalFoto, leer: (texto: string) => void): { color: 
 
 interface Props {
   escala: number;
-  /** Los 8 canales de la foto, en su orden (los 6 de la canción llegan siempre: sin ella, en reposo) */
+  /** Los 8 canales de la foto, en su orden (los 6 de la canción llegan siempre: sin ella, en reposo; con los músicos, null los que sobran) */
   canales: (CanalFoto | null)[];
+  /** En un equipo: las teclas CANCIÓN y MÚSICOS (qué enseñan los seis canales de la canción) */
+  bancos?: BancosFoto;
   sinEntrada2: boolean;
   general: number;
   onGeneral: (v: number) => void;
@@ -356,10 +424,20 @@ interface Props {
   alTocarCanal?: (i: number) => void;
   leer: (donde: string, texto: string) => void;
   /** Quién de la sesión acaba de mover algo (en un proyecto): su inicial sale un momento encima del canal */
-  ajenos?: { donde: number | "general"; texto: string; color: string; sale: boolean }[];
+  ajenos?: AjenoFoto[];
 }
 
-export default function MesaFoto({ escala, canales, sinEntrada2, general, onGeneral, maestros, onMaestros, conCancion, entradas, alTocarCanal, leer, ajenos }: Props) {
+/** Dónde sale la inicial de quien mueve algo: sobre su canal, la sección general o la tecla de su banco */
+function sitioAjeno(donde: number | "general" | "cancion" | "musicos"): { left: number; top: number } {
+  if (donde === "general") return { left: 1534, top: 2 };
+  if (typeof donde === "number") return { left: TIRAS[donde][0] + TIRAS[donde][2] / 2, top: 2 };
+  const [x, y, w] = TECLAS_BANCO[donde];
+  return { left: x + w / 2, top: y - 30 };
+}
+
+export default function MesaFoto({ escala, canales, bancos, sinEntrada2, general, onGeneral, maestros, onMaestros, conCancion, entradas, alTocarCanal, leer, ajenos }: Props) {
+  /** Los músicos a la vista y aún no ha grabado nadie */
+  const sinMusicos = !!bancos?.enMusicos && bancos.hay === 0;
   return (
     <div className="mf-caja" style={{ width: ANCHO_MESA * escala, height: ALTO_MESA * escala }}>
       <div className="mf" style={{ width: ANCHO_MESA, height: ALTO_MESA, transform: `scale(${escala})` }}>
@@ -384,7 +462,7 @@ export default function MesaFoto({ escala, canales, sinEntrada2, general, onGene
         {/* Los seis canales de la canción están siempre (sin canción llegan en reposo): ocultos bajo su
             tapa y sin poder tocarse. Así, al poner la primera canción no hay que montarlos (salían los
             seis de golpe, en un solo fotograma): la tapa se va y ellos entran con un fundido. */}
-        <div className={`mf-pistas${conCancion ? "" : " sin"}`} inert={!conCancion}>
+        <div className={`mf-pistas${conCancion && !sinMusicos ? "" : " sin"}${bancos?.cambiando ? " cambia" : ""}`} inert={!conCancion || sinMusicos}>
           {canales.slice(2).map((k, j) => k && <CanalDeLaFoto key={j} i={j + 2} k={k} leer={leer} />)}
         </div>
 
@@ -394,11 +472,37 @@ export default function MesaFoto({ escala, canales, sinEntrada2, general, onGene
             k?.rotulo ? (
               <span
                 key={`cinta${i}`}
-                className="mf-cinta"
-                style={{ ...enCaja([TIRAS[i][0] + 15, 47, TIRAS[i][2] - 30, 38]), fontSize: k.rotulo.length <= 8 ? 22 : k.rotulo.length <= 12 ? 18 : 15, rotate: `${i % 2 ? 0.9 : -1.3}deg` }}
+                className={`mf-cinta${k.quien ? " de-musico" : ""}`}
+                style={{ ...enCaja([TIRAS[i][0] + 15, 47, TIRAS[i][2] - 30, 38]), fontSize: tamanoCinta(k), rotate: `${i % 2 ? 0.9 : -1.3}deg` }}
                 aria-hidden="true"
               >
-                <span>{k.rotulo}</span>
+                {k.quien && (
+                  <b className="mf-quien" style={{ background: k.quien.color }}>
+                    {k.quien.iniciales}
+                  </b>
+                )}
+                {/* («Marta · Bajo»: el nombre y, debajo, el instrumento) */}
+                {k.quien ? (
+                  <span className="mf-dos">
+                    {k.rotulo.split(" · ").map((x) => (
+                      <span key={x}>{x}</span>
+                    ))}
+                  </span>
+                ) : (
+                  <span>{k.rotulo}</span>
+                )}
+              </span>
+            ) : null,
+          )}
+        {/* Con los músicos: los canales que no son de nadie, con la cinta en blanco y apagados */}
+        {conCancion &&
+          bancos?.enMusicos &&
+          !sinMusicos &&
+          canales.map((k, i) =>
+            i >= 2 && !k ? (
+              <span key={`hueco${i}`} aria-hidden="true">
+                <span className="mf-cinta" style={enCaja([TIRAS[i][0] + 15, 47, TIRAS[i][2] - 30, 38])} />
+                <span className="mf-hueco" style={enCaja([TIRAS[i][0], 40, TIRAS[i][2], 745])} />
               </span>
             ) : null,
           )}
@@ -453,6 +557,8 @@ export default function MesaFoto({ escala, canales, sinEntrada2, general, onGene
           />
         </div>
 
+        {bancos && !bancos.fuera && conCancion && <TeclasBanco bancos={bancos} cajas={TECLAS_BANCO} />}
+
         {alTocarCanal &&
           canales.map((k, i) =>
             k && (i < 2 || conCancion) ? (
@@ -460,11 +566,11 @@ export default function MesaFoto({ escala, canales, sinEntrada2, general, onGene
             ) : null,
           )}
 
-        {ajenos?.map((a) => (
+        {ajenos?.map((a) => bancos?.fuera && (a.donde === "cancion" || a.donde === "musicos") ? null : (
           <span
             key={String(a.donde)}
             className={`mf-ajeno${a.sale ? " sale" : ""}`}
-            style={{ left: a.donde === "general" ? 1534 : TIRAS[a.donde][0] + TIRAS[a.donde][2] / 2, top: 2, "--color": a.color } as CSSProperties}
+            style={{ ...sitioAjeno(a.donde), "--color": a.color } as CSSProperties}
             aria-hidden="true"
           >
             {a.texto}
@@ -480,9 +586,24 @@ export default function MesaFoto({ escala, canales, sinEntrada2, general, onGene
         <div className={`mf-tapado de-pistas${conCancion ? " fuera" : ""}`} style={enCaja(TIRAS_PISTAS)} aria-hidden={conCancion}>
           <p>Aquí van las pistas de la canción: elígela en el selector de canciones de la grabadora</p>
         </div>
+        {conCancion && sinMusicos && (
+          <div className="mf-tapado" style={enCaja(TIRAS_PISTAS)}>
+            <p>Aquí sale un canal para cada músico, en cuanto graba su pista</p>
+          </div>
+        )}
       </div>
     </div>
   );
+}
+
+/** El tamaño de la letra de la cinta, para que quepa el nombre */
+function tamanoCinta(k: CanalFoto) {
+  const texto = k.rotulo ?? "";
+  if (k.quien) {
+    const largo = Math.max(...texto.split(" · ").map((x) => x.length));
+    return largo <= 6 ? 17 : largo <= 8 ? 15 : 13;
+  }
+  return texto.length <= 8 ? 22 : texto.length <= 12 ? 18 : 15;
 }
 
 const enCaja = ([x, y, w, h]: Caja): CSSProperties => ({ left: x, top: y, width: w, height: h });

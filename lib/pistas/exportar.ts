@@ -114,12 +114,14 @@ export async function mezclarCancion(
   alProgreso?: AlProgreso,
   /** Cuánto suena cada voz y a qué lado (como al escucharla: mezclaVoces) */
   voces?: { g: number; p: number }[],
-  /** El canal (el de una pista libre) por el que va cada voz; −1: con las demás tomas */
+  /** El canal (el de una pista libre o, en un equipo, el de cada músico) por el que va cada voz; −1: con las demás tomas */
   canalesVoces?: number[],
   /** Solo un trozo (fotogramas de la canción: un rango, el ciclo, lo elegido); sin él, la canción entera */
   tramo?: { desde: number; hasta: number },
   /** El volumen final (lib/pistas/volumenFinal): sin él, el elegido en este aparato */
   volumen: VolumenFinal = leerVolumenFinal(),
+  /** Los canales de los músicos, detrás de los de las pistas (sus volúmenes van en `ganancias`, en el mismo orden) */
+  musicos: AjustesCanal[] = [],
 ): Promise<Archivo> {
   const pistas = await leerPistasDeCancion(cancion);
   if (!pistas) throw new Error("No se han podido leer las pistas de la canción.");
@@ -142,10 +144,10 @@ export async function mezclarCancion(
     sonidos[PISTAS.length + i] = blob ? await leerWav(blob) : null;
   }
   const mesaGuardada = leerAjustesMesa();
-  const ajustes = leerAjustesPistas(PISTAS.length).map((a) => paraPista(conMaestros(a, mesaGuardada.maestros)));
+  const ajustes = [...leerAjustesPistas(PISTAS.length), ...musicos].map((a) => paraPista(conMaestros(a, mesaGuardada.maestros)));
   const canalDe = (v: number) => {
     const c = canalesVoces?.[v] ?? -1;
-    return c >= 0 && c < PISTAS.length ? c : -1;
+    return c >= 0 && c < ajustes.length ? c : -1;
   };
   // Tus tomas: cada una con su volumen y el de su voz (y, si su voz tiene canal, con el fader de ese canal)
   const tomas = ((await leerTomasDeCancion(cancion.id).catch(() => null))?.suenan ?? [])
@@ -199,7 +201,7 @@ export async function mezclarCancion(
   const ini = tramo ? Math.max(0, Math.min(frames - 1, Math.round(tramo.desde))) : 0;
   const fin = tramo ? Math.max(ini + 1, Math.min(frames, Math.round(tramo.hasta))) : frames;
   const conSonido = (s: number) => (ganancias[s] ?? 0) >= 0.0001 && (clipsDe(s).length > 0 || tomas.some((t) => t.canal === s));
-  const conCola = PISTAS.some((_, s) => conSonido(s) && conEfectos(ajustes[s]) && (ajustes[s].reverb.activo || ajustes[s].delay.activo));
+  const conCola = ajustes.some((_, s) => conSonido(s) && conEfectos(ajustes[s]) && (ajustes[s].reverb.activo || ajustes[s].delay.activo));
   const cola = conCola ? COLA : 0;
   const largo = fin - ini + cola;
 
@@ -212,7 +214,7 @@ export async function mezclarCancion(
     ctx = null;
   }
   // Por su canal solo va lo que tiene efectos; lo demás se suma tal cual
-  const porCanal = PISTAS.map((_, s) => !!ctx && conSonido(s) && conEfectos(ajustes[s]));
+  const porCanal = ajustes.map((_, s) => !!ctx && conSonido(s) && conEfectos(ajustes[s]));
   /** Lo de fuera del trozo, en silencio (con 5 ms de rampa en cada borde: sin golpes). `desde`: dónde empieza `d` en la canción */
   const soloTramo = (d: Float32Array, desde: number) => {
     if (!tramo) return;
@@ -247,7 +249,7 @@ export async function mezclarCancion(
   // Los canales con efectos: su pista y las tomas de su voz, cada cosa desde su sitio
   const fuentes: { canal: number; buffer: AudioBuffer; desde: number }[] = [];
   if (ctx) {
-    for (let s = 0; s < PISTAS.length; s++) {
+    for (let s = 0; s < ajustes.length; s++) {
       if (!porCanal[s]) continue;
       if (clipsDe(s).length) {
         const b = ctx.createBuffer(2, frames, FRECUENCIA);
@@ -293,7 +295,7 @@ export async function mezclarCancion(
       };
       fuente(directo, general, 0);
       const canales: Canal[] = [];
-      for (let s = 0; s < PISTAS.length; s++) {
+      for (let s = 0; s < ajustes.length; s++) {
         if (!porCanal[s]) continue;
         const c = new Canal(ctx, false);
         c.aplicar(ajustes[s]);
@@ -400,22 +402,24 @@ async function conEtiqueta(a: Archivo, c: Cancion): Promise<Archivo> {
   }
 }
 
-/** «sin guitarra», «sin guitarra ni voz», «solo bajo»… para el nombre del archivo. */
-export function describirMezcla(ganancias: number[]): string {
+/** «sin guitarra», «sin guitarra ni voz», «solo bajo»… para el nombre del archivo. `musicos`: las pistas de músicos de un equipo que suenan */
+export function describirMezcla(ganancias: number[], musicos: string[] = []): string {
   const fuera = PISTAS.filter((_, i) => ganancias[i] < 0.0001).map((p) => p.nombre.toLowerCase());
   const dentro = PISTAS.filter((_, i) => ganancias[i] >= 0.0001).map((p) => p.nombre.toLowerCase());
   if (fuera.length === 0) return "mezcla";
-  if (dentro.length === 0) return "silencio";
+  // (como mucho dos nombres: con más, «los músicos»)
+  const suenan = [...dentro, ...(musicos.length > 2 ? ["los músicos"] : musicos)];
+  if (suenan.length === 0) return "silencio";
   const lista = (xs: string[], y: string) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} ${y} ${xs[xs.length - 1]}`);
-  if (dentro.length <= 2) return `solo ${lista(dentro, "y")}`;
+  if (dentro.length <= 2) return `solo ${lista(suenan, "y")}`;
   return `sin ${lista(fuera, "ni")}`;
 }
 
-export function nombreArchivo(cancion: Cancion, ganancias: number[], formato: Formato = "wav", tramo?: { desde: number; hasta: number } | null): string {
+export function nombreArchivo(cancion: Cancion, ganancias: number[], formato: Formato = "wav", tramo?: { desde: number; hasta: number } | null, musicos?: string[]): string {
   const limpio = cancion.nombre.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Canción";
   // (un trozo: «de 0m12s a 0m45s», sin dos puntos, que Windows no deja en un nombre)
   const mmss = (x: number) => `${Math.floor(x / 60)}m${String(Math.floor(x % 60)).padStart(2, "0")}s`;
-  return `${limpio} (${describirMezcla(ganancias)}${tramo ? `, de ${mmss(tramo.desde)} a ${mmss(tramo.hasta)}` : ""}).${formato}`;
+  return `${limpio} (${describirMezcla(ganancias, musicos)}${tramo ? `, de ${mmss(tramo.desde)} a ${mmss(tramo.hasta)}` : ""}).${formato}`;
 }
 
 export type ResultadoGuardar = "compartido" | "descargado" | "cancelado";

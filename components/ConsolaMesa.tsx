@@ -13,7 +13,7 @@ import { esEspacioParaTocar } from "@/lib/espacio";
 import type { VistaSala } from "./SalaProyecto";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from "react";
 import EfectosMesa, { efectosActivos } from "./EfectosMesa";
-import MesaFoto, { ANCHO_MESA, BISEL_MESA, ZONA_MESA, type CanalFoto } from "./MesaFoto";
+import MesaFoto, { ANCHO_MESA, BISEL_MESA, TeclasBanco, ZONA_MESA, type CanalFoto } from "./MesaFoto";
 import CanalGrande from "./CanalGrande";
 import AyudaMesa from "./AyudaMesa";
 import GrabadoraMesa, { ALTO_CINTA, anguloVu, VU_REPOSO, VUS, ZONA_CINTA, ZONA_SELECTOR } from "./GrabadoraMesa";
@@ -167,6 +167,10 @@ export interface PistasMesa {
   /** Ecualizador, efectos y panorama de una pista */
   aplicar: (i: number, a: AjustesCanal) => void;
   volumenGeneral: (v: number) => void;
+  /** En una canción de equipo: la pista de cada músico, con su propio canal (la Mesa las enseña con la tecla MÚSICOS) */
+  musicos?: CanalDeMusico[];
+  /** Se han movido REV o DELAY MASTER (ya guardados): también tocan los canales de los músicos */
+  alMoverMaestros?: () => void;
   /**
    * Has movido los efectos de un canal de la canción (`i`, en el orden de PISTAS) o la sección general:
    * en un proyecto, sale para los demás y se guarda en él (lib/mesa/compartida)
@@ -186,7 +190,24 @@ export interface PistasMesa {
   letra?: import("@/lib/pistas/letra").LineaLetra[];
 }
 
-type Abierta = { tipo: "entrada" | "pista"; i: number };
+/** El canal de la pista de un músico de un equipo (lib/pistas/musicos) */
+export interface CanalDeMusico {
+  /** claveMusico: de quién es y con qué instrumento */
+  clave: string;
+  /** «Marta · Bajo» */
+  nombre: string;
+  quien: { iniciales: string; color: string };
+  /** Su salida en el reproductor (para su luz, su aguja y su compresor) */
+  salida: number;
+  /** Sus efectos, con su volumen (multiplicador) y su silencio */
+  c: AjustesCanal;
+  solo: boolean;
+  onCanal: (f: (c: AjustesCanal) => AjustesCanal) => void;
+  onSilencio: () => void;
+  onSolo: () => void;
+}
+
+type Abierta = { tipo: "entrada" | "pista"; i: number } | { tipo: "musico"; clave: string };
 
 /**
  * La grabadora sobre la mesa como una sola pieza, en píxeles de la foto de la mesa: la madera de
@@ -195,6 +216,8 @@ type Abierta = { tipo: "entrada" | "pista"; i: number };
  * sobre ella (tapa sus esquinas redondeadas de abajo): sin hueco.
  */
 const K_CINTA = 1641 / 1993;
+/** Los canales de la mesa que enseñan la canción o, en un equipo, a sus músicos (VOCALS a OTHER) */
+const CANALES_BANCO = 6;
 const PIEZA = (() => {
   const altoCinta = ALTO_CINTA * K_CINTA;
   const yMesa = altoCinta - 9;
@@ -499,7 +522,7 @@ export default function ConsolaMesa({
   // «Solo» de las entradas (el de las pistas es el del reproductor). No se guarda: es para oír algo un momento.
   const [soloEntradas, setSoloEntradas] = useState<[boolean, boolean]>([false, false]);
   const soloEnEntradas = soloEntradas[0] || soloEntradas[1];
-  const algunSolo = soloEnEntradas || (pistas?.solo.some(Boolean) ?? false);
+  const algunSolo = soloEnEntradas || (pistas?.solo.some(Boolean) ?? false) || (pistas?.musicos?.some((m) => m.solo) ?? false);
   const [lectura, setLectura] = useState<{
     donde: string;
     texto: string;
@@ -512,6 +535,27 @@ export default function ConsolaMesa({
   const ajustesPistas = pistasCambiadas ?? (hidratado ? leerAjustesPistas(n) : Array.from({ length: n }, () => AJUSTES_PISTA));
   const encendida = estado === "encendida";
   const conPistas = n > 0;
+  // Los seis canales de la canción enseñan sus pistas (banco 0) o, en un equipo, las de sus músicos (de
+  // seis en seis: bancos 1, 2…). Solo cambia lo que se ve: suena siempre todo
+  const musicos = pistas?.musicos;
+  const [bancoElegido, setBanco] = useState(0);
+  const paginas = musicos ? Math.max(1, Math.ceil(musicos.length / CANALES_BANCO)) : 0;
+  const banco = Math.min(bancoElegido, paginas);
+  const enBanco = banco > 0 && musicos ? musicos.slice((banco - 1) * CANALES_BANCO, banco * CANALES_BANCO) : null;
+  /** Las salidas del reproductor que se ven ahora, por orden de canal (para las agujas y las luces) */
+  const salidasVistas = enBanco ? enBanco.map((m) => m.salida).join(",") : PISTA_DE_CANAL.join(",");
+  // (los faders y las ruedas van solos a su sitio, como en una mesa motorizada)
+  const [cambiandoBanco, setCambiandoBanco] = useState(false);
+  useEffect(() => {
+    if (!cambiandoBanco) return;
+    const t = setTimeout(() => setCambiandoBanco(false), 360);
+    return () => clearTimeout(t);
+  }, [cambiandoBanco, banco]);
+  const verBanco = (b: number) => {
+    if (b === banco) return;
+    setCambiandoBanco(true);
+    setBanco(b);
+  };
 
   useEffect(() => {
     ultimasPistas.current = pistas;
@@ -564,7 +608,10 @@ export default function ConsolaMesa({
     if (deTodos) pistas?.alCambiarMesa?.("general");
     if (!pistas) return;
     pistas.volumenGeneral(generalCancion(nuevo));
-    if (reverbODelay) ajustesPistas.forEach((c, i) => pistas.aplicar(i, conMaestros(c, nuevo.maestros)));
+    if (reverbODelay) {
+      ajustesPistas.forEach((c, i) => pistas.aplicar(i, conMaestros(c, nuevo.maestros)));
+      pistas.alMoverMaestros?.();
+    }
   };
   // La vista de pistas también cambia los efectos de las pistas y el volumen general (con la Mesa
   // debajo): al avisar, se vuelven a leer de lo guardado y las entradas se ponen al día
@@ -1730,7 +1777,9 @@ export default function ConsolaMesa({
     if (!medida || (!encendida && !conPistas)) return;
     // Las luces de nivel de la mesa (en la ranura de cada fader); ninguna si la mesa no está a la vista
     const luz = (id: string) => (sinLuces ? null : ((vista === "canal" ? enCanal : abajo).current?.querySelector<HTMLSpanElement>(`[data-medidor="${id}"]`) ?? null));
-    const luces = Array.from({ length: 8 }, (_, i) => luz(String(i)));
+    const vistas = salidasVistas.split(",").map(Number);
+    const luces = [luz("0"), luz("1")];
+    const lucesPistas = vistas.map((s) => luz(String(2 + s)));
     const general = luz("general");
     // Las agujas de los VU de la grabadora, con su inercia (suben deprisa y bajan despacio); ninguna
     // si no están a la vista
@@ -1770,11 +1819,11 @@ export default function ConsolaMesa({
       const p = ultimasPistas.current?.niveles();
       pintar(luces[0], e?.canales[0] ?? 0);
       pintar(luces[1], e?.canales[1] ?? 0);
-      p?.pistas.forEach((v, i) => pintar(luces[2 + i], v));
+      vistas.forEach((s, k) => pintar(lucesPistas[k], p?.pistas[s] ?? 0));
       pintar(general, Math.max(e?.general ?? 0, p?.general ?? 0));
       aguja(0, e?.canales[0] ?? 0, pasos);
       aguja(1, e?.canales[1] ?? 0, pasos);
-      PISTA_DE_CANAL.forEach((j, k) => aguja(2 + k, p?.pistas[j] ?? 0, pasos));
+      for (let k = 0; k < CANALES_BANCO; k++) aguja(2 + k, p?.pistas[vistas[k] ?? -1] ?? 0, pasos);
       aguja(8, Math.max(e?.izq ?? 0, p?.izq ?? 0), pasos);
       aguja(9, Math.max(e?.der ?? 0, p?.der ?? 0), pasos);
     };
@@ -1784,13 +1833,13 @@ export default function ConsolaMesa({
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", volver);
-      [...luces, general].forEach((el) => el?.style.setProperty("--nivel", "0%"));
+      [...luces, ...lucesPistas, general].forEach((el) => el?.style.setProperty("--nivel", "0%"));
       agujas.forEach((el, i) => el?.setAttribute("transform", `rotate(${VU_REPOSO} ${VUS[i].eje[0]} ${VUS[i].eje[1]})`));
     };
     // «medida»: en el ordenador la vista es la misma antes y después de medir, y sin esto las agujas
     // y las luces se buscaban cuando aún no estaban pintadas y ya no se movían (fallo desde la v109,
     // al entrar en la Mesa con la canción ya puesta)
-  }, [encendida, conPistas, vista, sinLuces, sinAgujas, medida]);
+  }, [encendida, conPistas, vista, sinLuces, sinAgujas, medida, salidasVistas]);
 
   // Escape: en una parte en grande, vuelve a las dos (antes de que lo oiga el estudio)
   useEffect(() => {
@@ -1859,7 +1908,8 @@ export default function ConsolaMesa({
                       ? null
                       : "Toca INPUT 1 para encender las entradas · REC graba lo que tocas";
 
-  const tituloHoja = abierta ? (abierta.tipo === "entrada" ? `la entrada ${abierta.i + 1}` : (pistas?.conArticulo[abierta.i] ?? "")) : "";
+  const musicoAbierto = abierta?.tipo === "musico" ? (musicos?.find((m) => m.clave === abierta.clave) ?? null) : null;
+  const tituloHoja = !abierta ? "" : abierta.tipo === "entrada" ? `la entrada ${abierta.i + 1}` : abierta.tipo === "musico" ? `«${musicoAbierto?.nombre ?? ""}»` : (pistas?.conArticulo[abierta.i] ?? "");
 
   const entrada = (i: 0 | 1): CanalFoto => {
     const c = ajustes.canales[i];
@@ -1920,6 +1970,33 @@ export default function ConsolaMesa({
     };
   };
 
+  /** La pista de un músico, en uno de los seis canales */
+  const deMusico = (m: CanalDeMusico): CanalFoto => ({
+    nombre: m.nombre,
+    rotulo: m.nombre,
+    quien: m.quien,
+    titulo: `«${m.nombre}»`,
+    c: m.c,
+    ganancia: { min: -12, max: 12 },
+    volumen: m.c.volumen,
+    silencio: m.c.silencio,
+    solo: m.solo,
+    nFx: efectosActivos(m.c, true),
+    onCanal: m.onCanal,
+    onVolumen: (volumen) => m.onCanal((x) => ({ ...x, volumen })),
+    onSilencio: m.onSilencio,
+    onSolo: m.onSolo,
+    onEfectos: () => setAbierta({ tipo: "musico", clave: m.clave }),
+    medidor: 2 + m.salida,
+  });
+  /** Dónde se ve lo que acaba de mover otro: en su canal o, si es del otro banco, en la tecla de ese banco */
+  const dondeAjeno = (d: Ajeno["donde"]) => {
+    if (typeof d === "number") return d >= 2 && banco > 0 ? ("cancion" as const) : d;
+    if (d === "general") return d;
+    const k = enBanco?.findIndex((m) => `m:${m.clave}` === d) ?? -1;
+    return k >= 0 ? 2 + k : ("musicos" as const);
+  };
+
   // (al cambiar de canción, la comparación A/B empieza de cero)
   const ab: ParAB = pistas && parAB.cancion === pistas.id ? parAB : { a: null, b: null };
   const propsCinta = {
@@ -1960,7 +2037,37 @@ export default function ConsolaMesa({
     },
   };
   const propsMesa = {
-    canales: [entrada(0), entrada(1), ...PISTA_DE_CANAL.map(pista)],
+    canales: [
+      entrada(0),
+      entrada(1),
+      ...(enBanco
+        ? Array.from({ length: CANALES_BANCO }, (_, k) => {
+            const m = enBanco[k];
+            return m ? deMusico(m) : null;
+          })
+        : PISTA_DE_CANAL.map(pista)),
+    ],
+    bancos: musicos
+      ? {
+          enMusicos: banco > 0,
+          pagina: banco,
+          paginas,
+          hay: musicos.length,
+          cambiando: cambiandoBanco,
+          fuera: partido,
+          onCancion: () => {
+            verBanco(0);
+            // (en el móvil, el aviso taparía las propias teclas)
+            if (!partido) leer("Mesa", "Los canales de la canción");
+          },
+          // (otra vez: los seis siguientes, si hay más)
+          onMusicos: () => {
+            const b = banco === 0 ? 1 : (banco % paginas) + 1;
+            verBanco(b);
+            if (!partido) leer("Mesa", paginas > 1 ? `Los músicos · ${b} de ${paginas}` : "Los canales de los músicos");
+          },
+        }
+      : undefined,
     sinEntrada2: encendida && entradas < 2,
     general: ajustes.general,
     onGeneral: (general: number) => cambiarGeneral({ ...ajustes, general }),
@@ -1969,14 +2076,25 @@ export default function ConsolaMesa({
     conCancion: conPistas,
     entradas: { encendidas: encendida, ocupadas: estado === "abriendo", onPulsar: () => void encender() },
     leer,
-    ajenos,
+    ajenos: ajenos.map((a) => ({ ...a, donde: dondeAjeno(a.donde) })),
   };
-  // El canal de al lado (saltando los de la canción si no hay canción: están en reposo, tapados)
+  // El canal de al lado (saltando los de la canción si no hay canción: están en reposo, tapados). Tras el
+  // último de la canción, en un equipo, siguen los de los músicos
   const hayCanal = (i: number) => i < 2 || conPistas;
+  const sitios = [
+    ...[0, 1].map((i) => ({ i, banco: 0 })),
+    ...(conPistas ? PISTA_DE_CANAL.map((_, k) => ({ i: 2 + k, banco: 0 })) : []),
+    ...(musicos ?? []).map((_, k) => ({ i: 2 + (k % CANALES_BANCO), banco: 1 + Math.floor(k / CANALES_BANCO) })),
+  ];
   const vecino = (paso: 1 | -1) => {
     if (canalAbierto === null) return null;
-    for (let i = canalAbierto + paso; i >= 0 && i < 8; i += paso) if (hayCanal(i)) return () => setCanalAbierto(i);
-    return null;
+    const aqui = sitios.findIndex((s) => s.i === canalAbierto && (s.i < 2 || s.banco === banco));
+    const s = aqui < 0 ? undefined : sitios[aqui + paso];
+    if (!s) return null;
+    return () => {
+      setCanalAbierto(s.i);
+      if (s.i >= 2) setBanco(s.banco);
+    };
   };
   // …y antes que nada, «atrás» cierra la hoja que haya abierta (las que están midiendo no se cierran)
   const hayHoja =
@@ -2077,7 +2195,7 @@ export default function ConsolaMesa({
       {vista === "canal" && canalAbierto !== null && hayCanal(canalAbierto) && propsMesa.canales[canalAbierto] && (
         <div className="cf-grande" ref={enCanal} {...gestos}>
           <CanalGrande
-            key={canalAbierto}
+            key={`${canalAbierto < 2 ? 0 : banco}:${canalAbierto}`}
             canal={propsMesa.canales[canalAbierto]}
             indice={canalAbierto}
             anterior={vecino(-1)}
@@ -2112,6 +2230,12 @@ export default function ConsolaMesa({
             <path d="M19 12H6M11 6l-6 6 6 6" />
           </svg>
         </button>
+      )}
+      {/* En el móvil, las teclas de los canales de la canción o de los músicos (en la foto las taparían las cámaras) */}
+      {vista === "mesa" && conPistas && propsMesa.bancos && (
+        <div className="cf-bancos">
+          <TeclasBanco bancos={propsMesa.bancos} ajenos={propsMesa.ajenos} />
+        </div>
       )}
       {camara && (
         <p className={`cf-ayuda-volver${verComoVolver && vista !== "las-dos" ? " visible" : ""}`} aria-hidden={!verComoVolver}>
@@ -2419,7 +2543,7 @@ export default function ConsolaMesa({
               )}
               <p className="toma-ayuda">
                 En un equipo, cada uno graba en sus pistas, con su nombre y su instrumento, desde su aparato y su interfaz: lo tuyo nunca se mezcla con lo de los demás. Cada pista tiene sus
-                tomas, sus carpetas y su «Lo mejor», y la ven y la oyen todos.
+                tomas, sus carpetas y su «Lo mejor», y la ven y la oyen todos. En la mesa, la tecla MÚSICOS enseña el canal de cada pista: su volumen y sus efectos.
               </p>
             </div>
           </div>
@@ -2457,7 +2581,8 @@ export default function ConsolaMesa({
                     </strong>
                     <span>
                       {n === 0 ? "Sin tomas" : n === 1 ? "1 toma" : `${n} tomas`}
-                      {(pistas.tomas.canales[i] ?? -1) >= 0 ? ` · canal ${canalDePista(pistas.tomas.canales[i])}` : ""}
+                      {/* (la de un músico de un equipo tiene el suyo, con la tecla MÚSICOS) */}
+                      {(pistas.tomas.canales[i] ?? -1) >= PISTAS.length ? " · su canal, en MÚSICOS" : (pistas.tomas.canales[i] ?? -1) >= 0 ? ` · canal ${canalDePista(pistas.tomas.canales[i])}` : ""}
                       {i === pistas.tomas.vozRec ? " · REC graba aquí" : ""}
                     </span>
                   </button>
@@ -2715,6 +2840,8 @@ export default function ConsolaMesa({
               )}
               {abierta.tipo === "entrada" ? (
                 <EfectosMesa canal={ajustes.canales[abierta.i]} onCambio={(f) => cambiarEntrada(abierta.i, f)} reduccion={reduccionEntrada(abierta.i)} />
+              ) : abierta.tipo === "musico" ? (
+                musicoAbierto && <EfectosMesa canal={musicoAbierto.c} onCambio={musicoAbierto.onCanal} sinPuerta reduccion={reduccionPista(musicoAbierto.salida)} />
               ) : (
                 <EfectosMesa canal={ajustesPistas[abierta.i]} onCambio={(f) => cambiarPista(abierta.i, f)} sinPuerta reduccion={reduccionPista(abierta.i)} />
               )}

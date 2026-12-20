@@ -235,6 +235,15 @@ export interface MezclaVista {
   niveles: () => { pistas: number[]; general: number; izq: number; der: number } | null;
   reducciones: () => number[];
   espectro: (i: number) => AnalyserNode | null;
+  /** En un equipo: el canal propio de la pista de un músico (la voz `v`), con su volumen (multiplicador) dentro; null: no es de nadie */
+  deMusico: (v: number) => {
+    ajustes: AjustesCanal;
+    onAjustes: (f: (a: AjustesCanal) => AjustesCanal) => void;
+    silencio: boolean;
+    onSilencio: () => void;
+    solo: boolean;
+    onSolo: () => void;
+  } | null;
 }
 
 type SelCanal = { k: "pista"; id: string } | { k: "voz"; v: number };
@@ -1425,24 +1434,28 @@ export default function VistaPistas({
   if (selInsp) {
     const ci = selInsp.k === "pista" ? PISTAS.findIndex((p) => p.id === selInsp.id) : (canalesVoces[selInsp.v] ?? -1);
     const v = selInsp.k === "voz" ? selInsp.v : -1;
+    /** La pista de un músico de un equipo: su canal es suyo (no el de una pista libre de la canción) */
+    const mu = v >= 0 ? mezcla.deMusico(v) : null;
     const nombreCanal = selInsp.k === "pista" ? (pistas.find((p) => p.id === selInsp.id)?.nombre ?? "") : nombreVoz(v);
     canalInsp = {
       nombre: nombreCanal,
       color: selInsp.k === "pista" ? COLOR_TIPO[tipoDePista(selInsp.id, nombreCanal)] : colorVoz(v),
-      ajustes: ci >= 0 ? (canales[ci] ?? null) : null,
+      ajustes: mu ? mu.ajustes : ci >= 0 ? (canales[ci] ?? null) : null,
       onAjustes: (f) => {
+        if (mu) return mu.onAjustes(f);
         if (ci < 0 || !canales[ci]) return;
         const a = f(canales[ci]);
         setCanales((cs) => cs.map((x, j) => (j === ci ? a : x)));
         mezcla.onAjustes(ci, a);
       },
-      volumen: ci >= 0 ? (mezcla.volumen[ci] ?? 1) ** 2 : (voces[v]?.volumen ?? 1),
-      onVolumen: (x) => (ci >= 0 ? mezcla.onVolumen(ci, Math.sqrt(x)) : onVoz(v, { volumen: Math.min(1.5, x) })),
-      silencio: ci >= 0 ? !!mezcla.silencio[ci] : !!voces[v]?.silencio,
-      onSilencio: () => (ci >= 0 ? mezcla.onSilencio(ci) : onVoz(v, { silencio: !voces[v]?.silencio })),
-      solo: ci >= 0 ? !!mezcla.solo[ci] : false,
+      volumen: mu ? mu.ajustes.volumen : ci >= 0 ? (mezcla.volumen[ci] ?? 1) ** 2 : (voces[v]?.volumen ?? 1),
+      onVolumen: (x) => (mu ? mu.onAjustes((a) => ({ ...a, volumen: x })) : ci >= 0 ? mezcla.onVolumen(ci, Math.sqrt(x)) : onVoz(v, { volumen: Math.min(1.5, x) })),
+      silencio: mu ? mu.silencio : ci >= 0 ? !!mezcla.silencio[ci] : !!voces[v]?.silencio,
+      onSilencio: () => (mu ? mu.onSilencio() : ci >= 0 ? mezcla.onSilencio(ci) : onVoz(v, { silencio: !voces[v]?.silencio })),
+      solo: mu ? mu.solo : ci >= 0 ? !!mezcla.solo[ci] : false,
       onSolo: () => {
-        if (ci >= 0) mezcla.onSolo(ci);
+        if (mu) mu.onSolo();
+        else if (ci >= 0) mezcla.onSolo(ci);
         else setNota("Esta voz no tiene canal propio: su solo no se puede poner aquí.");
       },
       nivel: () => (ci >= 0 ? (mezcla.niveles()?.pistas[ci] ?? 0) : 0),
@@ -5708,7 +5721,9 @@ export default function VistaPistas({
               <output>{ladoDe(voces[vozSel].pan)}</output>
             </label>
             <p className="vp-ayuda">
-              {(canalesVoces[vozSel] ?? -1) >= 0
+              {mezcla.deMusico(vozSel)
+                ? "En la Mesa tiene su propio canal (tecla MÚSICOS): ahí están su fader, su PAN y sus efectos (COMP, REV, DELAY…). "
+                : (canalesVoces[vozSel] ?? -1) >= 0
                 ? `En la Mesa va por el canal ${canalDePista(canalesVoces[vozSel])}, con su nombre escrito encima: ahí tiene su fader, su PAN y sus efectos (COMP, REV, DELAY…). `
                 : "En la Mesa va junto a las demás tomas (no quedan canales libres). "}
               Grabar en una voz no calla a las demás: suenan juntas, como un coro.

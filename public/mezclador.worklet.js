@@ -169,6 +169,9 @@ class MezcladorPistas extends AudioWorkletProcessor {
     this.voces = UNA_POR_VOZ.map(() => ({ l: 1, r: 1, lObjetivo: 1, rObjetivo: 1 }));
     // El canal (la salida de una pista libre) por el que va cada voz, con sus efectos; −1: con las demás tomas
     this.canalVoz = UNA_POR_VOZ.map(() => -1);
+    // Las salidas en las que puede sonar algo. En una canción de equipo hay una por cada pista de músico
+    // posible: las que no usa nadie no se calculan (ponerVivas)
+    this.viva = Array.from({ length: NS }, () => true);
     this.segFifo = new Float32Array(FIFO); // el segundo de la canción de cada muestra que sale
     this.click = { activo: false, golpes: new Float64Array(0), uno: 0, compas: 4 };
     this.golpe = null; // cuántos golpes de la lista han pasado ya
@@ -189,8 +192,8 @@ class MezcladorPistas extends AudioWorkletProcessor {
     this.baseUnidas = 0;
     this.paso = 1; // frames de la fuente por muestra de salida
     this.tocando = false;
-    this.g = new Float32Array(8);
-    this.gObjetivo = new Float32Array(8);
+    this.g = new Float32Array(NS);
+    this.gObjetivo = new Float32Array(NS);
     this.velocidad = 1;
     this.r = 1; // tono: lo que se lee de la fuente por cada muestra de salida
     this.bucle = null; // { a, b } en muestras de salida
@@ -214,6 +217,16 @@ class MezcladorPistas extends AudioWorkletProcessor {
     this.region = new Float32Array(2 * DELTA + HS + 2 * DEC);
     this.bloques = 0;
     this.port.onmessage = (e) => this.mensaje(e.data);
+  }
+
+  /** Qué salidas hay que calcular: las de las pistas, la de las tomas y las de las voces que van por la suya */
+  ponerVivas() {
+    for (let s = 0; s < this.ns; s++) {
+      const si = s < this.pistas.length || s === this.salidaTomas || this.canalVoz.indexOf(s) >= 0;
+      // (la que deja de usarse, a cero: si vuelve, no repite lo último que sonó)
+      if (!si && this.viva[s]) for (const b of [this.fL[s], this.fR[s], this.colaL[s], this.colaR[s], this.trozoL[s], this.trozoR[s]]) b.fill(0);
+      this.viva[s] = si;
+    }
   }
 
   total() {
@@ -245,6 +258,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
         this.paso = m.frecuencia / sampleRate;
         this.tocando = false;
         this.bucle = null;
+        this.ponerVivas();
         this.reiniciar(0);
         this.avisar();
         break;
@@ -262,11 +276,12 @@ class MezcladorPistas extends AudioWorkletProcessor {
         });
         break;
       case "canales-voces":
-        // Cada voz por el canal de una pista libre (−1: junto a las demás tomas)
+        // Cada voz por el canal de una pista libre o, la de un músico de un equipo, por el suyo (−1: junto a las demás tomas)
         for (let v = 0; v < VOCES; v++) {
           const c = (m.lista || [])[v];
           this.canalVoz[v] = typeof c === "number" && c >= 0 && c < this.ns && c !== this.salidaTomas ? c | 0 : -1;
         }
+        this.ponerVivas();
         break;
       case "toma": {
         // Una más (o la misma, cambiada)
@@ -428,8 +443,10 @@ class MezcladorPistas extends AudioWorkletProcessor {
         this.avisar();
         break;
       case "ganancias":
-        for (let i = 0; i < m.valores.length; i++) this.gObjetivo[i] = m.valores[i];
-        if (m.inmediato) for (let i = 0; i < m.valores.length; i++) this.g[i] = m.valores[i];
+        for (let i = 0; i < m.valores.length && i < this.g.length; i++) {
+          this.gObjetivo[i] = m.valores[i];
+          if (m.inmediato) this.g[i] = m.valores[i];
+        }
         break;
       case "velocidad":
         this.velocidad = Math.max(0.5, Math.min(1.25, m.valor));
@@ -519,6 +536,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
       if (a) this.llenarAuto(a, n0, cuantos, this.envVoz[v]);
     }
     for (let s = 0; s < this.ns; s++) {
+      if (!this.viva[s]) continue;
       const TL = this.trozoL[s];
       const TR = this.trozoR[s];
       if (s === this.salidaTomas) {
@@ -809,7 +827,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
   }
 
   generar() {
-    for (let s = 0; s < 8; s++) this.g[s] += (this.gObjetivo[s] - this.g[s]) * 0.6;
+    for (let s = 0; s < this.ns; s++) this.g[s] += (this.gObjetivo[s] - this.g[s]) * 0.6;
     for (let j = 0; j < this.tomas.length; j++) this.tomas[j].g += (this.tomas[j].gObjetivo - this.tomas[j].g) * 0.6;
     for (const vz of this.voces) {
       vz.l += (vz.lObjetivo - vz.l) * 0.6;
@@ -838,6 +856,7 @@ class MezcladorPistas extends AudioWorkletProcessor {
     // El segundo de la canción de cada muestra de este trozo (para el click)
     for (let i = 0, w = w0; i < HS; i++, w = (w + 1) & MASCARA) this.segFifo[w] = (this.analisis + i * this.velocidad) / sampleRate;
     for (let s = 0; s < this.ns; s++) {
+      if (!this.viva[s]) continue;
       const fL = this.fL[s];
       const fR = this.fR[s];
       const cL = this.colaL[s];
@@ -886,8 +905,11 @@ class MezcladorPistas extends AudioWorkletProcessor {
     while (this.fHay < n && this.tocando) this.generar();
     const cuantos = Math.min(n, this.fHay);
     // Sin recortar: lo que pase de 1 lo frena el limitador del final, ya mezclado
+    // (las salidas sin nada llegan ya en silencio)
     for (let s = 0; s < this.ns && s < salidas.length; s++) {
+      if (!this.viva[s]) continue;
       const L = salidas[s][0];
+      if (!L) continue;
       const R = salidas[s][1] || L;
       const fL = this.fL[s];
       const fR = this.fR[s];

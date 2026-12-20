@@ -9,7 +9,7 @@ import Navegacion from "./Navegacion";
 import Abriendo, { bajarCuandoPuedas } from "./Abriendo";
 import { EditorCaratula, FundaCaratula, rehacerConNombre } from "./Caratula";
 import Escenario from "./Escenario";
-import type { PistasMesa } from "./ConsolaMesa";
+import type { CanalDeMusico, PistasMesa } from "./ConsolaMesa";
 import type { MezclasMesa } from "./VersionesMezcla";
 import { useHorizontal } from "@/lib/horizontal";
 import {
@@ -59,6 +59,7 @@ import {
   PISTA_DE_CANAL,
   PISTAS,
   pistaVacia,
+  salidaDeMusico,
   vozDe,
   type InstrumentoPista,
   type MusicoToma,
@@ -72,7 +73,7 @@ import {
 import { tomaA, type Toma } from "@/lib/mesa/toma";
 import { ondaDe, ondasDe, type Ondas } from "@/lib/pistas/onda";
 import type { DatosNotas } from "./EditorNotas";
-import { conMaestros, EVENTO_AJUSTES, generalCancion, guardarAjustesMesa, guardarAjustesPistas, leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
+import { AJUSTES_PISTA, conMaestros, EVENTO_AJUSTES, generalCancion, guardarAjustesMesa, guardarAjustesPistas, leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 import { IconoMarca } from "./TransporteMesa";
 import { leerPistasDeCancion, pulsoDeCancion } from "@/lib/pistas/cargar";
 import { guardarPartitura, leerPartitura } from "@/lib/pistas/partiturasGuardadas";
@@ -104,7 +105,21 @@ import { leerFormato, useFormato, type Formato } from "@/lib/pistas/formato";
 import { mantenerPantalla, type BloqueoPantalla } from "@/lib/pantalla";
 import { colorDe, horaComun, iniciales, useSala, type Compartido, type Mensaje, type Sala } from "@/lib/proyectos/sala";
 import { useEdicion, type AplicarEdicion, type CambiosAjenos } from "@/lib/proyectos/useEdicion";
-import { avisarAjeno, mezclaMesaAhora, ponerCanalMesa, ponerGeneralMesa, ponerMezclaMesa, sanearCanal, sanearGeneral, sanearMezcla } from "@/lib/mesa/compartida";
+import {
+  avisarAjeno,
+  claveMusicoValida,
+  mezclaMesaAhora,
+  mismaMezcla,
+  ponerCanalMesa,
+  ponerGeneralMesa,
+  ponerMezclaMesa,
+  sanearCanal,
+  sanearGeneral,
+  sanearMezcla,
+  sanearMusico,
+  type MezclaMesa,
+  type MusicosMesa,
+} from "@/lib/mesa/compartida";
 import { guardarVersionesLocales, huellaMezcla, leerVersionesLocales, MAX_VERSIONES, nombreLibre, nuevaVersion, type VersionMezcla } from "@/lib/mesa/versiones";
 import SalaProyecto, { type VistaSala } from "./SalaProyecto";
 import Llamada, { type VistaLlamada } from "./Llamada";
@@ -146,6 +161,7 @@ const compartidoDe = (a: Compartido): Compartido => ({
   volumen: a.volumen,
   silencio: a.silencio,
   solo: a.solo,
+  soloMusicos: Array.isArray(a.soloMusicos) ? a.soloMusicos.filter(claveMusicoValida).slice(0, MAX_VOCES) : [],
   velocidad: a.velocidad,
   tono: a.tono,
   desde: a.desde,
@@ -162,7 +178,7 @@ function queHaCambiado(antes: Compartido, ahora: Compartido): string | null {
     if (antes.repetir && !ahora.repetir) return "ha quitado el trozo que se repetía";
     return "está marcando un trozo";
   }
-  if (JSON.stringify([antes.volumen, antes.silencio, antes.solo]) !== JSON.stringify([ahora.volumen, ahora.silencio, ahora.solo])) return "ha cambiado la mezcla";
+  if (JSON.stringify([antes.volumen, antes.silencio, antes.solo, antes.soloMusicos]) !== JSON.stringify([ahora.volumen, ahora.silencio, ahora.solo, ahora.soloMusicos])) return "ha cambiado la mezcla";
   return null;
 }
 
@@ -298,6 +314,13 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const [volumen, setVolumen] = useState<number[]>(() => inicial.volumen);
   const [silencio, setSilencio] = useState<boolean[]>(() => inicial.silencio);
   const [solo, setSolo] = useState<boolean[]>(() => PISTAS.map(() => false));
+  // En una canción de equipo, la pista de cada músico tiene su propio canal en la Mesa (por su clave:
+  // claveMusico): su volumen, su silencio y sus efectos. `deAntes`: la mezcla del proyecto, si es de antes
+  // de que lo tuvieran (entonces iban por los canales libres de la canción: siguen sonando como allí)
+  const conMusicos = !!cancion.proyecto;
+  const [musicos, setMusicos] = useState<MusicosMesa>(inicial.musicos);
+  const [deAntes, setDeAntes] = useState<MezclaMesa | null>(null);
+  const [soloMusicos, setSoloMusicos] = useState<string[]>([]);
   const [velocidad, setVelocidad] = useState(inicial.velocidad);
   const [tono, setTono] = useState(inicial.tono);
   const [marcas, setMarcas] = useState<Marca[]>(inicial.marcas);
@@ -422,6 +445,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setVolumen(a.volumen);
     setSilencio(a.silencio);
     setSolo(PISTAS.map(() => false));
+    setMusicos(a.musicos);
+    setDeAntes(null);
+    setSoloMusicos([]);
     setVelocidad(a.velocidad);
     setTono(a.tono);
     setMarcas(a.marcas);
@@ -468,9 +494,28 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const horizontal = useHorizontal() === true;
   const bloqueo = useRef<BloqueoPantalla | null>(null);
 
-  const algunSolo = solo.some(Boolean);
-  const efectivas = PISTAS.map((_, i) => (silencio[i] || ((algunSolo || soloFuera) && !solo[i]) ? 0 : volumen[i] * volumen[i]));
-  const claveGanancias = efectivas.join(",");
+  // Las pistas de los músicos (en un equipo) y el canal de cada una
+  // (los canales libres de la canción, en el orden de la Mesa: las pistas que no tiene y, después, las que
+  // borraste en la vista, para que las voces que ya tenían canal no cambien de canal)
+  const libres = [...PISTA_DE_CANAL.filter((i) => pistaVacia(cancion, PISTAS[i].id)), ...PISTA_DE_CANAL.filter((i) => !pistaVacia(cancion, PISTAS[i].id) && quitadas.includes(PISTAS[i].id))];
+  const suyas = conMusicos ? voces.flatMap((v, i) => (v.musico ? [{ voz: i, musico: v.musico, clave: claveMusico(v.musico) }] : [])) : [];
+  const canalMusico = (clave: string, voz: number): AjustesCanal => {
+    if (musicos[clave]) return musicos[clave];
+    const l = deAntes ? libres[voz] : undefined;
+    if (!deAntes || l === undefined || !deAntes.pistas[l]) return AJUSTES_PISTA;
+    return { ...deAntes.pistas[l], volumen: (deAntes.volumen?.[l] ?? 1) ** 2, silencio: deAntes.silencio?.[l] ?? false };
+  };
+  /** Los canales de los músicos como están ahora (también los de pistas borradas, por si vuelven) */
+  const musicosTodos: MusicosMesa = { ...musicos };
+  for (const s of suyas) musicosTodos[s.clave] = canalMusico(s.clave, s.voz);
+
+  const algunSolo = solo.some(Boolean) || suyas.some((s) => soloMusicos.includes(s.clave));
+  const callada = (conSolo: boolean) => (algunSolo || soloFuera) && !conSolo;
+  const efectivas = PISTAS.map((_, i) => (silencio[i] || callada(solo[i]) ? 0 : volumen[i] * volumen[i]));
+  /** Las de las pistas y, detrás, las de los músicos (por su número de voz: salidaDeMusico) */
+  const ganancias = [...efectivas, ...(conMusicos ? Array.from({ length: MAX_VOCES }, () => 0) : [])];
+  for (const s of suyas) ganancias[salidaDeMusico(s.voz)] = musicosTodos[s.clave].silencio || callada(soloMusicos.includes(s.clave)) ? 0 : musicosTodos[s.clave].volumen;
+  const claveGanancias = ganancias.join(",");
   const trozoValido = desde !== null && hasta !== null && hasta - desde >= TROZO_MINIMO;
   // La marca de inicio manda al tocar y al parar, salvo si se repite un trozo (entonces manda el trozo)
   const marcaVale = inicio !== null && !(repetir && trozoValido);
@@ -494,7 +539,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
 
   // Cargar las pistas del aparato y montar el reproductor.
   useEffect(() => {
-    const r = new Reproductor();
+    const r = new Reproductor(conMusicos);
     rep.current = r;
     tocarAlCargar.current = false;
     posicion.poner(0);
@@ -533,7 +578,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         // Antes de cargar: al reproductor las pistas pasan al hilo de audio y dejan de valer aquí
         setOnda(ondaDe(datos, cancion.frames));
         setOndasPistas(datos.map((d) => ondasDe(d, cancion.frames)));
-        await r.cargar(datos, cancion.frames, efectivas);
+        await r.cargar(datos, cancion.frames, ganancias);
         if (!vivo) return;
         // Los clips de las pistas, como se dejaron (si nunca se tocaron, cada pista entera en su fila)
         const guardada = await leerCancion(cancion.id).catch(() => null);
@@ -665,8 +710,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
 
   // Se guarda lo de esta canción (para la próxima vez y para el repertorio)
   useEffect(() => {
-    guardarAjustesCancion(cancion.id, { volumen, silencio, velocidad, tono, marcas, click, inicio, voces, vozRec, letra });
-  }, [cancion.id, volumen, silencio, velocidad, tono, marcas, click, inicio, voces, vozRec, letra]);
+    guardarAjustesCancion(cancion.id, { volumen, silencio, velocidad, tono, marcas, click, inicio, voces, vozRec, letra, musicos });
+  }, [cancion.id, volumen, silencio, velocidad, tono, marcas, click, inicio, voces, vozRec, letra, musicos]);
 
   // Las voces de la canción: las apuntadas y las de sus tomas (aunque este aparato no las tuviera)
   const nVoces = Math.min(MAX_VOCES, Math.max(voces.length, ...tomasCancion.map((t) => vozDe(t) + 1)));
@@ -676,16 +721,60 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   useEffect(() => {
     if (!cargando) rep.current?.ponerVoces(JSON.parse(sonidoVoces));
   }, [sonidoVoces, cargando]);
-  // Cada voz va por el canal de una pista libre de la Mesa (con su fader y sus efectos), por orden; si
-  // no quedan libres (una canción separada no tiene), va junto a las demás tomas
-  // (en el orden de la Mesa: la Voz 1 justo al lado de la canción)
-  // (las pistas que borraste en la vista, después: así las voces que ya tenían canal no cambian de canal)
-  const libres = [...PISTA_DE_CANAL.filter((i) => pistaVacia(cancion, PISTAS[i].id)), ...PISTA_DE_CANAL.filter((i) => !pistaVacia(cancion, PISTAS[i].id) && quitadas.includes(PISTAS[i].id))];
-  const canalesVoces = Array.from({ length: MAX_VOCES }, (_, v) => (v < vocesTodas.length ? (libres[v] ?? -1) : -1));
+  // En un equipo, la pista de cada músico va por su propio canal. Las demás voces, cada una por el canal
+  // de una pista libre de la Mesa (con su fader y sus efectos), por orden; si no quedan libres (una canción
+  // separada no tiene), va junto a las demás tomas (en el orden de la Mesa: la Voz 1 justo al lado de la canción)
+  const sinDueno = vocesTodas.flatMap((v, i) => (conMusicos && v.musico ? [] : [i]));
+  const canalesVoces = Array.from({ length: MAX_VOCES }, (_, v) => (v >= vocesTodas.length ? -1 : conMusicos && vocesTodas[v].musico ? salidaDeMusico(v) : (libres[sinDueno.indexOf(v)] ?? -1)));
   const claveCanales = canalesVoces.join(",");
   useEffect(() => {
     if (!cargando) rep.current?.ponerCanalesVoces(claveCanales.split(",").map(Number));
   }, [claveCanales, cargando]);
+  // Los efectos del canal de cada músico, al reproductor (solo los que cambian). También al moverse REV o
+  // DELAY MASTER, aquí o en otro aparato, que tocan los de todos los canales
+  const efectosPuestos = useRef<{ rep: Reproductor | null; de: Map<number, string> }>({ rep: null, de: new Map() });
+  const sonarMusicos = () => {
+    const r = rep.current;
+    if (!r || cargando || !suyas.length) return;
+    if (efectosPuestos.current.rep !== r) efectosPuestos.current = { rep: r, de: new Map() };
+    const maestros = leerAjustesMesa().maestros;
+    for (const s of suyas) {
+      const a = conMaestros({ ...musicosTodos[s.clave], volumen: 1, silencio: false }, maestros);
+      const huella = JSON.stringify(a);
+      const salida = salidaDeMusico(s.voz);
+      if (efectosPuestos.current.de.get(salida) === huella) continue;
+      efectosPuestos.current.de.set(salida, huella);
+      r.aplicarPista(salida, a);
+    }
+  };
+  const claveMusicos = JSON.stringify(musicosTodos);
+  useEffect(() => {
+    sonarMusicos();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claveMusicos, claveCanales, cargando]);
+  const alMoverMaestros = useRef<() => void>(() => undefined);
+  /** Los canales de los músicos, al día (varios cambios seguidos, antes de repintar) */
+  const musicosAhora = useRef<MusicosMesa>({});
+  useEffect(() => {
+    alMoverMaestros.current = sonarMusicos;
+    musicosAhora.current = musicosTodos;
+  });
+  useEffect(() => {
+    const f = () => alMoverMaestros.current();
+    window.addEventListener(EVENTO_AJUSTES, f);
+    return () => window.removeEventListener(EVENTO_AJUSTES, f);
+  }, []);
+  /** Los canales que llegan (del proyecto, de otro aparato o de una mezcla guardada): mandan sobre los de aquí */
+  const ponerMusicos = useCallback((nuevos: MusicosMesa) => {
+    musicosAhora.current = { ...musicosAhora.current, ...nuevos };
+    setMusicos(musicosAhora.current);
+  }, []);
+  /** Mueves tú algo del canal de un músico: suena aquí y en los demás aparatos */
+  const cambiarMusico = (clave: string, f: (a: AjustesCanal) => AjustesCanal) => {
+    const a = f(musicosAhora.current[clave] ?? AJUSTES_PISTA);
+    ponerMusicos({ [clave]: a });
+    compartirMusico(clave, a);
+  };
   /** La voz que va por el canal de la pista `i` (o −1) */
   const vozDeCanal = (i: number) => canalesVoces.indexOf(i);
   const nombreVoz = (v: number) => vocesTodas[v]?.nombre.trim() || `Voz ${v + 1}`;
@@ -697,6 +786,35 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setVozRec(v);
   };
   const cambiarVoz = (i: number, cambio: Partial<VozCancion>) => setVoces(vocesTodas.map((v, k) => (k === i ? { ...v, ...cambio } : v)));
+  /** La pista de un músico, callada o no: lo mismo en su canal de la Mesa y en su fila de la vista de pistas */
+  const musicoCallado = (voz: number, clave: string) => musicosTodos[clave].silencio || !!voces[voz]?.silencio;
+  const callarMusico = (voz: number, clave: string) => {
+    if (!musicoCallado(voz, clave)) return cambiarMusico(clave, (a) => ({ ...a, silencio: true }));
+    if (voces[voz]?.silencio) cambiarVoz(voz, { silencio: false });
+    if (musicosTodos[clave].silencio) cambiarMusico(clave, (a) => ({ ...a, silencio: false }));
+  };
+  const soloDeMusico = (clave: string) => setSoloMusicos((l) => (l.includes(clave) ? l.filter((k) => k !== clave) : [...l, clave]));
+  /** Las pistas de los músicos como canales, para la Mesa */
+  const musicosEnMesa: CanalDeMusico[] | undefined = conMusicos
+    ? suyas.map((s) => ({
+        clave: s.clave,
+        nombre: nombreVoz(s.voz),
+        quien: { iniciales: iniciales(s.musico.nombre), color: colorDe(s.musico.uid) },
+        salida: salidaDeMusico(s.voz),
+        c: { ...musicosTodos[s.clave], silencio: musicoCallado(s.voz, s.clave) },
+        solo: soloMusicos.includes(s.clave),
+        onCanal: (f) => cambiarMusico(s.clave, f),
+        onSilencio: () => callarMusico(s.voz, s.clave),
+        onSolo: () => soloDeMusico(s.clave),
+      }))
+    : undefined;
+  /** Las voces para la vista de pistas: las de los músicos, calladas también si lo está su canal */
+  const vocesVista = suyas.length ? vocesTodas.map((v, i) => (conMusicos && v.musico ? { ...v, silencio: musicoCallado(i, claveMusico(v.musico)) } : v)) : vocesTodas;
+  const cambiarVozEnVista = (i: number, cambio: Partial<VozCancion>) => {
+    const s = suyas.find((x) => x.voz === i);
+    if (!s || cambio.silencio === undefined) return cambiarVoz(i, cambio);
+    if (cambio.silencio !== musicoCallado(i, s.clave)) callarMusico(i, s.clave);
+  };
 
   // ---- El click: el pulso sale de la batería (los golpes y el compás) y del bajo (el 1) ----
   // La canción que hay ahora: si se cambia mientras se busca el pulso de otra, ese ya no vale
@@ -1796,7 +1914,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   // los aparatos. Se entra al acabar de cargar (antes no hay nada que poner en marcha).
   const conSala = !!cancion.proyecto && !error;
   const pidSala = conSala && !cargando ? (cancion.proyecto ?? null) : null;
-  const compartido = compartidoDe({ volumen, silencio, solo, velocidad, tono, desde, hasta, repetir });
+  const compartido = compartidoDe({ volumen, silencio, solo, soloMusicos, velocidad, tono, desde, hasta, repetir });
   const claveCompartido = JSON.stringify(compartido);
   /** Lo último mandado o recibido: lo que llega de otro no se vuelve a mandar */
   const claveSala = useRef<string | null>(null);
@@ -1847,6 +1965,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setVolumen(c.volumen);
     setSilencio(c.silencio);
     setSolo(c.solo);
+    setSoloMusicos(c.soloMusicos ?? []);
     setVelocidad(c.velocidad);
     setTono(c.tono);
     setDesde(c.desde);
@@ -1859,23 +1978,30 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   /** La huella de la última versión puesta: si no has tocado nada desde entonces, no hay nada que perder */
   const ultimaPuesta = useRef<string | null>(null);
   /** La inicial de quien ha movido algo de la Mesa, un momento junto a ello */
-  const ajenoEnMesa = (m: Mensaje, donde: number | "general") => {
+  const ajenoEnMesa = (m: Mensaje, donde: number | "general" | `m:${string}`) => {
     const uid = sala.aparatos.find((a) => a.aparato === m.de)?.uid;
     avisarAjeno({ donde, texto: iniciales(m.quien || "?"), color: colorDe(uid || m.de) });
   };
   /** Lo último para guardar la mezcla en el proyecto (se guarda un poco después del último cambio) */
-  const paraGuardar = useRef<{ t: ReturnType<typeof setTimeout> | null; pid: string | null; volumen: number[]; silencio: boolean[] }>({ t: null, pid: null, volumen: [], silencio: [] });
+  const paraGuardar = useRef<{ t: ReturnType<typeof setTimeout> | null; pid: string | null; volumen: number[]; silencio: boolean[]; musicos: MusicosMesa }>({
+    t: null,
+    pid: null,
+    volumen: [],
+    silencio: [],
+    musicos: {},
+  });
   const ultimoCompartido = useRef(compartido);
   useEffect(() => {
     paraGuardar.current.volumen = volumen;
     paraGuardar.current.silencio = silencio;
+    paraGuardar.current.musicos = musicosTodos;
     ultimoCompartido.current = compartido;
   });
   const guardarMezclaYa = () => {
     const g = paraGuardar.current;
     if (g.t) clearTimeout(g.t);
     g.t = null;
-    if (g.pid) void guardarMezclaProyecto(g.pid, { ...mezclaMesaAhora(PISTAS.length), volumen: g.volumen, silencio: g.silencio }).catch(() => undefined);
+    if (g.pid) void guardarMezclaProyecto(g.pid, { ...mezclaMesaAhora(PISTAS.length), volumen: g.volumen, silencio: g.silencio, musicos: g.musicos }).catch(() => undefined);
   };
   const guardarMezclaPronto = () => {
     if (!pidSala || cerradoRef.current) return;
@@ -1897,6 +2023,13 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       enviarSala({ tipo: "mesa-general", general: a.general, maestros: { cancion: a.maestros.cancion, reverb: a.maestros.reverb, delay: a.maestros.delay } }, "mesa-general");
     } else enviarSala({ tipo: "mesa", canal: que, ajustes: leerAjustesPistas(PISTAS.length)[que] }, `mesa:${que}`);
   };
+  /** Has movido algo del canal de un músico: lo mismo */
+  const compartirMusico = (clave: string, ajustes: AjustesCanal) => {
+    if (!pidSala || cerradoRef.current) return;
+    mezclaTocada.current = true;
+    guardarMezclaPronto();
+    if (sala.estado === "directo") enviarSala({ tipo: "mesa-musico", clave, ajustes }, `mesa-musico:${clave}`);
+  };
   // Al entrar en la canción del proyecto: la mezcla que dejó el último que la tocó (si nadie te cuenta
   // otra antes: quien ya estaba manda)
   useEffect(() => {
@@ -1908,6 +2041,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         const mz = sanearMezcla(x, PISTAS.length);
         if (!vivo || !mz || mezclaTocada.current) return;
         ponerMezclaMesa(mz, PISTAS.length, rep.current);
+        // (una de antes de que cada músico tuviera su canal: siguen como sonaban, por el canal libre que les tocaba)
+        if (mz.musicos) ponerMusicos(mz.musicos);
+        else setDeAntes(mz);
         if (mz.volumen && mz.silencio) {
           // (sin volverlo a mandar: si hay alguien, lo suyo es más nuevo y te lo cuenta él)
           claveSala.current = JSON.stringify(compartidoDe({ ...ultimoCompartido.current, volumen: mz.volumen, silencio: mz.silencio }));
@@ -1919,7 +2055,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     return () => {
       vivo = false;
     };
-  }, [pidSala]);
+  }, [pidSala, ponerMusicos]);
   /** La edición compartida (más abajo: va con la sala) */
   const edicionSala = useRef<{ recibir: (m: Mensaje) => boolean; alEntrarAlguien: () => void } | null>(null);
   const recibirDeSala = (m: Mensaje, s: Sala) => {
@@ -1932,7 +2068,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         edicionSala.current?.alEntrarAlguien();
         // Al que entra se lo cuenta el que más tiempo lleva (uno solo)
         if (s.soyElPrimero())
-          s.enviar({ tipo: "todo", para: m.de, tocando: reloj.current.tocando, segundo: segundoAhora(), hora: horaComun(), ajustes: compartido, mesa: mezclaMesaAhora(PISTAS.length) });
+          s.enviar({ tipo: "todo", para: m.de, tocando: reloj.current.tocando, segundo: segundoAhora(), hora: horaComun(), ajustes: compartido, mesa: { ...mezclaMesaAhora(PISTAS.length), musicos: musicosTodos } });
         return;
       case "todo": {
         if (m.para !== s.aparato) return;
@@ -1940,6 +2076,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         mezclaTocada.current = true;
         const mesa = m.mesa ? sanearMezcla(m.mesa, PISTAS.length) : null;
         if (mesa) ponerMezclaMesa(mesa, PISTAS.length, rep.current);
+        if (mesa?.musicos) ponerMusicos(mesa.musicos);
         if (compartidoValido(m.ajustes, PISTAS.length)) ponerCompartido(m.ajustes);
         moverAqui(m.tocando, m.segundo, m.hora, compartidoValido(m.ajustes, PISTAS.length) ? m.ajustes.velocidad : velocidad);
         return;
@@ -1977,6 +2114,15 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         ajenoEnMesa(m, 2 + PISTA_DE_CANAL.indexOf(m.canal));
         return;
       }
+      case "mesa-musico": {
+        // Ha movido el canal de la pista de un músico
+        const a = sanearMusico(m.ajustes);
+        if (!a || !claveMusicoValida(m.clave)) return;
+        mezclaTocada.current = true;
+        ponerMusicos({ [m.clave]: a });
+        ajenoEnMesa(m, `m:${m.clave}`);
+        return;
+      }
       case "mesa-general": {
         const g = sanearGeneral(m);
         if (!g) return;
@@ -1991,6 +2137,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         if (!mz) return;
         mezclaTocada.current = true;
         ponerMezclaMesa(mz, PISTAS.length, rep.current);
+        if (mz.musicos) ponerMusicos(mz.musicos);
         ultimaPuesta.current = null;
         ajenoEnMesa(m, "general");
         avisar(m, `ha puesto la mezcla «${String(m.nombre ?? "").slice(0, 40)}»`);
@@ -2475,7 +2622,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const [versionesAqui, setVersionesAqui] = useState<VersionMezcla[]>(() => (cancion.proyecto ? [] : leerVersionesLocales(cancion.id)));
   const versiones: VersionMezcla[] = cancion.proyecto ? (cosasProyecto?.mezclas ?? []) : versionesAqui;
   /** La mezcla como suena ahora (canales de la canción y sección general, con volumen y silencio) */
-  const mezclaAhora = () => ({ ...mezclaMesaAhora(PISTAS.length), volumen, silencio });
+  const mezclaAhora = () => ({ ...mezclaMesaAhora(PISTAS.length), volumen, silencio, ...(suyas.length ? { musicos: musicosAhora.current } : {}) });
   /** Cómo sonaba antes de poner una versión, si no estaba guardada (para volver a ella) */
   const [antesDeProbar, setAntesDeProbar] = useState<object | null>(null);
   const ponerMezclaEntera = (mezcla: unknown, nombreVersion: string): string | null => {
@@ -2483,16 +2630,17 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     if (!mz) return "Esa mezcla no se puede poner.";
     const ahora = mezclaAhora();
     const huella = huellaMezcla(ahora, PISTAS.length);
-    if (huella !== ultimaPuesta.current && !versiones.some((v) => huellaMezcla(v.mezcla, PISTAS.length) === huella)) setAntesDeProbar(ahora);
+    if (huella !== ultimaPuesta.current && !versiones.some((v) => mismaMezcla(v.mezcla, ahora, PISTAS.length))) setAntesDeProbar(ahora);
     mezclaTocada.current = true;
     ponerMezclaMesa(mz, PISTAS.length, rep.current);
     if (mz.volumen) setVolumen(mz.volumen);
     if (mz.silencio) setSilencio(mz.silencio);
-    ultimaPuesta.current = JSON.stringify(mz);
+    if (mz.musicos && conMusicos) ponerMusicos(mz.musicos);
+    ultimaPuesta.current = huellaMezcla(suyas.length ? { ...mz, musicos: musicosAhora.current } : mz, PISTAS.length);
     // En el equipo, para todos los que están en la canción (su volumen y su silencio van solos, con los ajustes)
     if (pidSala && !cerradoRef.current) {
       guardarMezclaPronto();
-      if (sala.estado === "directo") enviarSala({ tipo: "mesa-entera", mesa: { pistas: mz.pistas, general: mz.general, maestros: mz.maestros }, nombre: nombreVersion.slice(0, 40) }, "mesa-entera");
+      if (sala.estado === "directo") enviarSala({ tipo: "mesa-entera", mesa: { pistas: mz.pistas, general: mz.general, maestros: mz.maestros, ...(mz.musicos ? { musicos: mz.musicos } : {}) }, nombre: nombreVersion.slice(0, 40) }, "mesa-entera");
     }
     return null;
   };
@@ -2534,8 +2682,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     }
   };
   const queSuenaMesa = () => {
-    const h = huellaMezcla(mezclaAhora(), PISTAS.length);
-    return versiones.find((v) => huellaMezcla(v.mezcla, PISTAS.length) === h)?.id ?? null;
+    const ahora = mezclaAhora();
+    return versiones.find((v) => mismaMezcla(v.mezcla, ahora, PISTAS.length))?.id ?? null;
   };
   const mezclasMesa: MezclasMesa = {
     lista: versiones,
@@ -2879,14 +3027,29 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const cambiarVelocidad = (delta: number) => setVelocidad((v) => Math.round(Math.max(VEL_MIN, Math.min(VEL_MAX, v + delta)) * 100) / 100);
 
   // ---- Guardar la mezcla ----
+  /** Los que suenan, para el nombre del archivo */
+  const musicosSuenan = suyas.filter((s) => ganancias[salidaDeMusico(s.voz)] > 0 && !voces[s.voz]?.silencio).map((s) => nombreVoz(s.voz));
+  /** El canal de cada músico, en el orden de sus salidas (detrás de las pistas), para que la mezcla guardada suene igual */
+  const canalesMusicos = suyas.length ? Array.from({ length: MAX_VOCES }, (_, v) => musicosTodos[suyas.find((s) => s.voz === v)?.clave ?? ""] ?? AJUSTES_PISTA) : [];
   const prepararMezcla = async () => {
     setGuardado({ estado: "preparando" });
     try {
-      const hecho = await mezclarCancion(cancion, efectivas, undefined, leerFormato(), (h) => setGuardado({ estado: "preparando", pct: Math.round(h * 100) }), mezclaVoces(vocesTodas), canalesVoces);
+      const hecho = await mezclarCancion(
+        cancion,
+        ganancias,
+        undefined,
+        leerFormato(),
+        (h) => setGuardado({ estado: "preparando", pct: Math.round(h * 100) }),
+        mezclaVoces(vocesTodas),
+        canalesVoces,
+        undefined,
+        undefined,
+        canalesMusicos,
+      );
       const { blob, formato: salio } = hecho;
       // (lo que mide y cómo ha salido el volumen final, con el aviso si lo hay)
       const aviso = [hecho.medida ? textoMedida(hecho.medida, hecho.medida.volumen) : "", hecho.aviso ?? ""].filter(Boolean).join(" ") || undefined;
-      const archivo = nombreArchivo({ ...cancion, nombre }, efectivas, salio);
+      const archivo = nombreArchivo({ ...cancion, nombre }, efectivas, salio, null, musicosSuenan);
       if (esMovil()) {
         // En el móvil el menú de compartir necesita un toque nuevo.
         setGuardado({ estado: "listo", blob, nombre: archivo, aviso });
@@ -2902,7 +3065,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const exportarDesdeVista = async (tramo: { desde: number; hasta: number } | null, formato: Formato, alProgreso: (hecho: number) => void, volumen: VolumenFinal) => {
     const a = await mezclarCancion(
       cancion,
-      efectivas,
+      ganancias,
       undefined,
       formato,
       alProgreso,
@@ -2910,9 +3073,10 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       canalesVoces,
       tramo ? { desde: tramo.desde * FRECUENCIA, hasta: tramo.hasta * FRECUENCIA } : undefined,
       volumen,
+      canalesMusicos,
     );
     const medida = a.medida ? textoMedida(a.medida, a.medida.volumen) : "";
-    return { ...a, nombre: nombreArchivo({ ...cancion, nombre }, efectivas, a.formato, tramo), aviso: [medida, a.aviso ?? ""].filter(Boolean).join(" ") || undefined };
+    return { ...a, nombre: nombreArchivo({ ...cancion, nombre }, efectivas, a.formato, tramo, musicosSuenan), aviso: [medida, a.aviso ?? ""].filter(Boolean).join(" ") || undefined };
   };
   const entregar = async () => {
     if (guardado?.estado !== "listo") return;
@@ -2949,6 +3113,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     onSilencio: (i) => setSilencio((s) => cambiar(s, i)),
     onSolo: (i) => setSolo((s) => cambiar(s, i)),
     onSoloFuera: setSoloFuera,
+    musicos: musicosEnMesa,
+    alMoverMaestros: sonarMusicos,
     transporte: {
       tocando,
       cargando,
@@ -3027,9 +3193,20 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       proyecto: conSala && cosasProyecto ? { yo: cosasProyecto.yo, dueno: cosasProyecto.dueno, compartir: compartirTomaAnadida, sinSitio, alDia: true } : undefined,
     },
     mezclaConToma: async (toma: Toma, formato: Formato, alProgreso?: (hecho: number) => void) => {
-      const a = await mezclarCancion(cancion, efectivas, { muestras: tomaA(toma, FRECUENCIA), desde: (toma.desde ?? 0) * FRECUENCIA }, formato, alProgreso, mezclaVoces(vocesTodas), canalesVoces);
+      const a = await mezclarCancion(
+        cancion,
+        ganancias,
+        { muestras: tomaA(toma, FRECUENCIA), desde: (toma.desde ?? 0) * FRECUENCIA },
+        formato,
+        alProgreso,
+        mezclaVoces(vocesTodas),
+        canalesVoces,
+        undefined,
+        undefined,
+        canalesMusicos,
+      );
       const medida = a.medida ? textoMedida(a.medida, a.medida.volumen) : "";
-      return { ...a, aviso: [medida, a.aviso ?? ""].filter(Boolean).join(" ") || undefined, nombre: nombreArchivo({ ...cancion, nombre }, efectivas, a.formato).replace(/\.(\w+)$/, " + mi toma.$1") };
+      return { ...a, aviso: [medida, a.aviso ?? ""].filter(Boolean).join(" ") || undefined, nombre: nombreArchivo({ ...cancion, nombre }, efectivas, a.formato, null, musicosSuenan).replace(/\.(\w+)$/, " + mi toma.$1") };
     },
     aplicar: (i, a) => rep.current?.aplicarPista(i, a),
     volumenGeneral: (v) => rep.current?.volumenGeneral(v),
@@ -3063,7 +3240,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       },
     },
   };
-  const queda = describirMezcla(efectivas);
+  const queda = describirMezcla(efectivas, musicosSuenan);
   const formato = useFormato();
   const volumenFinal = useVolumenFinal();
 
@@ -3160,11 +3337,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         inicio={inicio}
         marcaVale={marcaVale}
         onMarca={pulsarMarca}
-        voces={vocesTodas}
+        voces={vocesVista}
         vozRec={vozRecAhora}
         onVozRec={elegirVozRecAqui}
         vozMia={miMusico ? vozMia : undefined}
-        onVoz={cambiarVoz}
+        onVoz={cambiarVozEnVista}
         onBorrarVoz={borrarVoz}
         onBorrarPista={(id) => borrarPista(id as Pista)}
         quitadas={quitadas.map((id) => ({ id, nombre: nombreDePista(cancion, id) }))}
@@ -3196,6 +3373,18 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
           niveles: () => rep.current?.niveles() ?? null,
           reducciones: () => rep.current?.reducciones() ?? [],
           espectro: (i: number) => rep.current?.espectroPista(i) ?? null,
+          deMusico: (v: number) => {
+            const s = suyas.find((x) => x.voz === v);
+            if (!s) return null;
+            return {
+              ajustes: musicosTodos[s.clave],
+              onAjustes: (f) => cambiarMusico(s.clave, f),
+              silencio: musicoCallado(v, s.clave),
+              onSilencio: () => callarMusico(v, s.clave),
+              solo: soloMusicos.includes(s.clave),
+              onSolo: () => soloDeMusico(s.clave),
+            };
+          },
         }}
         onEditar={(idT, e) => conPaso(editarToma)(idT, e)}
         onTonalidad={tonalidadToma}

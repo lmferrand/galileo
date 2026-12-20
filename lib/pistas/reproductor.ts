@@ -6,7 +6,7 @@
 // los dos lados o solo por la derecha, con la canción en mono por la izquierda: con un cable en Y,
 // la izquierda a los altavoces y la derecha a los cascos del músico.
 
-import { FRECUENCIA, PISTAS } from "./tipos";
+import { FRECUENCIA, MAX_VOCES, PISTAS } from "./tipos";
 import { Canal, medidoresPorLado, mesa, picoDe } from "../mesa/mesa";
 import type { ClickCancion } from "./ajustesCancion";
 import { conMaestros, generalCancion, leerAjustesMesa, leerAjustesPistas, paraPista, type AjustesCanal } from "../mesa/ajustes";
@@ -39,7 +39,8 @@ export class Reproductor {
 
   private ctx: AudioContext | null = null;
   private nodo: AudioWorkletNode | null = null;
-  private canales: Canal[] = [];
+  /** El de cada pista de la canción y, detrás, el de cada pista de músico que haya (los demás huecos, vacíos) */
+  private canales: (Canal | undefined)[] = [];
   private general: GainNode | null = null;
   private medidorGeneral: AnalyserNode | null = null;
   private medidoresLado: [AnalyserNode, AnalyserNode] | null = null;
@@ -56,6 +57,9 @@ export class Reproductor {
   alCambiar: (e: EstadoReproductor) => void = () => undefined;
   /** El trozo que se repite ha dado una vuelta (para el entrenador de velocidad) */
   alDarVuelta: () => void = () => undefined;
+
+  /** `conMusicos`: una canción de equipo, con una salida más para la pista de cada músico (lib/pistas/tipos: salidaDeMusico) */
+  constructor(private conMusicos = false) {}
 
   private preparar(): Promise<void> {
     if (!this.preparando) {
@@ -74,11 +78,12 @@ export class Reproductor {
           void ctx.close().catch(() => undefined);
           return;
         }
+        // Las pistas, las de los músicos (en un equipo), las demás tomas añadidas (juntas) y el click
+        const salidaTomas = PISTAS.length + (this.conMusicos ? MAX_VOCES : 0);
         const nodo = new AudioWorkletNode(ctx, "mezclador-pistas", {
           numberOfInputs: 0,
-          // Las pistas, tus tomas añadidas (juntas) y el click
-          numberOfOutputs: PISTAS.length + 2,
-          outputChannelCount: [...PISTAS.map(() => 2), 2, 1],
+          numberOfOutputs: salidaTomas + 2,
+          outputChannelCount: [...Array.from({ length: salidaTomas }, () => 2), 2, 1],
           processorOptions: { conClick: true, conTomas: true },
         });
         // Cada pista a su canal; todas al general y al limitador (nunca satura)
@@ -102,9 +107,9 @@ export class Reproductor {
         union.connect(ctx.destination);
         const clickVolumen = ctx.createGain();
         clickVolumen.gain.value = this.volClick;
-        nodo.connect(clickVolumen, PISTAS.length + 1);
+        nodo.connect(clickVolumen, salidaTomas + 1);
         // Tus tomas añadidas: ya llevan sus efectos, van derechas al general de la canción
-        nodo.connect(general, PISTAS.length);
+        nodo.connect(general, salidaTomas);
         this.medidor = medidor;
         this.mono = mono;
         this.union = union;
@@ -221,9 +226,21 @@ export class Reproductor {
     this.nodo?.port.postMessage({ tipo: "ganancias", valores });
   }
 
-  /** Ecualizador, efectos y panorama de una pista (su volumen y su silencio van en `ganancias`). */
+  /** El canal de una salida; el de una pista de músico se monta la primera vez que hace falta (los que no hay no gastan) */
+  private canalDe(i: number): Canal | undefined {
+    const ya = this.canales[i];
+    if (ya || !this.conMusicos || i < PISTAS.length || i >= PISTAS.length + MAX_VOCES || !this.ctx || !this.nodo || !this.general) return ya;
+    const c = new Canal(this.ctx, false);
+    c.aplicar(paraPista(undefined));
+    this.nodo.connect(c.entrada, i);
+    c.salida.connect(this.general);
+    this.canales[i] = c;
+    return c;
+  }
+
+  /** Ecualizador, efectos y panorama de una pista o de la de un músico (su volumen y su silencio van en `ganancias`). */
   aplicarPista(i: number, a: AjustesCanal) {
-    this.canales[i]?.aplicar(paraPista(a));
+    this.canalDe(i)?.aplicar(paraPista(a));
   }
 
   /** Lo que suena por el canal de una pista, para dibujar su espectro (ecualizador de la vista de pistas) */
@@ -239,13 +256,13 @@ export class Reproductor {
   /** Picos (0–1) de cada pista (ya con su volumen) y de la salida. */
   /** Lo que baja ahora el compresor de cada pista (dB, 0 o negativo) */
   reducciones(): number[] {
-    return this.canales.map((c) => c.reduccion());
+    return Array.from(this.canales, (c) => c?.reduccion() ?? 0);
   }
 
   niveles(): { pistas: number[]; general: number; izq: number; der: number } {
     const [l, r] = this.medidoresLado ?? [null, null];
     return {
-      pistas: this.canales.map((c) => picoDe(c.medidor, this.datos)),
+      pistas: Array.from(this.canales, (c) => (c ? picoDe(c.medidor, this.datos) : 0)),
       general: picoDe(this.medidorGeneral, this.datos),
       izq: picoDe(l, this.datos),
       der: picoDe(r, this.datos),
@@ -281,8 +298,10 @@ export class Reproductor {
     this.nodo?.port.postMessage({ tipo: "voces", lista: voces });
   }
 
-  /** El canal (el de una pista libre, con sus efectos) por el que va cada voz; −1: con las demás tomas. */
+  /** El canal (el de una pista libre o, en un equipo, el de cada músico, con sus efectos) por el que va cada voz; −1: con las demás tomas. */
   ponerCanalesVoces(canales: number[]) {
+    // (los de los músicos, montados antes de que empiece a salir nada por ellos)
+    for (const c of canales) if (c >= PISTAS.length) this.canalDe(c);
     this.nodo?.port.postMessage({ tipo: "canales-voces", lista: canales });
   }
 
@@ -389,9 +408,11 @@ export class Reproductor {
   // El espectro de cada pista tras su fader (en dB por banda de frecuencia), para el aviso de mezcla
   private espectrosDatos: Float32Array<ArrayBuffer>[] = [];
   espectros(): { datos: Float32Array<ArrayBuffer>[]; hz: number } | null {
-    if (!this.ctx || this.canales.length === 0) return null;
-    if (this.espectrosDatos.length !== this.canales.length) this.espectrosDatos = this.canales.map((c) => new Float32Array(c.espectro.frequencyBinCount));
-    this.canales.forEach((c, i) => c.espectro.getFloatFrequencyData(this.espectrosDatos[i]));
+    // (solo las pistas de la canción: el aviso habla de ellas)
+    const canales = this.canales.slice(0, PISTAS.length).filter((c): c is Canal => !!c);
+    if (!this.ctx || canales.length === 0) return null;
+    if (this.espectrosDatos.length !== canales.length) this.espectrosDatos = canales.map((c) => new Float32Array(c.espectro.frequencyBinCount));
+    canales.forEach((c, i) => c.espectro.getFloatFrequencyData(this.espectrosDatos[i]));
     return { datos: this.espectrosDatos, hz: this.ctx.sampleRate / (2 * this.espectrosDatos[0].length) };
   }
 
@@ -454,7 +475,7 @@ export class Reproductor {
     this.pararToma();
     this.nodo?.port.postMessage({ tipo: "vaciar" });
     this.nodo?.disconnect();
-    this.canales.forEach((c) => c.parar());
+    this.canales.forEach((c) => c?.parar());
     this.canales = [];
     this.general = null;
     this.medidorGeneral = null;

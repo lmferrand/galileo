@@ -31,6 +31,8 @@ export interface Compartido {
   volumen: number[];
   silencio: boolean[];
   solo: boolean[];
+  /** Las pistas de músicos con su «Solo» puesto (por su clave: lib/pistas/musicos) */
+  soloMusicos?: string[];
   velocidad: number;
   tono: number;
   desde: number | null;
@@ -52,6 +54,8 @@ export type Orden =
   | { tipo: "ajustes"; ajustes: Compartido }
   /** Los efectos de un canal de la canción en la Mesa (`canal`: en el orden de PISTAS) */
   | { tipo: "mesa"; canal: number; ajustes: AjustesCanal }
+  /** El canal de la pista de un músico (su clave), con su volumen y su silencio */
+  | { tipo: "mesa-musico"; clave: string; ajustes: AjustesCanal }
   /** La sección general de la Mesa (sin MONITOR: eso es de cada uno) */
   | { tipo: "mesa-general"; general: number; maestros: MaestrosCompartidos }
   /** Un mensaje del chat del equipo (por el canal del equipo), o que se ha quitado uno */

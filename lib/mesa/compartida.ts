@@ -15,6 +15,14 @@ export interface MaestrosCompartidos {
   delay: number;
 }
 
+/**
+ * El canal de cada pista de músico de un equipo (lib/pistas/musicos), por su clave: sus efectos y, como en
+ * las entradas, su volumen (multiplicador) y su silencio dentro. Son de la canción, no del aparato.
+ */
+export type MusicosMesa = Record<string, AjustesCanal>;
+/** Más de las que caben en una canción (MAX_VOCES): las de una pista borrada se guardan, por si vuelve */
+const MAX_MUSICOS = 32;
+
 export interface MezclaMesa {
   /** Los efectos de cada canal de la canción, en el orden de PISTAS */
   pistas: AjustesCanal[];
@@ -23,6 +31,8 @@ export interface MezclaMesa {
   /** El volumen y el silencio de cada pista (solo en la mezcla guardada en el proyecto) */
   volumen?: number[];
   silencio?: boolean[];
+  /** El canal de cada músico (en un equipo; las mezclas de antes de la v208 no lo llevan) */
+  musicos?: MusicosMesa;
 }
 
 /** Lo que llega de otro aparato tiene que parecerse a lo de aquí: cada número, número; lo que falte, de serie */
@@ -40,6 +50,25 @@ function limpiar<T>(x: unknown, plantilla: T): T {
 }
 
 export const sanearCanal = (x: unknown): AjustesCanal | null => (x && typeof x === "object" && !Array.isArray(x) ? limpiar(x, AJUSTES_PISTA) : null);
+
+/** El canal de un músico que llega de otro aparato (su volumen, de nada a +12 dB) */
+export function sanearMusico(x: unknown): AjustesCanal | null {
+  const a = sanearCanal(x);
+  return a && { ...a, volumen: Math.max(0, Math.min(4, a.volumen)) };
+}
+/** «cuenta:instrumento:número» (claveMusico) */
+export const claveMusicoValida = (k: unknown): k is string => typeof k === "string" && /^[A-Za-z0-9-]{1,64}:[a-z]{1,12}:\d{1,3}$/.test(k);
+
+/** Los canales de los músicos, revisados y siempre en el mismo orden (para compararlos como texto) */
+export function sanearMusicos(x: unknown): MusicosMesa {
+  const r: MusicosMesa = {};
+  if (!x || typeof x !== "object" || Array.isArray(x)) return r;
+  for (const k of Object.keys(x).filter(claveMusicoValida).sort().slice(0, MAX_MUSICOS)) {
+    const a = sanearMusico((x as Record<string, unknown>)[k]);
+    if (a) r[k] = a;
+  }
+  return r;
+}
 
 const dbMaestro = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(-12, Math.min(12, v)) : 0);
 const general = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(4, v)) : null);
@@ -59,7 +88,22 @@ export function sanearMezcla(x: unknown, n: number): MezclaMesa | null {
   const pistas = Array.from({ length: n }, (_, i) => sanearCanal(o.pistas && (o.pistas as unknown[])[i]) ?? structuredClone(AJUSTES_PISTA));
   const volumen = Array.isArray(o.volumen) && o.volumen.length === n && o.volumen.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 2) ? (o.volumen as number[]) : undefined;
   const silencio = Array.isArray(o.silencio) && o.silencio.length === n && o.silencio.every((v) => typeof v === "boolean") ? (o.silencio as boolean[]) : undefined;
-  return { pistas, ...g, ...(volumen ? { volumen } : {}), ...(silencio ? { silencio } : {}) };
+  const musicos = sanearMusicos(o.musicos);
+  return { pistas, ...g, ...(volumen ? { volumen } : {}), ...(silencio ? { silencio } : {}), ...(Object.keys(musicos).length ? { musicos } : {}) };
+}
+
+/**
+ * ¿Suenan igual dos mezclas? Los canales de músicos que solo están en una de las dos no cuentan: una
+ * mezcla guardada antes de que otro grabara su pista (o de antes de la v208) no dice nada de ella.
+ */
+export function mismaMezcla(a: unknown, b: unknown, n: number): boolean {
+  const x = sanearMezcla(a, n);
+  const y = sanearMezcla(b, n);
+  if (!x || !y) return false;
+  const { musicos: mx = {}, ...rx } = x;
+  const { musicos: my = {}, ...ry } = y;
+  if (JSON.stringify(rx) !== JSON.stringify(ry)) return false;
+  return Object.keys(mx).every((k) => !my[k] || JSON.stringify(mx[k]) === JSON.stringify(my[k]));
 }
 
 /** La mezcla de la Mesa de este aparato ahora (lo que oye) */
@@ -110,8 +154,8 @@ export function ponerMezclaMesa(m: MezclaMesa, n: number, sonido: Sonido | null)
 /** Otro ha movido algo de la Mesa: su inicial sale un momento junto a ello (components/ConsolaMesa) */
 export const EVENTO_AJENO = "galileo:mesa-ajena";
 export interface Ajeno {
-  /** El canal de la Mesa (0 a 7, como en la foto) o la sección general */
-  donde: number | "general";
+  /** El canal de la Mesa (0 a 7, como en la foto), la sección general o la pista de un músico («m:» y su clave) */
+  donde: number | "general" | `m:${string}`;
   texto: string;
   color: string;
 }

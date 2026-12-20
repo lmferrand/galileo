@@ -105,7 +105,14 @@ export default function CanalGrande({ canal: k, indice, anterior, siguiente, ent
           </svg>
         </button>
         <span className={`cg-placa${k.rotulo ? " cinta" : ""}`}>{k.rotulo ?? PLACAS[indice]}</span>
-        <span className="cg-nombre">{k.nombre}</span>
+        {/* (la pista de un músico ya lleva su nombre en la cinta: al lado, sus iniciales) */}
+        {k.quien ? (
+          <b className="cg-quien" style={{ background: k.quien.color }} aria-hidden="true">
+            {k.quien.iniciales}
+          </b>
+        ) : (
+          <span className="cg-nombre">{k.nombre}</span>
+        )}
         <button type="button" className="estudio-boton cg-flecha" onClick={siguiente ?? undefined} disabled={!siguiente} aria-label="Canal siguiente">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M9 5l7 7-7 7" />
