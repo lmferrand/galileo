@@ -9432,3 +9432,44 @@ body:has(.reacciones-barra) .app-pistas {
   margin-left: 0;
   vertical-align: baseline;
 }
+
+/* ---- Tercera tanda (v219) ---- */
+
+/* Buscar canción (con más de 8): del ancho de la lista, de cristal como las tarjetas */
+.biblioteca-buscar {
+  display: block;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 11px 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in oklab, var(--laton) 35%, transparent);
+  background: rgba(20, 10, 5, 0.72);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: var(--texto);
+  font: inherit;
+  font-size: 16px;
+}
+.biblioteca-buscar::placeholder {
+  color: var(--texto-3);
+}
+.biblioteca-buscar:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 2px;
+}
+@media (min-width: 760px) {
+  .biblioteca-buscar {
+    max-width: calc(4 * 160px + 3 * 14px);
+  }
+}
+/* En vertical, «Guardar mi mezcla» en su recuadro, como las demás herramientas */
+.reproductor-panel.sube .guardar {
+  margin-top: 14px;
+  padding: 0 16px;
+  border-radius: 18px;
+  border: 1px solid var(--linea);
+  background: color-mix(in oklab, var(--superficie) 70%, transparent);
+}
+.reproductor-panel.sube .guardar .plegable-cuerpo {
+  padding-bottom: 14px;
+}

@@ -43,6 +43,7 @@ import { borrarCerrando, correrDesde, juntarTramos, MODOS_ARRASTRE, resolverSola
 import type { ClickCancion, Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
 import { colorDe, iniciales } from "@/lib/proyectos/sala";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
+import { paraDedo, useTactil } from "@/lib/tactil";
 import { conMomentos, finDe, lineaEn, type LineaLetra } from "@/lib/pistas/letra";
 import { usePasoAtras } from "@/lib/atras";
 import type { AjustesPiano } from "@/lib/piano/ajustes";
@@ -1012,6 +1013,9 @@ export default function VistaPistas({
 }: Props) {
   // (por encima de todo lo de la Mesa: se puede abrir encima de ella)
   usePasoAtras(true, 7, onCerrar);
+  // Con el dedo, las ayudas sin teclas ni ratón (ver paraDedo)
+  const tactil = useTactil();
+  const dedo = (texto: string) => (tactil ? paraDedo(texto) : texto);
 
   // ---- El candado: en una fila con candado no cambia nada (ni sus trozos, ni sus tomas, ni su automatización) ----
   // (con el equipo terminado, todas: las pistas, las voces y lo que tenga automatización)
@@ -5503,8 +5507,8 @@ export default function VistaPistas({
                 Quitar el rango<span className="vp-atajo"> (Esc)</span>
               </button>
             </div>
-            <p className="vp-ayuda">{nota ?? "Arrastra su franja de arriba para moverlo (con Alt al empezar, una copia); sus bordes cambian dónde empieza y acaba. Con Mayús, sin imán."}</p>
-            {aviso && <p className="vp-aviso">{aviso}</p>}
+            <p className="vp-ayuda">{dedo(nota ?? "Arrastra su franja de arriba para moverlo (con Alt al empezar, una copia); sus bordes cambian dónde empieza y acaba. Con Mayús, sin imán.")}</p>
+            {aviso && <p className="vp-aviso">{dedo(aviso)}</p>}
           </>
         ) : verSeleccion ? (
           <>
@@ -5558,10 +5562,12 @@ export default function VistaPistas({
             {elegidas.length === 1 && inspectorFundidos(elegidas[0].clave)}
             {elegidas.length === 1 && elegidas[0].clip && inspectorBucle(elegidas[0].clip)}
             <p className="vp-ayuda">
-              {nota ??
-                "Arrastra para moverlo, también a otra fila; con Alt, sale una copia. Las esquinas de abajo recortan o recuperan; las de arriba, fundidos. Mayús + clic elige más; las flechas lo empujan 10 ms; S corta en la línea, D duplica, J une; Ctrl + Z deshace."}
+              {dedo(
+                nota ??
+                  "Arrastra para moverlo, también a otra fila; con Alt, sale una copia. Las esquinas de abajo recortan o recuperan; las de arriba, fundidos. Mayús + clic elige más; las flechas lo empujan 10 ms; S corta en la línea, D duplica, J une; Ctrl + Z deshace.",
+              )}
             </p>
-            {aviso && <p className="vp-aviso">{aviso}</p>}
+            {aviso && <p className="vp-aviso">{dedo(aviso)}</p>}
           </>
         ) : tomaSel ? (
           <>
@@ -5789,11 +5795,11 @@ export default function VistaPistas({
               </div>
             )}
             {aviso ? (
-              <p className="vp-aviso">{aviso}</p>
+              <p className="vp-aviso">{dedo(aviso)}</p>
             ) : editando ? (
               <p className="vp-ayuda">Guardando el cambio…</p>
             ) : nota && (piezaSel || tocada(tomaSel)) ? (
-              <p className="vp-ayuda">{nota}</p>
+              <p className="vp-ayuda">{dedo(nota)}</p>
             ) : afinar?.id === tomaSel.id ? null : editable ? (
               <p className="vp-ayuda">
                 {piezaSel
@@ -5837,7 +5843,7 @@ export default function VistaPistas({
               )}
             </div>
             {confirmar === `v:${vozSel}` && preguntaBorrar(`v:${vozSel}`)}
-            {aviso && <p className="vp-aviso">{aviso}</p>}
+            {aviso && <p className="vp-aviso">{dedo(aviso)}</p>}
             {tomas.some((t) => vozDe(t) === vozSel) &&
               empujar(
                 tomas.filter((t) => vozDe(t) === vozSel),
@@ -5910,12 +5916,13 @@ export default function VistaPistas({
                 </button>
               </div>
             )}
-            {aviso ? <p className="vp-aviso">{aviso}</p> : <p className="vp-ayuda">Su volumen, M y S están en su fila; sus efectos, en el inspector.</p>}
+            {aviso ? <p className="vp-aviso">{dedo(aviso)}</p> : <p className="vp-ayuda">Su volumen, M y S están en su fila; sus efectos, en el inspector.</p>}
           </>
         ) : (
           <>
             <p className="vp-ayuda">
-              {componiendo
+              {dedo(
+              componiendo
                 ? "Componiendo «Lo mejor»…"
                 : nota
                   ? nota
@@ -5930,7 +5937,7 @@ export default function VistaPistas({
                       ? "Toca una carpeta de tomas para abrirla y toca la toma que quieras que suene. Arrastra para que entre antes o después."
                       : tomas.length
                         ? "Arrastra una toma o un trozo de pista para que entre antes o después (con Alt, una copia); sus esquinas de abajo lo recortan. Con el ratón, arrastra desde un sitio vacío para elegir varios. Ctrl + Z deshace."
-                        : "Graba en la Mesa con REC: tus tomas salen aquí, cada una en su sitio. Las pistas también se mueven, se copian (Alt) y se recortan por sus esquinas; Ctrl + Z deshace."}
+                        : "Para grabar, ● Grabar (arriba) te lleva a la Mesa: tus tomas salen aquí, cada una en su sitio. Las pistas también se mueven, se copian (Alt) y se recortan por sus esquinas; Ctrl + Z deshace.")}
             </p>
             {copiasRitmo > 0 && !componiendo && (
               <div className="vp-pie-botones">
@@ -5950,7 +5957,7 @@ export default function VistaPistas({
                 ))}
               </div>
             )}
-            {aviso && <p className="vp-aviso">{aviso}</p>}
+            {aviso && <p className="vp-aviso">{dedo(aviso)}</p>}
           </>
         )}
         {compVisto && (

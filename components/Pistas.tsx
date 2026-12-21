@@ -42,6 +42,9 @@ const TEXTO_FASE: Record<FaseMandando, string> = {
   estudio: "Mandándola al estudio…",
 };
 const PESO_MODELO = "285 MB";
+/** Con más canciones que estas, sale «Buscar canción» encima de la lista */
+const MUCHAS = 8;
+const sinTildes = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 export default function Pistas() {
   // (la canción y los equipos, que es lo que se abre casi siempre, se bajan en cuanto el aparato está libre)
@@ -111,6 +114,8 @@ export default function Pistas() {
   // Si al elegir había gráfica gratis (se mira al abrir la hoja: lee lo guardado en el aparato)
   const [conNube, setConNube] = useState(false);
   const recomendarEstudio = conNube || estudioEncendido(estudio);
+  const [busca, setBusca] = useState("");
+  const visibles = !canciones ? [] : canciones.length > MUCHAS && busca.trim() ? canciones.filter((c) => sinTildes(c.nombre).includes(sinTildes(busca.trim()))) : canciones;
 
   usePestanaVisible("pistas");
   // Al ocultarse (cambias de pestaña; ver next.config.ts) se vuelve a la lista, como antes: el
@@ -701,8 +706,20 @@ export default function Pistas() {
             </div>
           )
         ) : (
+          <>
+          {/* Con muchas canciones, buscar por el nombre (sin importar tildes ni mayúsculas) */}
+          {canciones.length > MUCHAS && (
+            <input
+              type="search"
+              className="biblioteca-buscar"
+              placeholder="Buscar canción"
+              aria-label="Buscar canción"
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+            />
+          )}
           <ul>
-            {canciones.map((c) => (
+            {visibles.map((c) => (
               <li key={c.id}>
                 <button type="button" className="biblioteca-fila" onClick={() => setAbierta(c)}>
                   <span
@@ -747,6 +764,8 @@ export default function Pistas() {
               </li>
             ))}
           </ul>
+          {visibles.length === 0 && <p className="biblioteca-vacia">Ninguna canción se llama así.</p>}
+          </>
         )}
       </section>
     </main>

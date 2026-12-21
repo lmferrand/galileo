@@ -3183,6 +3183,25 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     enviarSala({ tipo: "ir", segundo: v, hora: horaComun() }, true);
   };
 
+  // ← y →: 10 segundos atrás o adelante, como los botones. No con la Mesa o la vista de pistas abiertas (tienen
+  // sus teclas), ni en una casilla o un deslizador (ahí las flechas son suyas), ni con una hoja encima.
+  const flechas = useRef({ ir, libre: false, cargando });
+  useEffect(() => {
+    flechas.current = { ir, libre: !soloMesa && !verMesa && !verFilas, cargando };
+  });
+  useEffect(() => {
+    const tecla = (e: KeyboardEvent) => {
+      if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const { ir: saltar, libre, cargando: aunNo } = flechas.current;
+      const el = e.target instanceof Element ? e.target : null;
+      if (!libre || aunNo || el?.closest("input, textarea, select, [contenteditable='true'], [role='slider']") || document.querySelector("[aria-modal='true']")) return;
+      e.preventDefault();
+      saltar(posicion.leer() + (e.key === "ArrowLeft" ? -10 : 10));
+    };
+    document.addEventListener("keydown", tecla);
+    return () => document.removeEventListener("keydown", tecla);
+  }, [posicion]);
+
   const aplicarMezcla = (sin: Pista | null) => {
     setSolo(PISTAS.map(() => false));
     setSilencio(PISTAS.map((p) => p.id === sin));
@@ -3191,7 +3210,24 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const mezclaActiva = (sin: Pista | null) => !algunSolo && volumen.every((v) => v === 1) && PISTAS.every((p, i) => silencio[i] === (p.id === sin));
   const cambiar = (lista: boolean[], i: number) => lista.map((v, j) => (j === i ? !v : v));
   // Tocar un instrumento del escenario: lo quita o lo vuelve a poner (con algún «Solo», lo añade o lo saca del solo).
+  // El aviso «Toca un instrumento…», hasta que lo has hecho una vez (se recuerda en este aparato). La canción
+  // se abre al tocarla, después de cargar la página: aquí ya se puede leer lo guardado.
+  const [sabeInstrumentos, setSabeInstrumentos] = useState(() => {
+    try {
+      return typeof localStorage !== "undefined" && localStorage.getItem("galileo-sabe-instrumentos") === "1";
+    } catch {
+      return false;
+    }
+  });
   const tocarInstrumento = (pista: Pista) => {
+    if (!sabeInstrumentos) {
+      setSabeInstrumentos(true);
+      try {
+        localStorage.setItem("galileo-sabe-instrumentos", "1");
+      } catch {
+        // (sin sitio o en privado: el aviso se va igual en esta canción)
+      }
+    }
     const i = PISTAS.findIndex((p) => p.id === pista);
     if (algunSolo) setSolo((s) => cambiar(s, i));
     else setSilencio((s) => cambiar(s, i));
@@ -3893,7 +3929,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               </section>
             )}
 
-            <p className="escenario-ayuda">Toca un instrumento del estudio para quitarlo o volver a ponerlo.</p>
+            {!sabeInstrumentos && <p className="escenario-ayuda">Toca un instrumento del estudio para quitarlo o volver a ponerlo.</p>}
 
             <section className="mesa" aria-label="Pistas">
               {PISTAS.map((p, i) => {
