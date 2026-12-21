@@ -744,11 +744,29 @@ p {
   background-position: 50% 58%;
   transform: translate3d(var(--gx, 0px), var(--gy, 0px), 0);
 }
-/* PC e iPad tumbado: la foto horizontal */
+/* PC e iPad tumbado: la foto horizontal, entera a lo ancho. Cubriendo la pantalla, en una más estrecha
+   que la foto (el iPad tumbado) se cortaban por los lados las guitarras (21-dic-2026). Si sobra un poco
+   arriba y abajo, se funde con la misma foto desenfocada que va detrás (::before). Dónde queda cada
+   instrumento lo cuenta también lib/fondoInstrumentos (encaje): si cambia aquí, cambiarlo allí. */
 @media (min-aspect-ratio: 1/1) {
+  .fondo-estudio.vertical {
+    container-type: size;
+  }
+  .fondo-estudio.vertical::before {
+    content: "";
+    position: absolute;
+    inset: -40px;
+    background: var(--foto-h) 50% 50% / cover no-repeat;
+    filter: blur(22px) brightness(0.55);
+  }
   .fondo-estudio.vertical .fondo-ambiente {
     background-image: var(--foto-h);
+    background-size: 100% auto;
+    background-repeat: no-repeat;
     background-position: 50% 50%;
+    /* (la foto mide de alto su ancho entre 1,5: el de la pantalla más los 40 px de cada lado) */
+    -webkit-mask: linear-gradient(to bottom, transparent, #000 6%, #000 94%, transparent) 50% 50% / 100% calc((100cqw + 80px) / 1.5) no-repeat;
+    mask: linear-gradient(to bottom, transparent, #000 6%, #000 94%, transparent) 50% 50% / 100% calc((100cqw + 80px) / 1.5) no-repeat;
   }
 }
 /* La pala se mueve un poco al revés que el fondo (profundidad): FondoEstudio le pone el transform

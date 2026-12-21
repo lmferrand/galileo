@@ -7,8 +7,8 @@
 // Cada foto del fondo (lib/instrumentos: `fondo` y `fondoHorizontal`) enseña el estudio sin el
 // instrumento elegido y con los otros dos en sus soportes. Aquí va dónde cae cada uno en su foto
 // (una elipse, en píxeles de la foto) y la cuenta de dónde queda en la pantalla, que repite la de
-// los estilos del fondo (globals.css, «.fondo-estudio.vertical .fondo-ambiente»): la foto cubre la
-// pantalla con 40 px de más por cada lado y se desplaza con el giroscopio (--gx, --gy).
+// los estilos del fondo (globals.css, «.fondo-estudio.vertical .fondo-ambiente»): la foto ocupa la
+// pantalla con 40 px de más por cada lado (la horizontal, entera a lo ancho; la vertical, cubriéndola) y se desplaza con el giroscopio (--gx, --gy).
 // No son botones: el fondo queda detrás de toda la pantalla y lo que se toca se sabe por el sitio.
 
 import type { InstrumentoId } from "./instrumentos";
@@ -58,10 +58,13 @@ const HORIZONTAL: Record<InstrumentoId, FotoFondo> = {
 /** La foto del fondo que toca con esa pantalla y dónde cae en ella: su escala y su esquina */
 function encaje(afinando: InstrumentoId, pantalla: { w: number; h: number }) {
   // (la misma consulta que el CSS: «min-aspect-ratio: 1/1» pone la foto horizontal)
-  const foto = (pantalla.w >= pantalla.h ? HORIZONTAL : VERTICAL)[afinando];
+  const horizontal = pantalla.w >= pantalla.h;
+  const foto = (horizontal ? HORIZONTAL : VERTICAL)[afinando];
   const cajaW = pantalla.w + 2 * SOBRA;
   const cajaH = pantalla.h + 2 * SOBRA;
-  const k = Math.max(cajaW / foto.ancho, cajaH / foto.alto);
+  // La horizontal, entera a lo ancho (en el iPad tumbado no se cortan las guitarras de los lados); la
+  // vertical cubre la pantalla
+  const k = horizontal ? cajaW / foto.ancho : Math.max(cajaW / foto.ancho, cajaH / foto.alto);
   return { foto, k, x0: -SOBRA + (cajaW - foto.ancho * k) * 0.5, y0: -SOBRA + (cajaH - foto.alto * k) * foto.y };
 }
 

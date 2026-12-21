@@ -25,11 +25,14 @@ export default function HuecoIphone() {
     marca.style.cssText = "position:fixed;left:0;bottom:0;width:1px;height:1px;visibility:hidden;pointer-events:none;";
     document.body.appendChild(marca);
     const raiz = document.documentElement;
-    // Solo en el iPhone y el iPad. En Android la pantalla incluye la barra de arriba y la de los
-    // botones del sistema: la resta daría un «hueco» falso y lo de abajo se saldría (19-nov-2026).
-    const esApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    // Solo en el iPhone. En Android la pantalla incluye la barra de arriba y la de los botones del
+    // sistema: la resta daría un «hueco» falso y lo de abajo se saldría (19-nov-2026). En el iPad,
+    // Galileo puede ir en una ventana más pequeña que la pantalla (iPadOS 26, Stage Manager, pantalla
+    // dividida): la resta también daba un hueco que no existe y la página se salía por debajo de la
+    // ventana («Oír las seis» quedaba bajo el Looper, 21-dic-2026).
+    const esIphone = /iPhone|iPod/.test(navigator.userAgent);
     const comoApp =
-      esApple &&
+      esIphone &&
       (matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
     const huecoDe = { vertical: 0, horizontal: 0 };
     const valido = (v: number) => (v > 0 && v < 140 ? Math.round(v) : 0);
