@@ -1,4 +1,4 @@
-// Clavija, looper: recoge lo que entra por el micro (o la interfaz) dentro del hilo
+// Galileo, looper: recoge lo que entra por el micro (o la interfaz) dentro del hilo
 // de audio y lo manda en trozos, cada uno con la hora exacta (reloj del audio) de
 // su primera muestra. Así las capas se colocan en su sitio del bucle.
 

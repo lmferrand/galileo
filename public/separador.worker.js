@@ -1,4 +1,4 @@
-// Clavija: separa una canción en 6 pistas dentro del propio aparato, también en
+// Galileo: separa una canción en 6 pistas dentro del propio aparato, también en
 // el móvil.
 // Modelo: htdemucs_6s (Demucs de Meta, licencia MIT) en ONNX:
 // https://huggingface.co/kramp/htdemucs-6s-webgpu-onnx

@@ -1,4 +1,4 @@
-// Clavija: comprime una pista (Int16 estéreo intercalado, 44,1 kHz) a MP3: para subirla a la nube y
+// Galileo: comprime una pista (Int16 estéreo intercalado, 44,1 kHz) a MP3: para subirla a la nube y
 // para exportar la mezcla o una toma. Usa lamejs (LGPL), que va dentro de la app (public/lamejs, ver
 // su LEEME.txt): así también funciona sin conexión.
 //

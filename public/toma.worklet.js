@@ -1,4 +1,4 @@
-// Clavija, Mesa: graba lo que tocas (las entradas ya con los efectos de la mesa), en estéreo.
+// Galileo, Mesa: graba lo que tocas (las entradas ya con los efectos de la mesa), en estéreo.
 // Manda trozos intercalados (izquierda, derecha, izquierda…) al hilo principal. Antes del primero, a qué
 // hora del sonido empieza (`inicio`): con ella se cuadran las notas del piano y la canción.
 

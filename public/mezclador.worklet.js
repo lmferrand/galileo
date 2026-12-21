@@ -1,4 +1,4 @@
-// Clavija: toca las 6 pistas en tiempo real dentro del hilo de audio.
+// Galileo: toca las 6 pistas en tiempo real dentro del hilo de audio.
 // Cada pista llega como Int16Array estéreo intercalado (L, R, L, R…) a 44,1 kHz y
 // sale por su propia salida (una por pista, ya con su volumen): así cada una pasa
 // por su canal de la Mesa (efectos) antes de juntarse (lib/pistas/reproductor).
