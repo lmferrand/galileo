@@ -110,6 +110,7 @@ export default function Pistas() {
   const [mandando, setMandando] = useState<{ nombre: string; hechas: number; total: number; fase: FaseMandando } | null>(null);
   // Si al elegir había gráfica gratis (se mira al abrir la hoja: lee lo guardado en el aparato)
   const [conNube, setConNube] = useState(false);
+  const recomendarEstudio = conNube || estudioEncendido(estudio);
 
   usePestanaVisible("pistas");
   // Al ocultarse (cambias de pestaña; ver next.config.ts) se vuelve a la lista, como antes: el
@@ -497,32 +498,26 @@ export default function Pistas() {
                 {paraJuntar?.length === 1 ? "Ya la tenías separada en tu lista. Puedes subirla otra vez tal cual, sin separar." : "Ya las tenías separadas en tu lista. Puedes subirlas sin separar."}
               </p>
             )}
-            {paraJuntar?.length === 1 && sinSeparar(true)}
             {!!porSeparar?.length && (
-              <>
-                <button type="button" className="donde-opcion" onClick={separarAqui}>
-                  <span className="donde-titulo">Aquí</span>
-                  <span className="donde-texto">En este aparato. Calidad normal; tarda unos minutos y hay que dejar la app abierta.</span>
-                </button>
+              // Lo mejor, lo primero: el estudio si está a mano (la gráfica gratis o el PC encendido)
+              <div className={`donde-separar${recomendarEstudio ? "" : " aparato-antes"}`}>
                 <button type="button" className="donde-opcion mejor" onClick={() => void separarEnEstudio()}>
-                  <span className="donde-titulo">En el estudio · más calidad</span>
+                  <span className="donde-titulo">
+                    En el estudio · más calidad{recomendarEstudio && <span className="donde-recomendado">Recomendado</span>}
+                  </span>
                   <span className="donde-texto">
-                    {conNube ? (
-                      <>
-                        En una gráfica gratis: menos de un minuto por canción, con la app abierta. Cada persona tiene unas cuantas al día; si se acaban, va al PC del estudio (unos 15 minutos) y vuelve
-                        sola a tu lista.
-                      </>
-                    ) : (
-                      <>
-                        Se separa en el estudio de Galileo y vuelve sola a tu lista, aunque cierres la app. Unos 15 minutos por canción.{" "}
-                        {estudioEncendido(estudio) ? "Ahora está encendido." : "Ahora está apagado: empezará cuando se encienda."}
-                      </>
-                    )}
+                    {conNube
+                      ? "Menos de un minuto por canción, con la app abierta. Unas cuantas gratis al día; luego va al PC del estudio (unos 15 minutos) y vuelve sola a tu lista."
+                      : `Vuelve sola a tu lista aunque cierres la app. Unos 15 minutos por canción. ${estudioEncendido(estudio) ? "Ahora está encendido." : "Ahora está apagado: empezará cuando se encienda."}`}
                   </span>
                 </button>
-              </>
+                <button type="button" className="donde-opcion" onClick={separarAqui}>
+                  <span className="donde-titulo">En este aparato</span>
+                  <span className="donde-texto">Calidad normal. Tarda unos minutos y hay que dejar la app abierta.</span>
+                </button>
+              </div>
             )}
-            {paraJuntar && paraJuntar.length > 1 && sinSeparar(false)}
+            {!!paraJuntar?.length && sinSeparar(paraJuntar.length === 1)}
           </div>
         )}
       </Hoja>
@@ -566,17 +561,19 @@ export default function Pistas() {
       <Hoja abierta={hoja === "ayuda"} titulo="Cómo funciona" onCerrar={cerrarHoja}>
         <ul className="pistas-ayuda">
           <li>
-            <b>Canciones:</b> elige uno o varios mp3, m4a o wav{esMovil ? " de la app Archivos (hasta 8 minutos)" : ""}. Se separan en voz, guitarra, bajo, batería, piano y el resto, aquí mismo y una
-            detrás de otra.
+            <b>Añadir:</b> elige uno o varios mp3, m4a o wav{esMovil ? " de la app Archivos (hasta 8 minutos)" : ""}. Se separan en voz, guitarra, bajo, batería, piano y el resto, cada uno en su
+            pista.
           </li>
           <li>
             <b>.zip:</b> varias canciones juntas. Las que ya vienen separadas entran al momento.
           </li>
           <li>
-            <b>En el estudio:</b> al elegir canciones puedes mandarlas al estudio de Galileo, que separa con más calidad y te las devuelve solas a esta lista (unos 15 minutos por canción; hasta 3 a la
-            vez y de 10 minutos como mucho).
+            <b>En el estudio (más calidad):</b> primero en una gráfica gratis, menos de un minuto por canción con la app abierta (unas cuantas al día). Si se acaban, va al PC del estudio: unos
+            15 minutos por canción, hasta 3 a la vez y de 10 minutos como mucho. Vuelven solas a esta lista.
           </li>
-          <li>La primera vez que separas aquí se descarga el separador ({PESO_MODELO}): mejor con wifi.</li>
+          <li>
+            <b>En este aparato:</b> calidad normal, una detrás de otra. La primera vez se descarga el separador ({PESO_MODELO}): mejor con wifi.
+          </li>
           <li>Las de Apple Music o Spotify no se pueden abrir: vienen protegidas.</li>
           {esMovil && <li>Mientras separa, deja la pantalla encendida y Galileo abierta.</li>}
           {sinGpu && <li>Este navegador solo deja usar un núcleo: separar irá unas cuatro veces más lento.</li>}

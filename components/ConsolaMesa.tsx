@@ -1511,6 +1511,17 @@ export default function ConsolaMesa({
     setEstadoToma("Guardada: ya suena con la canción, también fuera de la Mesa.");
   };
 
+  // Con ratón, al pasar por un botón o un mando sale lo que hace (su nombre para el lector de pantalla),
+  // como en cualquier programa. Solo los que no traen su propio aviso; el marcado se pone al día si cambia.
+  const avisoDelRaton = (e: { target: EventTarget }) => {
+    const el = e.target instanceof Element ? e.target.closest("button, [role='slider'], [role='switch']") : null;
+    if (!(el instanceof HTMLElement)) return;
+    const nombre = el.getAttribute("aria-label");
+    if (!nombre || (el.title && !el.dataset.avisoRaton)) return;
+    el.title = nombre;
+    el.dataset.avisoRaton = "1";
+  };
+
   // ---------- Aviso de mezcla: cuando un instrumento tapa a otro ----------
   // Mientras suena la canción se mira la energía de cada pista (tras su fader) en los graves (donde
   // se pisan el bajo y la batería) y en los medios (donde la guitarra, el piano o el resto tapan la
@@ -2257,7 +2268,7 @@ export default function ConsolaMesa({
       : undefined;
 
   return (
-    <div className={`consola-foto vista-${vista}${disco ? " con-disco" : ""}`} ref={raiz}>
+    <div className={`consola-foto vista-${vista}${disco ? " con-disco" : ""}`} ref={raiz} onMouseOver={avisoDelRaton}>
       {tam && vista === "juntas" && (
         // La grabadora sobre la mesa, una sola pieza (se desliza si no cabe)
         <div className="cf-abajo">

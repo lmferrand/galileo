@@ -9371,3 +9371,64 @@ body:has(.reacciones-barra) .app-pistas {
     padding-inline: 10px;
   }
 }
+
+/* ---- Segunda tanda (v218) ---- */
+
+/* «¿Dónde las separo?»: el estudio primero y marcado si está a mano; si no, el aparato primero */
+.donde-separar {
+  display: grid;
+  gap: 10px;
+}
+.donde-separar.aparato-antes .donde-opcion.mejor {
+  order: 2;
+}
+.donde-recomendado {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--laton-claro);
+  color: #21170c;
+  font-size: 11.5px;
+  font-weight: 800;
+  vertical-align: 2px;
+}
+
+/* La canción en vertical: el panel empieza bajo ▶ y la línea de tiempo; arriba, un hueco transparente
+   que deja ver y tocar los instrumentos. Al deslizar la mezcla hacia arriba, sube tapándolos. */
+.reproductor-panel.sube {
+  padding: 0;
+  background: none;
+  pointer-events: none;
+}
+.reproductor-panel.sube > .reproductor-hueco {
+  height: var(--hueco, 0px);
+}
+.reproductor-panel.sube > .reproductor-contenido {
+  pointer-events: auto;
+  min-height: calc(100% - var(--hueco, 0px));
+  padding: 26px 16px max(28px, env(safe-area-inset-bottom));
+  background: linear-gradient(to bottom, rgba(18, 9, 5, 0) 0, rgba(18, 9, 5, 0.74) 34px, rgba(18, 9, 5, 0.9) 120px, rgba(18, 9, 5, 0.94) 100%);
+}
+/* Velocidad y Tono, cada uno en su línea también en el móvil */
+@media (max-width: 480px) {
+  .practica .practica-titulo {
+    min-width: 92px;
+  }
+}
+/* (al subir, la mezcla se difumina bajo ▶ en vez de cortarse en seco) */
+.reproductor-panel.sube {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
+}
+/* «Recomendado»: al lado del título o, si no cabe, debajo y alineado */
+.donde-opcion .donde-titulo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.donde-opcion .donde-recomendado {
+  margin-left: 0;
+  vertical-align: baseline;
+}

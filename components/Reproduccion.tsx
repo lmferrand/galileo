@@ -3838,7 +3838,14 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         )}
       </div>
 
-      <div className="reproductor-panel" style={horizontal ? undefined : { top: Math.max(pie, finArriba + 8) }}>
+      {/* En vertical, el panel empieza bajo ▶ y la línea de tiempo: un hueco transparente deja ver (y tocar) los
+          instrumentos, y al deslizar la mezcla sube por encima de ellos */}
+      <div
+        className={`reproductor-panel${horizontal ? "" : " sube"}`}
+        style={horizontal ? undefined : ({ top: finArriba + 8, "--hueco": `${Math.max(0, pie - finArriba - 8)}px` } as CSSProperties)}
+      >
+        {!horizontal && <div className="reproductor-hueco" aria-hidden="true" />}
+        <div className="reproductor-contenido">
         {error ? (
           <div className="tarjeta tarjeta-error" role="alert">
             <p>{error}</p>
@@ -3863,7 +3870,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               <button type="button" className="boton-mesa-pistas" onClick={() => setVerMesa(true)}>
                 <IconoMesa />
                 <span className="cancion-ir-textos">
-                  <span>Entrar en la Mesa</span>
+                  <span>La Mesa</span>
                   <small>Tocar y grabar</small>
                 </span>
               </button>
@@ -4187,6 +4194,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
             </section>
           </>
         )}
+        </div>
       </div>
 
       {verMesa && (
