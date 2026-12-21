@@ -106,6 +106,7 @@ import {
 import { VERSION_PULSO } from "@/lib/pistas/pulso";
 import { Posicion, usePosicion } from "@/lib/pistas/posicion";
 import { guardarPosicion, leerPosicion } from "@/lib/pistas/posicionGuardada";
+import { useRepetir } from "@/lib/repetir";
 import { bucleDeCompases, compasesDe, moverBucle, type Bucle } from "@/lib/pistas/compases";
 import PracticaBucle, { type Practica } from "./PracticaBucle";
 import Plegable from "./Plegable";
@@ -268,6 +269,8 @@ interface Props {
    * la misma, y por aquí se le entrega lo de la canción cada vez que cambia (`undefined` al quitarla).
    */
   alMesa?: (pistas: PistasMesa | undefined) => void;
+  /** En el aviso «Gira el móvil» de la Mesa: abrirla tumbada a mano (el iPhone con el giro bloqueado) */
+  alVerTumbada?: () => void;
 }
 
 /** La barra de la posición: se repinta ella sola mientras la canción avanza (lib/pistas/posicion) */
@@ -296,7 +299,7 @@ function TiempoAhora({ posicion }: { posicion: Posicion }) {
   return usePosicion(posicion, formatoTiempo);
 }
 
-export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEntrar = false, canciones, onAbrirOtra, onCambiadas, soloMesa = false, alMesa }: Props) {
+export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEntrar = false, canciones, onAbrirOtra, onCambiadas, soloMesa = false, alMesa, alVerTumbada }: Props) {
   const rep = useRef<Reproductor | null>(null);
   useEffect(() => bajarCuandoPuedas(cargarMesa, cargarVista), []);
   const [cargando, setCargando] = useState(true);
@@ -3331,6 +3334,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
 
   // ---- Velocidad ----
   const cambiarVelocidad = (delta: number) => setVelocidad((v) => Math.round(Math.max(VEL_MIN, Math.min(VEL_MAX, v + delta)) * 100) / 100);
+  // − y + de Velocidad y Tono: mantenidos pulsados, siguen solos (lib/repetir)
+  const masLento = useRepetir(() => cambiarVelocidad(-0.05));
+  const masRapido = useRepetir(() => cambiarVelocidad(0.05));
+  const bajarTono = useRepetir(() => setTono((t) => Math.max(-6, t - 1)), 420, 260);
+  const subirTono = useRepetir(() => setTono((t) => Math.min(6, t + 1)), 420, 260);
 
   // ---- Guardar la mezcla ----
   /** Los que suenan, para el nombre del archivo */
@@ -4069,13 +4077,13 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               <div className="practica-fila">
                 <span className="practica-titulo">Velocidad</span>
                 <div className="paso-a-paso">
-                  <button type="button" className="boton-redondo" onClick={() => cambiarVelocidad(-0.05)} disabled={velocidad <= VEL_MIN} aria-label="Más lento">
+                  <button type="button" className="boton-redondo" {...masLento} disabled={velocidad <= VEL_MIN} aria-label="Más lento">
                     −
                   </button>
                   <output className="paso-valor" aria-live="polite">
                     {Math.round(velocidad * 100)} %
                   </output>
-                  <button type="button" className="boton-redondo" onClick={() => cambiarVelocidad(0.05)} disabled={velocidad >= VEL_MAX} aria-label="Más rápido">
+                  <button type="button" className="boton-redondo" {...masRapido} disabled={velocidad >= VEL_MAX} aria-label="Más rápido">
                     +
                   </button>
                 </div>
@@ -4090,13 +4098,13 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               <div className="practica-fila">
                 <span className="practica-titulo">Tono</span>
                 <div className="paso-a-paso">
-                  <button type="button" className="boton-redondo" onClick={() => setTono((t) => Math.max(-6, t - 1))} disabled={tono <= -6} aria-label="Bajar un semitono">
+                  <button type="button" className="boton-redondo" {...bajarTono} disabled={tono <= -6} aria-label="Bajar un semitono">
                     −
                   </button>
                   <output className="paso-valor tono-valor" aria-live="polite">
                     {tono === 0 ? "Original" : `${tono > 0 ? "+" : "−"}${Math.abs(tono)}`}
                   </output>
-                  <button type="button" className="boton-redondo" onClick={() => setTono((t) => Math.min(6, t + 1))} disabled={tono >= 6} aria-label="Subir un semitono">
+                  <button type="button" className="boton-redondo" {...subirTono} disabled={tono >= 6} aria-label="Subir un semitono">
                     +
                   </button>
                 </div>
@@ -4295,6 +4303,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       {verMesa && (
         <EstudioMesa
           onCerrar={cerrarMesa}
+          alVerTumbada={alVerTumbada}
           pistas={pistasMesa}
           enConsola={mesaDirecta}
           selector={canciones && onAbrirOtra ? { canciones, actual: cancion.id, onElegir: onAbrirOtra, onCambiadas: onCambiadas ?? (() => undefined) } : undefined}

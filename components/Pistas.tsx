@@ -23,6 +23,8 @@ import { usePestanaVisible } from "@/lib/pestana";
 import { avisarSiNoMiras } from "@/lib/pistas/avisoLista";
 import { cargarEjemplo, ID_EJEMPLO, PESO_EJEMPLO } from "@/lib/pistas/ejemplo";
 import { useTactil } from "@/lib/tactil";
+import { usePasoAtras } from "@/lib/atras";
+import { SALIR_DEL_MARCO } from "@/lib/mesa/tumbada";
 
 // (las partes grandes se bajan al abrirlas, o antes, cuando el aparato está libre)
 const cargarReproduccion = () => import("./Reproduccion");
@@ -178,6 +180,27 @@ export default function Pistas() {
       if (tandaDeUna) setAbierta(nueva);
     });
   }, [sep.terminada, recargar, tandaDeUna]);
+
+  // La Mesa tumbada a mano (el iPhone con el giro bloqueado), como en la pestaña «Mesa»: un marco girado con
+  // la misma Mesa y esta canción dentro. La canción se cierra aquí mientras tanto (suena en el marco) y, al
+  // salir, se vuelve a abrir: así se ve lo que hayas grabado dentro.
+  const [tumbada, setTumbada] = useState<Cancion | null>(null);
+  const salirDeTumbada = useCallback(() => {
+    if (tumbada) {
+      setMesaAlEntrar(false);
+      setAbierta(tumbada);
+    }
+    setTumbada(null);
+  }, [tumbada]);
+  useEffect(() => {
+    if (!tumbada) return;
+    const alMensaje = (e: MessageEvent) => {
+      if (e.origin === window.location.origin && e.data === SALIR_DEL_MARCO) salirDeTumbada();
+    };
+    window.addEventListener("message", alMensaje);
+    return () => window.removeEventListener("message", alMensaje);
+  }, [tumbada, salirDeTumbada]);
+  usePasoAtras(tumbada !== null, 1, salirDeTumbada);
 
   // Pantalla encendida mientras separa o manda a la gráfica (si se apaga, el iPhone lo para).
   const trabajando = sep.trabajo !== null;
@@ -338,6 +361,19 @@ export default function Pistas() {
     return <Directo repertorio={directo} canciones={canciones ?? []} onSalir={() => setDirecto(null)} />;
   }
 
+  if (tumbada) {
+    return (
+      <main className="app app-pistas">
+        <iframe
+          className="mesa-tumbada"
+          src={`/mesa/tumbada?cancion=${encodeURIComponent(tumbada.id)}`}
+          title="La Mesa, tumbada"
+          allow="microphone; camera; autoplay; screen-wake-lock"
+        />
+      </main>
+    );
+  }
+
   if (abierta) {
     return (
       <Reproduccion
@@ -352,6 +388,11 @@ export default function Pistas() {
         onRenombrada={recargar}
         onCambiadas={recargar}
         mesaAlEntrar={mesaAlEntrar}
+        alVerTumbada={() => {
+          setTumbada(abierta);
+          setAbierta(null);
+          setClaveAbierta(null);
+        }}
         canciones={canciones ?? []}
         onAbrirOtra={(c) => {
           // Desde la placa de la Mesa: misma clave, así la Mesa no se desmonta (cambia la canción por dentro)

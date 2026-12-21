@@ -21,6 +21,9 @@ const orientacion = (): Orientacion | null => (typeof screen !== "undefined" && 
 const esMovil = () => typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) <= 600;
 
 /** ¿Este aparato deja tumbar la pantalla desde la app? (para enseñar el botón) */
+/** El marco de la Mesa tumbada pide salir con este mensaje (a la pantalla que lo abrió) */
+export const SALIR_DEL_MARCO = "galileo:salir-tumbada";
+
 export const puedeTumbarse = (): boolean => !!orientacion()?.lock && esMovil();
 
 /**

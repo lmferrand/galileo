@@ -9519,3 +9519,13 @@ body:has(.reacciones-barra) .app-pistas {
 .repertorio-primera {
   margin-top: 4px;
 }
+
+/* ---- Quinta tanda (v221) ---- */
+
+/* − y + de Velocidad y Tono se mantienen pulsados: sin menú ni selección al dejar el dedo */
+.paso-a-paso .boton-redondo {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}

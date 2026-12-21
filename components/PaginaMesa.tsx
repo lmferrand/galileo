@@ -26,11 +26,11 @@ import { listarCanciones } from "@/lib/pistas/almacen";
 import type { Cancion } from "@/lib/pistas/tipos";
 import { usePestanaVisible } from "@/lib/pestana";
 import { usePasoAtras } from "@/lib/atras";
+import { SALIR_DEL_MARCO } from "@/lib/mesa/tumbada";
 
 // Con memo: cada vez que entrega lo de la canción esta pantalla se repinta, y no debe repintarla a ella
 const Motor = memo(Reproduccion);
 const SIN_CANCIONES: Cancion[] = [];
-const SALIR_DEL_MARCO = "galileo:salir-tumbada";
 
 export default function PaginaMesa({ enMarco = false }: { enMarco?: boolean }) {
   usePestanaVisible("mesa");
