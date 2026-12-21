@@ -3199,7 +3199,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     enviarSala({ tipo: "ir", segundo: v, hora: horaComun() }, true);
   };
 
-  // ← y →: 10 segundos atrás o adelante, como los botones. No con la Mesa o la vista de pistas abiertas (tienen
+  // ← y → (y RePág / AvPág, las de un pedal Bluetooth de pasar páginas): 10 segundos atrás o adelante, como los botones. No con la Mesa o la vista de pistas abiertas (tienen
   // sus teclas), ni en una casilla o un deslizador (ahí las flechas son suyas), ni con una hoja encima.
   // Dónde la dejas (al salir, al cambiar de canción o al cerrar la app), para seguir ahí la próxima vez.
   // Solo con la canción ya abierta, y no en las de un proyecto (ahí manda la sesión) ni en la Mesa suelta.
@@ -3238,12 +3238,13 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   });
   useEffect(() => {
     const tecla = (e: KeyboardEvent) => {
-      if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const atras = e.key === "ArrowLeft" || e.key === "PageUp";
+      if ((!atras && e.key !== "ArrowRight" && e.key !== "PageDown") || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const { ir: saltar, libre, cargando: aunNo } = flechas.current;
       const el = e.target instanceof Element ? e.target : null;
       if (!libre || aunNo || el?.closest("input, textarea, select, [contenteditable='true'], [role='slider']") || document.querySelector("[aria-modal='true']")) return;
       e.preventDefault();
-      saltar(posicion.leer() + (e.key === "ArrowLeft" ? -10 : 10));
+      saltar(posicion.leer() + (atras ? -10 : 10));
     };
     document.addEventListener("keydown", tecla);
     return () => document.removeEventListener("keydown", tecla);

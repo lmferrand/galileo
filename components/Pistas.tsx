@@ -634,7 +634,7 @@ export default function Pistas() {
           {sinGpu && <li>Este navegador solo deja usar un núcleo: separar irá unas cuatro veces más lento.</li>}
           {!tactil && (
             <li>
-              <b>Teclas del ordenador:</b> Espacio toca y para; ← y → saltan 10 segundos. En la vista de pistas, sus teclas salen en su ayuda (?), y ahí se pueden cambiar.
+              <b>Teclas del ordenador:</b> Espacio (o ⏯) toca y para; ← y → (o RePág y AvPág, las de un pedal de pasar páginas) saltan 10 segundos. En la vista de pistas, sus teclas salen en su ayuda (?), y ahí se pueden cambiar.
             </li>
           )}
         </ul>
