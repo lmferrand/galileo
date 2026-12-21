@@ -1997,7 +1997,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     const t = tomasAhora.current.find((x) => x.id === idToma);
     if (!t) return "Esa toma ya no está.";
     try {
-      const { analisis, a } = await analisisDe(t, progreso);
+      const { analisis, a, datos } = await analisisDe(t, progreso);
       const la4 = leerPreferencias().la4;
       const notas = notasDeVoz(analisis, la4);
       if (!notas.length) return "No se oye ninguna nota clara en esta toma.";
@@ -2012,6 +2012,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
             : null,
         auto: r?.tipo === "auto" ? r : null,
         desde: a,
+        voz: datos,
+        analisis,
+        la4,
       };
     } catch (err) {
       return motivoDe(err, "No se ha podido escuchar esa toma.");

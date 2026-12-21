@@ -6,13 +6,15 @@
 // «Imán a la nota», de semitono en semitono; la «Corrección» lleva las demás al centro de su nota buena de
 // la escala. Cada nota elegida tiene sus asas: afinar fino, enderezar la entrada y la salida y más o menos
 // vibrato (y lo mismo en el panel de abajo de la barra); «Suavidad» hace que el paso de una nota a otra vaya
-// de golpe o deslizando. Cada cambio se oye al momento en la misma toma (la voz que grabaste se guarda
+// de golpe o deslizando. Al tocar una nota suena (tu voz, tal como va a quedar) y al arrastrarla la oyes subir
+// o bajar en directo (lib/pistas/oirNota). Cada cambio se pone al momento en la misma toma (la voz que grabaste se guarda
 // aparte: «Como estaba» vuelve a ella), y ↶ ↷ deshacen y rehacen dentro del afinador (lib/pistas/notasVoz).
 
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as EventoPuntero, type ReactNode } from "react";
 import { nombreNota, type Notacion } from "@/lib/notas";
-import { enEscala, nombreTonalidad, type Tonalidad } from "@/lib/pistas/afinarVoz";
-import { FORMA_IGUAL, formaIgual, hayCambios, metasDeNotas, movidasDeDestinos, SEG_PUNTO, subidas, tonalidadDeEscala, type FormaNota, type NotaVoz } from "@/lib/pistas/notasVoz";
+import { correcciones, enEscala, nombreTonalidad, type Analisis, type Tonalidad } from "@/lib/pistas/afinarVoz";
+import { OirNota } from "@/lib/pistas/oirNota";
+import { FORMA_IGUAL, formaIgual, hayCambios, metasDeNotas, movidasDeDestinos, SEG_PUNTO, subidas, tonalidadDeEscala, vecesDeNotas, type FormaNota, type NotaVoz } from "@/lib/pistas/notasVoz";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { idNuevo } from "@/lib/pistas/tomas";
 import type { RecetaAfinar } from "@/lib/pistas/tipos";
@@ -30,6 +32,10 @@ export interface DatosNotas {
   auto: RecetaAuto | null;
   /** Fotograma de su archivo en que empieza la voz analizada */
   desde: number;
+  /** Lo que suena de la toma sin afinar (las dos orejas) y su análisis: para oír cada nota al tocarla o moverla */
+  voz: Int16Array;
+  analisis: Analisis;
+  la4: number;
 }
 
 interface Props {
@@ -84,7 +90,8 @@ const centimos = (m: number) => {
 const textoAltura = (m: number, notacion: Notacion) => `${nombreConOctava(m, notacion)}${centimos(m) ? ` ${centimos(m)}` : ""}`;
 const NEGRAS = new Set([1, 3, 6, 8, 10]);
 const esNegra = (m: number) => NEGRAS.has(((m % 12) + 12) % 12);
-const CLAVE_IMAN = "galileo:afinador:iman";
+// (otra clave desde la v212: de entrada, apagado para todos; la nota va poco a poco)
+const CLAVE_IMAN = "galileo:afinador:iman2";
 /** Lo que tiene que medir una nota (px) para enseñar sus asas sin que se pisen */
 const ANCHO_ASAS = 36;
 const textoFuerza = (f: number) => (f < 0.2 ? "Natural" : f < 0.45 ? "Suave" : f < 0.7 ? "Firme" : f < 0.9 ? "Fuerte" : "Robot");
@@ -266,6 +273,52 @@ export default function EditorNotas({ pestanas, nombre, nombreVoz, color, ondas,
     setElegida(e.elegida);
     setConAuto(e.auto);
   };
+  // ---- Oír la nota al tocarla o moverla: su trozo de voz tal como va a quedar (lib/pistas/oirNota) ----
+  const oido = useRef<OirNota | null>(null);
+  const oidoDe = () => (datos ? (oido.current ??= new OirNota(datos.voz, datos.analisis.f0)) : null);
+  useEffect(
+    () => () => {
+      oido.current?.cerrar();
+      oido.current = null;
+    },
+    [],
+  );
+  /** Lo que se sube la voz cada 10 ms con este estado (la misma cuenta que la toma afinada) */
+  const vecesDe = (e: Estado): Float32Array | null => {
+    if (!datos) return null;
+    if (e.auto && datos.auto) {
+      const r = datos.auto;
+      const ton: Tonalidad = r.escala === "sola" ? datos.tonalidad : { tonica: r.tonica, modo: r.modo };
+      return correcciones(datos.analisis, ton, r.fuerza, datos.la4);
+    }
+    const ton = tonalidadDeEscala(e.elegida, datos.tonalidad);
+    return vecesDeNotas(datos.analisis, datos.notas, e.destinos, entre(e.correccion, 0, 1), ton, { formas: e.formas, suavidad: e.suavidad, la4: datos.la4 });
+  };
+  /** Suena la nota i con este estado: `repetir`, mientras la tengas pulsada; si no, una vez */
+  const oirNota = (i: number, e: Estado, repetir: boolean) => {
+    const n = datos?.notas[i];
+    const v = vecesDe(e);
+    if (n && v) oidoDe()?.tocar(n.ini, n.fin, v, repetir);
+  };
+  /** La nota que suena, con otro estado (mientras la mueves): sube o baja donde iba */
+  const oirCambio = (e: Estado) => {
+    const v = vecesDe(e);
+    if (v) oido.current?.cambiar(v);
+  };
+  /** Con los mandos de la nota: suena mientras los mueves y acaba su vuelta al dejarlos */
+  const finMando = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const oirMando = (i: number, e: Estado) => {
+    const n = datos?.notas[i];
+    const o = oidoDe();
+    if (!n || !o) return;
+    if (o.suena(n.ini, n.fin)) oirCambio(e);
+    else oirNota(i, e, true);
+    if (finMando.current) clearTimeout(finMando.current);
+    finMando.current = setTimeout(() => {
+      finMando.current = null;
+      oido.current?.soltar(true);
+    }, 400);
+  };
   /** Un cambio hecho: se apunta lo de antes para ↶, se queda el nuevo y se oye */
   const hacer = (nuevo: Estado, antes: Estado = ahora) => {
     setHistoria((h) => ({ atras: [...h.atras, antes].slice(-100), adelante: [] }));
@@ -322,16 +375,17 @@ export default function EditorNotas({ pestanas, nombre, nombreVoz, color, ondas,
       setBaseFino(null);
       hacer(nuevo, g.antes);
     }, 350);
+    return nuevo;
   };
   const moverCorreccion = (v: number) => moverMando({ correccion: v, auto: false });
   const conForma = (fs: (FormaNota | null)[], i: number, f: FormaNota | null) => fs.map((x, j) => (j === i ? (formaIgual(f) ? null : f) : x));
   /** Cambia la forma de la nota i (lo que no se diga, como estaba) */
   const formaCon = (i: number, cambio: Partial<FormaNota>): FormaNota => ({ ...(formas[i] ?? FORMA_IGUAL), ...cambio });
-  const moverForma = (i: number, cambio: Partial<FormaNota>) => moverMando({ formas: conForma(formas, i, formaCon(i, cambio)), auto: false });
+  const moverForma = (i: number, cambio: Partial<FormaNota>) => oirMando(i, moverMando({ formas: conForma(formas, i, formaCon(i, cambio)), auto: false }));
   const moverFino = (i: number, c: number) => {
     const base = baseFino ?? Math.round(metas[i]);
     if (baseFino === null) setBaseFino(base);
-    moverMando({ destinos: conDestino(destinos, i, limitar(i, base + c / 100)), auto: false });
+    oirMando(i, moverMando({ destinos: conDestino(destinos, i, limitar(i, base + c / 100)), auto: false }));
   };
   const cambiarEscala = (v: string) => {
     // (sin corrección, la escala solo cambia lo que se ve: nada que rehacer)
@@ -363,6 +417,7 @@ export default function EditorNotas({ pestanas, nombre, nombreVoz, color, ondas,
     const conImanAhora = iman !== e.shiftKey;
     arrastre.current = { i, y: e.clientY, desde: conImanAhora ? Math.round(metas[i]) : metas[i], movido: false, antes: ahora };
     setFijo({ alto, bajo });
+    oirNota(i, ahora, true);
   };
   const alMover = (e: EventoPuntero<HTMLButtonElement>) => {
     const a = arrastre.current;
@@ -373,11 +428,14 @@ export default function EditorNotas({ pestanas, nombre, nombreVoz, color, ondas,
     const m = iman !== e.shiftKey ? Math.round(a.desde + d) : a.desde + d;
     setDestinos((ds) => conDestino(ds, a.i, limitar(a.i, m)));
     setConAuto(false);
+    oirCambio({ ...a.antes, destinos: conDestino(a.antes.destinos, a.i, limitar(a.i, m)), auto: false });
   };
   const alSoltar = (e: EventoPuntero<HTMLButtonElement>) => {
     const a = arrastre.current;
     arrastre.current = null;
     setFijo(null);
+    // (un toque corto: la nota se oye entera; tras moverla, se apaga y se pone en la toma)
+    oido.current?.soltar(!a?.movido);
     if (!a?.movido) return;
     const d = (a.y - e.clientY) / FILA;
     const m = limitar(a.i, iman !== e.shiftKey ? Math.round(a.desde + d) : a.desde + d);
@@ -387,6 +445,7 @@ export default function EditorNotas({ pestanas, nombre, nombreVoz, color, ondas,
     const a = arrastre.current;
     arrastre.current = null;
     setFijo(null);
+    oido.current?.soltar(false);
     if (a?.movido) poner(a.antes);
   };
 
@@ -410,24 +469,29 @@ export default function EditorNotas({ pestanas, nombre, nombreVoz, color, ondas,
     const f = formas[i] ?? FORMA_IGUAL;
     tirandoAsa.current = { asa: cual, i, y: e.clientY, desde: cual === "fino" ? metas[i] : f[cual], movido: false, antes: ahora };
     setFijo({ alto, bajo });
+    oirNota(i, ahora, true);
   };
   const alMoverAsa = (e: EventoPuntero<HTMLSpanElement>) => {
     const a = tirandoAsa.current;
     if (!a) return;
     if (!a.movido && Math.abs(a.y - e.clientY) < 3) return;
     a.movido = true;
-    poner(estadoAsa(a, e.clientY));
+    const nuevo = estadoAsa(a, e.clientY);
+    poner(nuevo);
+    oirCambio(nuevo);
   };
   const alSoltarAsa = (e: EventoPuntero<HTMLSpanElement>) => {
     const a = tirandoAsa.current;
     tirandoAsa.current = null;
     setFijo(null);
+    oido.current?.soltar(!a?.movido);
     if (a?.movido) hacer(estadoAsa(a, e.clientY), a.antes);
   };
   const cancelarAsa = () => {
     const a = tirandoAsa.current;
     tirandoAsa.current = null;
     setFijo(null);
+    oido.current?.soltar(false);
     if (a?.movido) poner(a.antes);
   };
 
@@ -494,11 +558,17 @@ export default function EditorNotas({ pestanas, nombre, nombreVoz, color, ondas,
     }
     if (conAuto && datos?.auto)
       return `Suena afinada con «Afinar la voz» (${nombreTonalidad(tonalidadDeEscala(datos.auto.escala, datos.tonalidad), notacion)}, ${textoFuerza(datos.auto.fuerza)}). Si mueves una nota o la corrección, se afina aquí desde tu voz tal como la grabaste.`;
-    return `Arrastra una nota arriba o abajo: ${iman ? "va de semitono en semitono" : "va poco a poco, en céntimos"} (Mayús, al revés). Se oye al soltarla, en la misma toma. Toca el fondo para oír desde ahí.`;
+    return `Arrastra una nota arriba o abajo: ${iman ? "va de semitono en semitono" : "va poco a poco, en céntimos"} (Mayús, al revés), y la oyes subir o bajar mientras la mueves; en la toma se pone al soltarla. Toca una nota para oírla; toca el fondo para oír desde ahí.`;
   })();
 
   return (
-    <section className="vp-notas" style={{ "--color": color, "--fila": `${FILA}px` } as CSSProperties} aria-label={`Afinador de ${nombre}`}>
+    <section
+      className="vp-notas"
+      style={{ "--color": color, "--fila": `${FILA}px` } as CSSProperties}
+      aria-label={`Afinador de ${nombre}`}
+      // (en el móvil el sonido solo se puede encender al levantar el dedo: el primer toque lo deja listo)
+      onPointerUpCapture={() => oidoDe()?.despertar()}
+    >
       <header className="vp-notas-barra">
         {pestanas}
         <span className="vp-notas-titulo">
@@ -750,10 +820,14 @@ export default function EditorNotas({ pestanas, nombre, nombreVoz, color, ondas,
                           const lado = e.key === "ArrowUp" ? 1 : -1;
                           // (de semitono en semitono, al de al lado; con Mayús, 10 céntimos)
                           const m = e.shiftKey ? meta + lado * 0.1 : lado > 0 ? Math.floor(meta + 1e-6) + 1 : Math.ceil(meta - 1e-6) - 1;
-                          hacer({ ...ahora, destinos: conDestino(destinos, i, limitar(i, Math.round(m * 1000) / 1000)), auto: false });
+                          const nuevo: Estado = { ...ahora, destinos: conDestino(destinos, i, limitar(i, Math.round(m * 1000) / 1000)), auto: false };
+                          hacer(nuevo);
+                          oirNota(i, nuevo, false);
                         } else if ((e.key === "0" || e.key === "Delete" || e.key === "Backspace") && (destinos[i] !== null || !formaIgual(formas[i]))) {
                           e.preventDefault();
-                          hacer({ ...ahora, destinos: conDestino(destinos, i, null), formas: conForma(formas, i, null), auto: false });
+                          const nuevo: Estado = { ...ahora, destinos: conDestino(destinos, i, null), formas: conForma(formas, i, null), auto: false };
+                          hacer(nuevo);
+                          oirNota(i, nuevo, false);
                         }
                       }}
                     >
