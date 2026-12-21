@@ -9473,3 +9473,49 @@ body:has(.reacciones-barra) .app-pistas {
 .reproductor-panel.sube .guardar .plegable-cuerpo {
   padding-bottom: 14px;
 }
+
+/* ---- Cuarta tanda (v220) ---- */
+
+/* «Seguías en 1:23 · Desde el principio»: abajo, encima de todo, se va solo */
+.seguias {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 6px 6px 6px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 178, 106, 0.45);
+  background: rgba(20, 10, 5, 0.9);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: #f3e8d6;
+  font-size: 14px;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  animation: seguias-entra 240ms ease-out;
+}
+.seguias .boton-texto {
+  margin: 0;
+  padding: 7px 12px;
+  color: #f1d59d;
+}
+@keyframes seguias-entra {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .seguias {
+    animation: none;
+  }
+}
+/* Repertorio sin canciones: el botón para añadir la primera */
+.repertorio-primera {
+  margin-top: 4px;
+}

@@ -10,9 +10,11 @@ import { guardarRepertorios, leerRepertorios, nuevoRepertorio, type Repertorio a
 interface Props {
   canciones: Cancion[];
   onDirecto: (r: TipoRepertorio) => void;
+  /** Sin canciones todavía: ir a añadir una (cierra esto y abre el selector de archivos) */
+  onAnadir?: () => void;
 }
 
-export default function Repertorio({ canciones, onDirecto }: Props) {
+export default function Repertorio({ canciones, onDirecto, onAnadir }: Props) {
   const [lista, setLista] = useState<TipoRepertorio[]>(() => (typeof window === "undefined" ? [] : leerRepertorios()));
   const [editando, setEditando] = useState<string | null>(null);
   const [nombre, setNombre] = useState("");
@@ -83,7 +85,13 @@ export default function Repertorio({ canciones, onDirecto }: Props) {
 
         <h3>Añadir</h3>
         {canciones.filter((c) => !enEdicion.canciones.includes(c.id)).length === 0 ? (
-          <p className="practica-ayuda">{canciones.length === 0 ? "Primero separa o añade canciones en el Estudio." : "Ya están todas tus canciones."}</p>
+          canciones.length === 0 && onAnadir ? (
+            <button type="button" className="boton-principal repertorio-primera" onClick={onAnadir}>
+              ＋ Añadir una canción
+            </button>
+          ) : (
+            <p className="practica-ayuda">{canciones.length === 0 ? "Primero separa o añade canciones en el Estudio." : "Ya están todas tus canciones."}</p>
+          )
         ) : (
           <div className="repertorio-anadir">
             {canciones

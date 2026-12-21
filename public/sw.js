@@ -15,7 +15,7 @@
 // copia y siguen probando la red por detrás) hasta que vuelva a contestar: si no, cada pestaña
 // sumaba sus segundos de espera.
 
-const CACHE = "clavija-app-v219";
+const CACHE = "clavija-app-v220";
 // El motor de los modelos que escuchan música (13 MB): no cambia con cada versión de la app, así que se guarda aparte
 const CACHE_MOTOR = "clavija-modelo-motor";
 

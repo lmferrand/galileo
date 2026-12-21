@@ -20,7 +20,9 @@ import { esMovil as esAparatoMovil } from "@/lib/pistas/aparato";
 import { formatoMB, formatoTiempo, PISTAS, type Cancion } from "@/lib/pistas/tipos";
 import { mantenerPantalla, type BloqueoPantalla } from "@/lib/pantalla";
 import { usePestanaVisible } from "@/lib/pestana";
+import { avisarSiNoMiras } from "@/lib/pistas/avisoLista";
 import { cargarEjemplo, ID_EJEMPLO, PESO_EJEMPLO } from "@/lib/pistas/ejemplo";
+import { useTactil } from "@/lib/tactil";
 
 // (las partes grandes se bajan al abrirlas, o antes, cuando el aparato está libre)
 const cargarReproduccion = () => import("./Reproduccion");
@@ -115,6 +117,7 @@ export default function Pistas() {
   const [conNube, setConNube] = useState(false);
   const recomendarEstudio = conNube || estudioEncendido(estudio);
   const [busca, setBusca] = useState("");
+  const tactil = useTactil();
   const visibles = !canciones ? [] : canciones.length > MUCHAS && busca.trim() ? canciones.filter((c) => sinTildes(c.nombre).includes(sinTildes(busca.trim()))) : canciones;
 
   usePestanaVisible("pistas");
@@ -170,6 +173,7 @@ export default function Pistas() {
     if (!sep.terminada) return;
     const nueva = sep.terminada;
     olvidarTerminada();
+    avisarSiNoMiras(nueva.nombre);
     recargar().then(() => {
       if (tandaDeUna) setAbierta(nueva);
     });
@@ -309,6 +313,7 @@ export default function Pistas() {
           if (!separadas.length) throw new ErrorNube("error", "La gráfica no ha devuelto las pistas.");
           setMandando(null);
           fallos = await anadirYaSeparadas(separadas.slice(0, 1), fallos, lista.length === 1);
+          avisarSiNoMiras(nombre);
           continue;
         } catch (e) {
           const cupo = e instanceof ErrorNube && e.motivo === "cupo";
@@ -457,6 +462,10 @@ export default function Pistas() {
             setHoja(null);
             setDirecto(r);
           }}
+          onAnadir={() => {
+            setHoja(null);
+            entrada.current?.click();
+          }}
         />
       </Hoja>
 
@@ -582,6 +591,11 @@ export default function Pistas() {
           <li>Las de Apple Music o Spotify no se pueden abrir: vienen protegidas.</li>
           {esMovil && <li>Mientras separa, deja la pantalla encendida y Galileo abierta.</li>}
           {sinGpu && <li>Este navegador solo deja usar un núcleo: separar irá unas cuatro veces más lento.</li>}
+          {!tactil && (
+            <li>
+              <b>Teclas del ordenador:</b> Espacio toca y para; ← y → saltan 10 segundos. En la vista de pistas, sus teclas salen en su ayuda (?), y ahí se pueden cambiar.
+            </li>
+          )}
         </ul>
         {canciones !== null && !canciones.some((c) => c.id === ID_EJEMPLO) && (
           <div className="ejemplo">
@@ -618,7 +632,10 @@ export default function Pistas() {
           {mandando.fase !== "estudio" && <p className="pistas-letra-pequena">Deja Galileo abierta hasta que acabe.</p>}
         </div>
       )}
-      <EstudioEncargos version={versionEstudio} onEstado={setEstudio} onRecibida={() => void recargar()} />
+      <EstudioEncargos version={versionEstudio} onEstado={setEstudio} onRecibida={(c) => {
+          avisarSiNoMiras(c.nombre);
+          void recargar();
+        }} />
 
       {sep.trabajo && <TarjetaTrabajo trabajo={sep.trabajo} enCola={sep.enCola} tanda={sep.tanda} />}
 

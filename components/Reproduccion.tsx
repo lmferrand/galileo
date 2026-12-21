@@ -105,6 +105,7 @@ import {
 } from "@/lib/pistas/ajustesCancion";
 import { VERSION_PULSO } from "@/lib/pistas/pulso";
 import { Posicion, usePosicion } from "@/lib/pistas/posicion";
+import { guardarPosicion, leerPosicion } from "@/lib/pistas/posicionGuardada";
 import { bucleDeCompases, compasesDe, moverBucle, type Bucle } from "@/lib/pistas/compases";
 import PracticaBucle, { type Practica } from "./PracticaBucle";
 import Plegable from "./Plegable";
@@ -299,6 +300,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const rep = useRef<Reproductor | null>(null);
   useEffect(() => bajarCuandoPuedas(cargarMesa, cargarVista), []);
   const [cargando, setCargando] = useState(true);
+  /** Al abrir, siguió donde la dejaste: en qué segundo (para el aviso «Seguías en…») */
+  const [seguias, setSeguias] = useState<number | null>(null);
   // Separada en el PC con BS-RoFormer (ya reparte bien los graves) o tus pistas: no se limpia el bajo
   const sinLimpiar = sinLimpiarBajo(cancion);
   const [error, setError] = useState<string | null>(null);
@@ -462,6 +465,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     setSinSonido(false);
     const a = leerAjustesCancion(cancion.id, PISTAS.length);
     setIdActual(cancion.id);
+    setSeguias(null);
     setCargando(true);
     setError(null);
     setTocando(false);
@@ -662,6 +666,15 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
           r.ir(m);
           posicion.poner(m);
           reloj.current = { ...reloj.current, s: m, t: performance.now() };
+        } else if (!cancion.proyecto && !soloMesa && !tocarAlCargar.current) {
+          // Sin marca: sigue donde la dejaste (lib/pistas/posicionGuardada), con un aviso para volver al principio
+          const s = leerPosicion(cancion.id);
+          if (s !== null && s > 5 && s < cancion.duracion - 10) {
+            r.ir(s);
+            posicion.poner(s);
+            reloj.current = { ...reloj.current, s, t: performance.now() };
+            setSeguias(s);
+          }
         }
         if (tocarAlCargar.current) {
           tocarAlCargar.current = false;
@@ -3185,6 +3198,37 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
 
   // ← y →: 10 segundos atrás o adelante, como los botones. No con la Mesa o la vista de pistas abiertas (tienen
   // sus teclas), ni en una casilla o un deslizador (ahí las flechas son suyas), ni con una hoja encima.
+  // Dónde la dejas (al salir, al cambiar de canción o al cerrar la app), para seguir ahí la próxima vez.
+  // Solo con la canción ya abierta, y no en las de un proyecto (ahí manda la sesión) ni en la Mesa suelta.
+  const sePuedeGuardar = useRef(false);
+  useEffect(() => {
+    sePuedeGuardar.current = !cargando && !error;
+  });
+  useEffect(() => {
+    if (cancion.proyecto || soloMesa) return;
+    const id = cancion.id;
+    const dur = cancion.duracion;
+    const guardar = () => {
+      if (sePuedeGuardar.current) guardarPosicion(id, posicion.leer(), dur);
+    };
+    const alOcultar = () => {
+      if (document.visibilityState === "hidden") guardar();
+    };
+    document.addEventListener("visibilitychange", alOcultar);
+    window.addEventListener("pagehide", guardar);
+    return () => {
+      document.removeEventListener("visibilitychange", alOcultar);
+      window.removeEventListener("pagehide", guardar);
+      guardar();
+    };
+  }, [cancion.id, cancion.duracion, cancion.proyecto, soloMesa, posicion]);
+  // El aviso «Seguías en…» se va solo al rato
+  useEffect(() => {
+    if (seguias === null) return;
+    const t = setTimeout(() => setSeguias(null), 9000);
+    return () => clearTimeout(t);
+  }, [seguias]);
+
   const flechas = useRef({ ir, libre: false, cargando });
   useEffect(() => {
     flechas.current = { ir, libre: !soloMesa && !verMesa && !verFilas, cargando };
@@ -3726,6 +3770,21 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   return (
     <main className="app app-pistas con-escenario">
       <Escenario luces={luces} nombres={PISTAS.map((p) => nombreDePista(cancion, p.id))} onTocar={tocarInstrumento} onMedir={setPie} horizontal={horizontal} />
+      {seguias !== null && !cargando && (
+        <p className="seguias" role="status">
+          Seguías en {formatoTiempo(seguias)}
+          <button
+            type="button"
+            className="boton-texto"
+            onClick={() => {
+              setSeguias(null);
+              ir(0);
+            }}
+          >
+            Desde el principio
+          </button>
+        </p>
+      )}
 
       <div className="reproductor-arriba" ref={arriba}>
         <header className="cabecera">
