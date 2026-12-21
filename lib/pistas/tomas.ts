@@ -224,3 +224,57 @@ export function guardarGrabarEncima(m: GrabarEncima) {
     /* sin almacenamiento */
   }
 }
+
+// ---- Importar audio: tus archivos (WAV, MP3…) como tomas de la canción ----
+
+/** Lo que se puede elegir al importar audio */
+export const ACEPTA_AUDIO = "audio/*,.wav,.mp3,.m4a,.aif,.aiff,.aac,.flac,.ogg,.caf";
+/** ¿Es un archivo de audio? (por su tipo o, si el aparato no lo dice, por su extensión) */
+export const esArchivoAudio = (f: File) => /^audio\//.test(f.type) || /\.(wav|mp3|m4a|aif|aiff|aac|flac|ogg|caf)$/i.test(f.name);
+/** El nombre de un archivo sin su extensión: el de su toma y el de su voz */
+export const nombreDeArchivo = (n: string) =>
+  n
+    .replace(/\.[a-z0-9]{2,5}$/i, "")
+    .replace(/[_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 40) || "Audio";
+/** Lo más grande que se lee (más, el aparato se quedaría sin memoria al descomprimirlo) */
+export const MAX_BYTES_AUDIO = 200 * 1024 * 1024;
+/** Lo más largo que entra de un archivo: lo que pase de aquí se corta */
+export const MAX_SEGUNDOS_AUDIO = 15 * 60;
+
+/**
+ * Un archivo de audio como toma de la canción: se lee como lo demás (44,1 kHz, estéreo; uno mono suena
+ * igual por los dos lados), en la voz `voz`, desde el fotograma `desde`. Es otra capa: no se junta con
+ * lo que ya suena ahí. Devuelve su ficha y su sonido.
+ */
+export async function importarAudioComoToma(
+  id: string,
+  archivo: File,
+  { voz, desde, musico, creada }: { voz: number; desde: number; musico?: MusicoToma; creada: number },
+): Promise<TomaLista> {
+  if (archivo.size > MAX_BYTES_AUDIO) throw new Error(`«${archivo.name}» es demasiado grande: como mucho 200 MB.`);
+  let datos: Int16Array;
+  try {
+    datos = await leerWav(archivo);
+  } catch {
+    throw new Error(`No se puede leer «${archivo.name}»: prueba con un WAV o un MP3.`);
+  }
+  if (datos.length < 2) throw new Error(`«${archivo.name}» está vacío.`);
+  const tope = MAX_SEGUNDOS_AUDIO * FRECUENCIA * 2;
+  if (datos.length > tope) datos = datos.slice(0, tope);
+  const ficha: TomaCancion = {
+    id: idNuevo(),
+    nombre: nombreDeArchivo(archivo.name),
+    desde: Math.max(0, Math.round(desde)),
+    frames: datos.length >> 1,
+    volumen: 1,
+    silencio: false,
+    creada,
+    ...(voz > 0 ? { voz } : {}),
+    ...(musico ? { musico: { ...musico } } : {}),
+  };
+  await guardarTomaCancion(id, ficha, crearWav(datos, FRECUENCIA), MAX_TOMAS_CANCION);
+  return { ficha, datos };
+}

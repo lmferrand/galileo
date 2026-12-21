@@ -9529,3 +9529,15 @@ body:has(.reacciones-barra) .app-pistas {
   user-select: none;
   touch-action: manipulation;
 }
+
+/* ---- Importar audio (v223) ---- */
+/* Los archivos que se arrastran encima de las pistas: se ve dónde caerán */
+.vp-carriles.soltando {
+  outline: 2px dashed var(--laton-claro, #e1c07a);
+  outline-offset: -3px;
+  background: color-mix(in oklab, #e1c07a 8%, transparent);
+}
+.vp-anadir-audio:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}

@@ -38,7 +38,7 @@ import { callarSonido, comoBorrar, conCorte, fichaMovida, MINIMO, type Edicion }
 import { moverTrozoFlex } from "@/lib/pistas/flex";
 import { esEspacioParaTocar } from "@/lib/espacio";
 import { componer, corridaDe, fichaLoMejor, ponerTrozo, TROZO_MINIMO as TROZO_MINIMO_TOMA } from "@/lib/pistas/comp";
-import { gananciaDeToma, guardarTomaGrabada, idNuevo, leerTomasDeCancion, limitesVentana, MAX_TOMAS_CANCION, queSuenan, sonidoDeToma, sonidoEntero, tomaDeSonido, ventanaDe } from "@/lib/pistas/tomas";
+import { esArchivoAudio, gananciaDeToma, guardarTomaGrabada, idNuevo, importarAudioComoToma, leerTomasDeCancion, limitesVentana, MAX_TOMAS_CANCION, queSuenan, sonidoDeToma, nombreDeArchivo, sonidoEntero, tomaDeSonido, ventanaDe } from "@/lib/pistas/tomas";
 import { Reproductor } from "@/lib/pistas/reproductor";
 import { limpiarAutomatizacion, type Automatizacion } from "@/lib/pistas/automatizacion";
 import { sinLimpiarBajo } from "@/lib/pistas/importar";
@@ -1269,6 +1269,75 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       if (tomasAhora.current !== antes.tomas || clipsAhora.current !== antes.clips || autoAhora.current !== antes.auto) apuntarPaso(antes);
       return motivo;
     };
+  /**
+   * Tus archivos de audio (WAV, MP3…) en la canción, como tomas, desde `desde`: el primero, en la voz donde
+   * lo sueltas (si lo sueltas sobre una); los demás, cada uno en una voz con su nombre (las vacías de
+   * fábrica se aprovechan). En un equipo, en tu pista. Todo es un solo paso para deshacer. Devuelve el
+   * motivo si alguno no ha entrado.
+   */
+  const importarAudios = (archivos: File[], donde: { voz?: number; desde: number }): Promise<string | null> =>
+    enCola(async () => {
+      if (cerradoRef.current) return "Este equipo está terminado: ya no se puede añadir nada.";
+      const audios = archivos.filter(esArchivoAudio);
+      if (!audios.length) return "Eso no es un archivo de audio: elige un WAV, un MP3, un M4A, un AIFF o un FLAC.";
+      const caben = MAX_TOMAS_CANCION - queSuenan(tomasAhora.current).length;
+      if (caben <= 0) return `Ya suenan ${MAX_TOMAS_CANCION} tomas en esta canción: borra o calla alguna para añadir otra.`;
+      const id = cancion.id;
+      soltarFichas();
+      const vocesAntes = vocesAhora.current;
+      const antes: Estado = { ...fotoEstado(), voces: { lista: vocesAntes, rec: vozRec, bloqueadas } };
+      // A qué voz va cada uno
+      let lista = vocesAntes;
+      const destinos: { voz: number; musico?: MusicoToma }[] = [];
+      for (const [k, a] of audios.slice(0, caben).entries()) {
+        if (miMusico) {
+          const d = destinoDe("rec", lista);
+          if (d.nuevas) lista = d.nuevas;
+          destinos.push({ voz: d.voz, musico: d.musico });
+          continue;
+        }
+        if (k === 0 && donde.voz !== undefined && donde.voz >= 0 && donde.voz < lista.length) {
+          destinos.push({ voz: donde.voz });
+          continue;
+        }
+        const usadas = new Set(destinos.map((d) => d.voz));
+        const vacia = lista.findIndex(
+          (v, i) => !usadas.has(i) && !v.musico && (!v.nombre.trim() || v.nombre.trim() === `Voz ${i + 1}`) && !tomasAhora.current.some((t) => vozDe(t) === i),
+        );
+        const voz = vacia >= 0 ? vacia : lista.length;
+        if (voz >= MAX_VOCES) break;
+        const nueva = { ...(lista[voz] ?? vozNueva(voz)), nombre: nombreDeArchivo(a.name) };
+        lista = voz < lista.length ? lista.map((v, i) => (i === voz ? nueva : v)) : [...lista, nueva];
+        destinos.push({ voz });
+      }
+      if (!destinos.length) return `Ya hay ${MAX_VOCES} voces en la canción: borra alguna que no uses.`;
+      if (lista !== vocesAntes) {
+        vocesAhora.current = lista;
+        setVoces(lista);
+      }
+      let entran = 0;
+      const fallos: string[] = [];
+      for (const [k, d] of destinos.entries()) {
+        try {
+          const { ficha, datos } = await importarAudioComoToma(id, audios[k], { ...d, desde: donde.desde, creada: Date.now() + k });
+          if (idVivo.current !== id) return null;
+          rep.current?.ponerToma({ id: ficha.id, datos, desde: ficha.desde, ganancia: gananciaDeToma(ficha), voz: vozDe(ficha), fundidos: fundidosDeToma(ficha) });
+          ponerTomas([...tomasAhora.current, ficha]);
+          entran++;
+        } catch (e) {
+          const m = (e as Error).message || "";
+          fallos.push(/quota|QuotaExceeded/i.test(m) ? "No cabe en el aparato: borra tomas o canciones que no uses." : m || `No se ha podido añadir «${audios[k].name}».`);
+        }
+      }
+      if (entran) apuntarPaso(antes);
+      else if (lista !== vocesAntes) {
+        vocesAhora.current = vocesAntes;
+        setVoces(vocesAntes);
+      }
+      const fuera = audios.length - destinos.length;
+      if (fuera > 0) fallos.push(`${fuera === 1 ? "Uno no ha entrado" : `${fuera} no han entrado`}: ya suenan ${MAX_TOMAS_CANCION} tomas o hay ${MAX_VOCES} voces.`);
+      return fallos.length ? fallos.join(" ") : null;
+    });
   /** Los clips de las pistas: en la vista, en lo que suena y guardados con la canción */
   const ponerClipsAqui = (clips: ClipPista[]) => {
     clipsAhora.current = clips;
@@ -3734,6 +3803,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onMitad={puedeMitad ? () => setClick((c) => (c ? pulsoMitad(c) : c)) : undefined}
         onQuitarAlRitmo={() => conPaso(quitarAlRitmo)()}
         onBorrar={(idT) => conPaso(borrarTomaEnVista)(idT)}
+        onImportar={terminado ? undefined : importarAudios}
         deshacer={pasos.atras}
         rehacer={pasos.adelante}
         onDeshacer={deshacerPaso}

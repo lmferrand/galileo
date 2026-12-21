@@ -36,7 +36,7 @@ import {
 import { clipConBucle, clipRecortado, GANANCIA_MAX, GANANCIA_MIN, gananciaDeClip, idClip, limitarBorde, MAX_BUCLE, MINIMO_CLIP, tomaRecortada, vueltasSueltas } from "@/lib/pistas/clips";
 import { aDb, AUTO_MAX, alturaDe, correrAutomatizacion, deAltura, deDb, forma, limpiarPuntos, textoDb, type Automatizacion, type PuntoAuto } from "@/lib/pistas/automatizacion";
 import { ESTIRAR_MAX, ESTIRAR_MIN } from "@/lib/pistas/estirar";
-import { idNuevo } from "@/lib/pistas/tomas";
+import { ACEPTA_AUDIO, esArchivoAudio, idNuevo, nombreDeArchivo } from "@/lib/pistas/tomas";
 import { aislarClips, aislarTomas, copiaDeToma, cortesIguales, juntarClips, MIN_TROZO, moverRango, partesIguales, partirClipsEn, quitarRango, type Rango } from "@/lib/pistas/rango";
 import { CRUZADO_CORTO, cruzar, curva, vueltasDe, type Curva, type Fundidos } from "@/lib/pistas/fundidos";
 import { borrarCerrando, correrDesde, juntarTramos, MODOS_ARRASTRE, resolverSolapes, type Ambito, type ModoArrastre } from "@/lib/pistas/modos";
@@ -182,6 +182,8 @@ interface Props {
   onQuitarAlRitmo: () => Promise<string | null>;
   /** Borrar una toma entera (se puede deshacer); el motivo si no se puede */
   onBorrar: (id: string) => Promise<string | null>;
+  /** Tus archivos de audio (WAV, MP3…) a la canción, como tomas: desde `desde` y, si los sueltas sobre una voz, en esa; el motivo si alguno no entra */
+  onImportar?: (archivos: File[], donde: { voz?: number; desde: number }) => Promise<string | null>;
   /** Cuántos cambios se pueden deshacer y rehacer (Ctrl + Z; Ctrl + Mayús + Z o Ctrl + Y) */
   deshacer: number;
   rehacer: number;
@@ -983,6 +985,7 @@ export default function VistaPistas({
   onMitad,
   onQuitarAlRitmo,
   onBorrar: onBorrarFuera,
+  onImportar,
   deshacer,
   rehacer,
   onUnir: onUnirFuera,
@@ -1413,6 +1416,41 @@ export default function VistaPistas({
     setVozElegida(null);
     setPistaElegida({ id, con: null });
   };
+  // ---- Importar audio: tus archivos (WAV, MP3…) como tomas ----
+  const entradaAudio = useRef<HTMLInputElement>(null);
+  const [importando, setImportando] = useState(false);
+  /** Hay archivos arrastrándose encima de las pistas (se ilumina dónde soltarlos) */
+  const [soltando, setSoltando] = useState(false);
+  /** Tus archivos de audio a la canción: desde la línea, o donde los sueltas (en esa voz, si es una) */
+  const importar = async (archivos: File[], donde: { voz?: number; desde: number }) => {
+    if (!onImportar || !archivos.length || importando) return;
+    setElegida(null);
+    setVozElegida(null);
+    setPistaElegida(null);
+    setConfirmar(null);
+    setAviso(null);
+    setNota(archivos.length === 1 ? `Leyendo «${archivos[0].name}»…` : `Leyendo ${archivos.length} archivos…`);
+    setImportando(true);
+    const motivo = await onImportar(archivos, donde);
+    setImportando(false);
+    if (motivo) {
+      setNota(null);
+      setAviso(motivo);
+    } else setNota(archivos.length === 1 ? `«${nombreDeArchivo(archivos[0].name)}» ya está en la canción. Ctrl + Z lo deshace.` : "Ya están en la canción, cada uno en su voz. Ctrl + Z lo deshace.");
+  };
+  // Un archivo que se suelta fuera de las pistas no debe abrirse en lugar de Galileo
+  useEffect(() => {
+    if (!onImportar) return;
+    const quieto = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+    };
+    window.addEventListener("dragover", quieto);
+    window.addEventListener("drop", quieto);
+    return () => {
+      window.removeEventListener("dragover", quieto);
+      window.removeEventListener("drop", quieto);
+    };
+  }, [onImportar]);
   /** La fila que pide «¿Seguro?» antes de borrarse ("p:<id>" o "v:<n>") */
   const [confirmar, setConfirmar] = useState<string | null>(null);
   /** Borrar una fila entera (una pista de la canción o una voz con sus tomas): un paso que ↶ deshace */
@@ -5148,11 +5186,54 @@ export default function VistaPistas({
                 </button>
               </div>
             )}
+            {onImportar && (
+              <div className="vp-anadir-hueco">
+                <button
+                  type="button"
+                  className="vp-nombre vp-anadir-voz vp-anadir-audio"
+                  disabled={importando}
+                  onClick={() => entradaAudio.current?.click()}
+                  title="Añadir archivos de audio (WAV, MP3…) desde la línea"
+                >
+                  <span>{importando ? "Leyendo…" : "＋ Audio"}</span>
+                </button>
+                <input
+                  ref={entradaAudio}
+                  type="file"
+                  accept={ACEPTA_AUDIO}
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    const archivos = [...(e.target.files ?? [])];
+                    e.target.value = "";
+                    void importar(archivos, { desde: lineaAhora() });
+                  }}
+                />
+              </div>
+            )}
           </div>
 
           <div
-            className="vp-carriles"
+            className={`vp-carriles${soltando ? " soltando" : ""}`}
             ref={carriles}
+            onDragOver={(e) => {
+              if (!onImportar || !e.dataTransfer.types.includes("Files")) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              if (!soltando) setSoltando(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSoltando(false);
+            }}
+            onDrop={(e) => {
+              if (!onImportar || !e.dataTransfer.types.includes("Files")) return;
+              e.preventDefault();
+              setSoltando(false);
+              const archivos = [...e.dataTransfer.files].filter(esArchivoAudio);
+              if (!archivos.length) return setAviso("Eso no es un archivo de audio: suelta un WAV, un MP3, un M4A, un AIFF o un FLAC.");
+              const fila = filaBajo(e.clientX, e.clientY)?.dataset.fila;
+              void importar(archivos, { voz: fila?.startsWith("v:") ? Number(fila.slice(2)) : undefined, desde: fotogramaBajo(e.clientX, e.shiftKey) });
+            }}
             onContextMenu={(e) => {
               // El botón derecho: un menú con lo que se puede hacer con lo que hay debajo (si no estaba elegido, se elige)
               if ((e.target as HTMLElement).closest(".vp-regla")) return;
@@ -5347,6 +5428,7 @@ export default function VistaPistas({
                 ),
               )}
               {voces.length < MAX_VOCES && <div className="vp-carril-anadir" aria-hidden="true" />}
+              {onImportar && <div className="vp-carril-anadir" aria-hidden="true" />}
               {lineasPulso.map((l) => (
                 <div key={l.k} className={`vp-pulso ${l.como}`} style={{ left: l.s * pxs }} aria-hidden="true" />
               ))}
@@ -5937,7 +6019,7 @@ export default function VistaPistas({
                       ? "Toca una carpeta de tomas para abrirla y toca la toma que quieras que suene. Arrastra para que entre antes o después."
                       : tomas.length
                         ? "Arrastra una toma o un trozo de pista para que entre antes o después (con Alt, una copia); sus esquinas de abajo lo recortan. Con el ratón, arrastra desde un sitio vacío para elegir varios. Ctrl + Z deshace."
-                        : "Para grabar, ● Grabar (arriba) te lleva a la Mesa: tus tomas salen aquí, cada una en su sitio. Las pistas también se mueven, se copian (Alt) y se recortan por sus esquinas; Ctrl + Z deshace.")}
+                        : `Para grabar, ● Grabar (arriba) te lleva a la Mesa: tus tomas salen aquí, cada una en su sitio. Para traer un archivo de audio (WAV, MP3…), ＋ Audio, debajo de las voces${tactil ? "" : " (o arrástralo aquí)"}. Las pistas también se mueven, se copian (Alt) y se recortan por sus esquinas; Ctrl + Z deshace.`)}
             </p>
             {copiasRitmo > 0 && !componiendo && (
               <div className="vp-pie-botones">
