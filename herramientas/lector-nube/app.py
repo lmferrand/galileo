@@ -32,9 +32,10 @@ TAMANOS = [t.strip() for t in os.environ.get("TAMANOS", "medium,large").split(",
 # una vez): así ninguna llamada pide demasiados segundos de gráfica.
 TROZO_S = float(os.environ.get("TROZO_S", "60"))
 # Segundos de gráfica que se piden por trozo: pedir de más gasta prioridad en la cola y, si quedan
-# menos minutos que lo pedido, ZeroGPU no deja empezar. Se ajusta tras medir.
-GPU_BASE_S = float(os.environ.get("GPU_BASE_S", "15"))
-GPU_POR_SEGUNDO = {"small": 0.5, "medium": 1.0, "large": 2.0}
+# menos minutos que lo pedido, ZeroGPU no deja empezar. Medido el 21-dic con «medium»: de 0,18 a
+# 0,52 s de gráfica por segundo de mezcla (las pistas sueltas, menos). «large», sin medir aún.
+GPU_BASE_S = float(os.environ.get("GPU_BASE_S", "5"))
+GPU_POR_SEGUNDO = {"small": 0.4, "medium": 0.7, "large": 1.6}
 GPU_MAX_S = float(os.environ.get("GPU_MAX_S", "150"))
 CREDITO = "Notas leídas con MuScriptor (Mirelo × Kyutai), pesos con licencia CC BY-NC 4.0."
 GRUPOS = [
