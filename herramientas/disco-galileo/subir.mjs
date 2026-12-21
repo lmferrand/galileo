@@ -1,4 +1,4 @@
-// Sube el disco de Galileo («Mañana…») a su carpeta pública de Hugging Face (TheClavija/galileo-manana):
+// Sube el disco de Galileo («Mañana…») a su carpeta pública de Hugging Face (GalileoMusic/galileo-manana):
 // una carpeta por canción con sus 6 pistas en MP3 y cancion.json, más la ficha README.md. De ahí las
 // baja la app al tocarlas en el estuche del escritorio de la Mesa (lib/pistas/discoGalileo.ts).
 // Lee los .zip que deja el separador del PC (herramientas/separador/paquetes-roformer.mjs), que se
@@ -11,7 +11,7 @@ import path from "node:path";
 
 const args = process.argv.slice(2);
 const soloLista = args.includes("--solo-lista");
-const [carpeta, archivoClave, repo = "TheClavija/galileo-manana"] = args.filter((a) => !a.startsWith("--"));
+const [carpeta, archivoClave, repo = "GalileoMusic/galileo-manana"] = args.filter((a) => !a.startsWith("--"));
 if (!carpeta || (!archivoClave && !soloLista)) throw new Error("Uso: node subir.mjs <carpeta-con-los-zip> <archivo-con-la-clave> [usuario/repo] [--solo-lista]");
 const HUB = "https://huggingface.co";
 const PISTAS = ["voz", "guitarra", "bajo", "bateria", "piano", "resto"];

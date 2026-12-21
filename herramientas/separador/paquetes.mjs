@@ -1,6 +1,6 @@
 // Separa en el PC una carpeta de canciones con htdemucs_6s (onnxruntime-node, el
-// mismo modelo que usa Clavija) y deja un .zip por canción, listo para añadirlo
-// a Clavija ya separado: Pistas → «Elegir canciones» → elegir los .zip.
+// mismo modelo que usa Galileo) y deja un .zip por canción, listo para añadirlo
+// a Galileo ya separado: Pistas → «Elegir canciones» → elegir los .zip.
 //
 // Dentro de cada .zip (sin comprimir: los MP3 ya lo están):
 //   cancion.json  { nombre, frames, duracion }

@@ -1,12 +1,12 @@
 // «Para tocar»: canciones libres (CC BY) ya separadas, por estilos, para tocar la guitarra o el
-// bajo encima. Viven en una carpeta pública de Hugging Face (TheClavija/para-tocar):
+// bajo encima. Viven en una carpeta pública de Hugging Face (GalileoMusic/para-tocar):
 // catalogo.json y una carpeta por canción con sus 6 pistas en MP3 (las sube
 // herramientas/para-tocar/subir.mjs). Al tocar una, se baja como la de ejemplo y queda en el aparato.
 
 import { importarPistas } from "./importar";
 import { PISTAS, type Cancion, type Pista } from "./tipos";
 
-export const BASE_PARA_TOCAR = "https://huggingface.co/datasets/TheClavija/para-tocar/resolve/main/";
+export const BASE_PARA_TOCAR = "https://huggingface.co/datasets/GalileoMusic/para-tocar/resolve/main/";
 
 export interface TemaParaTocar {
   id: string;

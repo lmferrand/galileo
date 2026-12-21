@@ -191,7 +191,7 @@ def _limpiar_viejas():
     raiz = tempfile.gettempdir()
     for d in os.listdir(raiz):
         ruta = os.path.join(raiz, d)
-        if d.startswith("clavija-") and os.path.isdir(ruta) and time.time() - os.path.getmtime(ruta) > 3600:
+        if d.startswith(("galileo-", "clavija-")) and os.path.isdir(ruta) and time.time() - os.path.getmtime(ruta) > 3600:
             shutil.rmtree(ruta, ignore_errors=True)
 
 
@@ -203,7 +203,7 @@ def separar(archivo, nombre):
     nombre = (nombre or "").strip()[:120] or os.path.splitext(os.path.basename(ruta))[0]
     mezcla = decodificar(ruta)
     segundos = mezcla.shape[1] / SR
-    carpeta = tempfile.mkdtemp(prefix="clavija-")
+    carpeta = tempfile.mkdtemp(prefix="galileo-")
     ruta_mezcla = os.path.join(carpeta, "mezcla.npy")
     np.save(ruta_mezcla, mezcla)
     del mezcla

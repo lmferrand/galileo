@@ -21,7 +21,7 @@ const T = 1151;
 const C = (T - 1) * HOP; // 588800
 const PASO = C / 2;
 const FUNDIDO = Math.floor(C / 10);
-// Orden del modelo → nombres de Clavija
+// Orden del modelo → nombres de Galileo
 const MODELO = ["bajo", "bateria", "resto", "voz", "guitarra", "piano"];
 const ORDEN_ZIP = ["voz", "guitarra", "bajo", "bateria", "piano", "resto"];
 

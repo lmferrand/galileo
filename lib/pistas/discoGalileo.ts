@@ -5,7 +5,7 @@
 // La lista va aquí dentro y no se pide a internet: el estuche se abre al instante, también sin
 // conexión, y lo que ya tengas bajado suena igual.
 // Con la lista vacía el estuche del escritorio no se toca: es solo la foto, como antes.
-// Las sube herramientas/disco-galileo/subir.mjs (TheClavija/galileo-manana, en Hugging Face), que
+// Las sube herramientas/disco-galileo/subir.mjs (GalileoMusic/galileo-manana, en Hugging Face), que
 // también escribe las líneas de `temas`.
 
 import { importarPistas } from "./importar";
@@ -28,7 +28,7 @@ export const DISCO: { artista: string; titulo: string; base: string; motor?: str
   artista: "Galileo",
   titulo: "Mañana…",
   /** Donde están las carpetas de las canciones (acaba en «/») */
-  base: "https://huggingface.co/datasets/TheClavija/galileo-manana/resolve/main/",
+  base: "https://huggingface.co/datasets/GalileoMusic/galileo-manana/resolve/main/",
   // (separadas con BS-RoFormer: no se les limpia el bajo al reproducir)
   motor: "roformer",
   temas: [

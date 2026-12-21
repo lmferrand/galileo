@@ -1,6 +1,6 @@
 "use client";
 
-// «Tus canciones en la nube»: entrar con la cuenta de Clavija, subir desde el
+// «Tus canciones en la nube»: entrar con la cuenta de Galileo, subir desde el
 // ordenador lo separado (solo, al acabar) y descargarlo en el móvil.
 
 import { useCallback, useEffect, useRef, useState } from "react";

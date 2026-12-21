@@ -1,7 +1,7 @@
 # Galileo
 
 Afinador de guitarra que funciona en el navegador con el micrófono del móvil.
-Antes se llamaba Los Teros y The Clavija. Está en https://galileomusic.vercel.app.
+Antes se llamaba Los Teros. Está en https://galileomusic.vercel.app.
 
 ## Qué hace
 

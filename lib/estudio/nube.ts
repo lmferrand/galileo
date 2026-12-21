@@ -7,7 +7,7 @@
 // la canción a la cola del PC del estudio.
 
 /** Dirección del Space, p. ej. "https://usuario-separador.hf.space". Vacía = no se usa. */
-export const SPACE = "https://theclavija-separador.hf.space";
+export const SPACE = "https://galileomusic-separador.hf.space";
 
 const RECUERDO_CUPO = "clavija-nube-sin-cupo";
 const ESPERA_MAX_MS = 8 * 60 * 1000;

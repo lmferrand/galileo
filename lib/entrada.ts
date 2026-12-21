@@ -1,4 +1,4 @@
-// De qué entrada de sonido escucha Clavija: el micrófono del aparato o una interfaz
+// De qué entrada de sonido escucha Galileo: el micrófono del aparato o una interfaz
 // de audio (la guitarra enchufada). Se recuerda en este aparato. Lo usan el
 // afinador, el looper y la grabadora.
 

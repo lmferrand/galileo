@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 /**
- * iPhone con Clavija abierta desde el icono (fallo de WebKit): la página cree que la
+ * iPhone con Galileo abierto desde el icono (fallo de WebKit): la página cree que la
  * pantalla acaba antes del borde de abajo. Se miden dos cosas, porque no siempre fallan
  * igual:
  *  - --hueco-abajo: pantalla menos zona útil (innerHeight). Lo que ocupa la página

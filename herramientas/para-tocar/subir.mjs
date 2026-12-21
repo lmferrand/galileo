@@ -1,4 +1,4 @@
-// Sube las canciones «Para tocar» a la carpeta pública de Hugging Face (TheClavija/para-tocar):
+// Sube las canciones «Para tocar» a la carpeta pública de Hugging Face (GalileoMusic/para-tocar):
 // una carpeta por canción con sus 6 pistas y cancion.json, más catalogo.json (lo que lee la app,
 // lib/pistas/paraTocar.ts) y la ficha README.md con los créditos. Las pistas van por LFS.
 // Lee los .zip que hace la tanda del PC (paquetes-roformer.mjs con metadatos.json).
@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-const [carpeta, archivoClave, repo = "TheClavija/para-tocar"] = process.argv.slice(2);
+const [carpeta, archivoClave, repo = "GalileoMusic/para-tocar"] = process.argv.slice(2);
 if (!carpeta || !archivoClave) throw new Error("Uso: node subir.mjs <carpeta-con-los-zip> <archivo-con-la-clave> [usuario/repo]");
 const clave = fs.readFileSync(archivoClave, "utf8").trim();
 const HUB = "https://huggingface.co";
