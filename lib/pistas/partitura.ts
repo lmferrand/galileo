@@ -61,6 +61,9 @@ const MIN_NOTA = 5;
 /** Cuánto (semitonos) y cuánto rato (puntos) tiene que cambiar la altura para que sea otra nota */
 const SALTO = 0.7;
 const SALTO_PUNTOS = 4;
+/** En lo pulsado (el bajo), la altura se reconoce tarde (la cuerda grave tarda varias vueltas en dar su nota),
+ * pero el golpe del dedo o la púa se oye a tiempo: si hay un golpe hasta esto antes (puntos), la nota empieza en él */
+const ESPERA_ALTURA = 10;
 /** Entre dos notas, un hueco de menos de esto (s) es que se tocaron ligadas: la primera llega a la segunda */
 const LIGADO = 0.09;
 /** Semicorcheas en cada golpe (negra) */
@@ -194,12 +197,15 @@ export function notasOidas(f0: Float32Array, ataques: Float32Array, instrumento:
     ultimo = k;
   }
   const notas: NotaOida[] = [];
-  const cerrar = (ini: number, fin: number) => {
+  // (desde: el punto desde el que se mide la altura; antes puede estar el golpe, con la nota de antes sonando)
+  let finAnterior = -1;
+  const cerrar = (ini: number, fin: number, desde = ini) => {
     if (fin - ini < MIN_NOTA) return;
     const v: number[] = [];
-    for (let k = ini; k < fin; k++) if (!Number.isNaN(s[k])) v.push(s[k]);
+    for (let k = Math.min(desde, fin - 1); k < fin; k++) if (!Number.isNaN(s[k])) v.push(s[k]);
     if (!v.length) return;
     notas.push({ ini: empieza + ini * SEG_PUNTO, fin: empieza + fin * SEG_PUNTO, midi: mediana(v) });
+    finAnterior = fin;
   };
   let k = 0;
   while (k < s.length) {
@@ -208,29 +214,46 @@ export function notasOidas(f0: Float32Array, ataques: Float32Array, instrumento:
       continue;
     }
     let ini = k;
+    let desde = k;
+    if (r.pulsada) {
+      // El golpe que la empezó, si llegó un poco antes de oírse la altura
+      let fuerza = 0;
+      for (let g = Math.max(0, finAnterior, k - ESPERA_ALTURA); g < k; g++)
+        if (golpe[g] && ataques[g] > fuerza) {
+          fuerza = ataques[g];
+          ini = g;
+        }
+    }
     let ref = Math.round(s[k]);
     let fuera = 0;
     let j = k + 1;
     while (j < s.length && !Number.isNaN(s[j])) {
       if (golpe[j] && j - ini >= MIN_NOTA) {
         // La misma nota (u otra), tocada otra vez
-        cerrar(ini, j);
+        cerrar(ini, j, desde);
         ini = j;
+        desde = j;
         ref = Math.round(s[j]);
         fuera = 0;
       } else if (Math.abs(s[j] - ref) > SALTO) {
         fuera++;
         if (fuera >= SALTO_PUNTOS) {
           const corte = j - fuera + 1;
-          cerrar(ini, corte);
-          ini = corte;
+          if (r.pulsada && golpe[ini] && corte - ini <= ESPERA_ALTURA) {
+            // La nota nueva empezó en el golpe: lo de antes era la anterior apagándose mientras se oía la altura
+            desde = corte;
+          } else {
+            cerrar(ini, corte, desde);
+            ini = corte;
+            desde = corte;
+          }
           ref = Math.round(s[j]);
           fuera = 0;
         }
       } else fuera = 0;
       j++;
     }
-    cerrar(ini, j);
+    cerrar(ini, j, desde);
     k = j;
   }
   // Huecos muy cortos entre notas: se tocaron ligadas (el detector pierde la nota un momento al cambiar)
