@@ -64,29 +64,38 @@ async function despierto(senal: AbortSignal, alAvanzar: (f: FaseNube) => void) {
   }
 }
 
-function errorDeGradio(datos: string): ErrorNube {
-  let texto = "";
-  try {
-    const d = JSON.parse(datos) as unknown;
-    texto = typeof d === "string" ? d : d && typeof d === "object" && "error" in d ? String((d as { error: unknown }).error) : "";
-  } catch {
-    texto = datos;
-  }
-  if (/quota|cuota/i.test(texto)) {
+/** El error de Gradio, en palabras de la app. ZeroGPU avisa así cuando a alguien se le acaba lo de hoy:
+ * «You have exceeded your ZeroGPU runs limit…» o «…your GPU quota… Try again in 13:45:12» (título
+ * «ZeroGPU quota exceeded»). */
+function errorDeGradio(texto: string, titulo = ""): ErrorNube {
+  if (/quota|cuota|runs limit/i.test(`${titulo} ${texto}`)) {
     recordarSinCupo(texto);
     return new ErrorNube("cupo", "Se han acabado tus minutos gratis de hoy en la gráfica.");
   }
-  return new ErrorNube("error", texto || "La gráfica ha fallado.");
+  return new ErrorNube("error", texto || titulo || "La gráfica ha fallado.");
 }
 
-/** Lee los avisos (SSE) de Gradio hasta que termina: devuelve el resultado o lanza el error. */
+/** El número de la función «separar» del Space (lo dice su /config). */
+async function funcionSeparar(senal: AbortSignal): Promise<number> {
+  const r = await fetch(`${SPACE}/config`, { cache: "no-store", signal: senal });
+  if (!r.ok) throw new ErrorNube("error", `La gráfica no responde (${r.status}).`);
+  const c = (await r.json()) as { dependencies?: { id?: number; api_name?: string | null }[] };
+  const i = c.dependencies?.findIndex((d) => d.api_name === "separar") ?? -1;
+  if (i < 0) throw new ErrorNube("error", "La gráfica no sabe separar.");
+  return c.dependencies?.[i].id ?? i;
+}
+
+/**
+ * Lee los avisos (SSE) de la cola de Gradio hasta que termina: devuelve el resultado o lanza el error.
+ * (Es la cola que usa el cliente oficial; la de /call no cuenta por qué falla, y así la app no
+ * sabía cuándo se le habían acabado a alguien los minutos de hoy.)
+ */
 async function resultado(url: string, senal: AbortSignal): Promise<unknown[]> {
-  const res = await fetch(url, { cache: "no-store", signal: senal });
+  const res = await fetch(url, { cache: "no-store", signal: senal, headers: { Accept: "text/event-stream" } });
   if (!res.ok || !res.body) throw new ErrorNube("error", `La gráfica no responde (${res.status}).`);
   const lector = res.body.getReader();
   const texto = new TextDecoder();
   let resto = "";
-  let evento = "";
   for (;;) {
     const { value, done } = await lector.read();
     if (done) break;
@@ -95,21 +104,33 @@ async function resultado(url: string, senal: AbortSignal): Promise<unknown[]> {
     while ((fin = resto.indexOf("\n")) >= 0) {
       const linea = resto.slice(0, fin).replace(/\r$/, "");
       resto = resto.slice(fin + 1);
-      if (linea.startsWith("event:")) evento = linea.slice(6).trim();
-      else if (linea.startsWith("data:")) {
-        const datos = linea.slice(5).trim();
-        if (evento === "complete") {
-          void lector.cancel();
-          return JSON.parse(datos) as unknown[];
-        }
-        if (evento === "error") {
-          void lector.cancel();
-          throw errorDeGradio(datos);
-        }
+      if (!linea.startsWith("data:")) continue;
+      let m: AvisoCola;
+      try {
+        m = JSON.parse(linea.slice(5).trim()) as AvisoCola;
+      } catch {
+        continue;
+      }
+      if (m.msg === "process_completed") {
+        void lector.cancel();
+        if (m.success && m.output?.data) return m.output.data;
+        throw errorDeGradio(m.output?.error ?? "", m.output?.title ?? m.title ?? "");
+      }
+      if (m.msg === "unexpected_error") {
+        void lector.cancel();
+        throw errorDeGradio(m.message ?? "", m.title ?? "");
       }
     }
   }
   throw new ErrorNube("error", "La gráfica ha cortado la conexión.");
+}
+
+interface AvisoCola {
+  msg?: string;
+  success?: boolean;
+  message?: string;
+  title?: string;
+  output?: { data?: unknown[]; error?: string | null; title?: string };
 }
 
 /**
@@ -133,16 +154,21 @@ export async function separarEnLaNube(archivo: File, nombre: string, alAvanzar: 
     if (!ruta) throw new ErrorNube("error", "No se ha podido subir la canción.");
 
     alAvanzar("separando");
-    const llamada = await fetch(`${SPACE}/gradio_api/call/separar`, {
+    const sesion = Math.random().toString(36).slice(2, 12);
+    const llamada = await fetch(`${SPACE}/gradio_api/queue/join`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ data: [{ path: ruta, orig_name: archivo.name, meta: { _type: "gradio.FileData" } }, nombre] }),
+      body: JSON.stringify({
+        data: [{ path: ruta, orig_name: archivo.name, meta: { _type: "gradio.FileData" } }, nombre],
+        fn_index: await funcionSeparar(senal),
+        session_hash: sesion,
+        event_data: null,
+        trigger_id: null,
+      }),
       signal: senal,
     });
     if (!llamada.ok) throw new ErrorNube("error", `La gráfica no acepta la canción (${llamada.status}).`);
-    const { event_id } = (await llamada.json()) as { event_id?: string };
-    if (!event_id) throw new ErrorNube("error", "La gráfica no acepta la canción.");
-    const [fichero] = (await resultado(`${SPACE}/gradio_api/call/separar/${event_id}`, senal)) as { url?: string; path?: string }[];
+    const [fichero] = (await resultado(`${SPACE}/gradio_api/queue/data?session_hash=${sesion}`, senal)) as { url?: string; path?: string }[];
     const url = fichero?.url ?? (fichero?.path ? `${SPACE}/gradio_api/file=${fichero.path}` : "");
     if (!url) throw new ErrorNube("error", "La gráfica no ha devuelto las pistas.");
 
