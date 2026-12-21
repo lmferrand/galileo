@@ -1,4 +1,4 @@
-// Clavija: guarda la app para que abra sin internet (en el local de ensayo,
+// Galileo: guarda la app para que abra sin internet (en el local de ensayo,
 // en un escenario…). La página se pide a la red primero y, si no hay, se usa
 // la copia guardada. Los archivos con huella (/_next/static) no cambian nunca.
 // Los archivos que procesan el sonido en su propio hilo (los «worklet» y «worker» de la raíz) y el
@@ -15,7 +15,7 @@
 // copia y siguen probando la red por detrás) hasta que vuelva a contestar: si no, cada pestaña
 // sumaba sus segundos de espera.
 
-const CACHE = "clavija-app-v213";
+const CACHE = "clavija-app-v214";
 // El motor de los modelos que escuchan música (13 MB): no cambia con cada versión de la app, así que se guarda aparte
 const CACHE_MOTOR = "clavija-modelo-motor";
 

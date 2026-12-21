@@ -26,7 +26,8 @@ const SUPABASE = (() => {
     return "";
   }
 })();
-const HF = "https://huggingface.co https://*.huggingface.co https://*.hf.co";
+// (*.hf.space: el separador de la nube, el Space GalileoMusic/separador)
+const HF = "https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.hf.space";
 const CSP = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${process.env.NODE_ENV === "production" ? "" : " 'unsafe-eval'"}`,
