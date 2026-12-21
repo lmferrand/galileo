@@ -107,6 +107,7 @@ import { VERSION_PULSO } from "@/lib/pistas/pulso";
 import { Posicion, usePosicion } from "@/lib/pistas/posicion";
 import { bucleDeCompases, compasesDe, moverBucle, type Bucle } from "@/lib/pistas/compases";
 import PracticaBucle, { type Practica } from "./PracticaBucle";
+import Plegable from "./Plegable";
 import SelectorFormato from "./SelectorFormato";
 import { leerFormato, useFormato, type Formato } from "@/lib/pistas/formato";
 import { mantenerPantalla, type BloqueoPantalla } from "@/lib/pantalla";
@@ -379,6 +380,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const [guardado, setGuardado] = useState<Guardado | null>(null);
   // La Mesa (estudio y consola) con las 6 pistas como canales 3 a 8
   const [verMesa, setVerMesa] = useState(mesaAlEntrar);
+  // Cuándo se pidió «● Grabar» en la vista de pistas: la Mesa ilumina su REC un rato
+  const [llamarRec, setLlamarRec] = useState<number | undefined>(undefined);
   // Venir del selector: la Mesa se abre ya en la consola (solo esa vez)
   const [mesaDirecta, setMesaDirecta] = useState(mesaAlEntrar);
   // La onda de la canción, para la pantalla de la Mesa
@@ -3332,6 +3335,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   const pct = (s: number) => `${(Math.min(s, cancion.duracion) / Math.max(1, cancion.duracion)) * 100}%`;
   const pistasMesa: PistasMesa = {
     id: cancion.id,
+    llamarRec,
     // (tus pistas: cada una con su nombre; un canal sin nada, el de una voz o «Libre»)
     nombres: PISTAS.map((p, i) => (vozDeCanal(i) >= 0 ? nombreVoz(vozDeCanal(i)) : pistaVacia(cancion, p.id) || quitadas.includes(p.id) ? "Libre" : nombreDePista(cancion, p.id))),
     conArticulo: PISTAS.map((p, i) => (vozDeCanal(i) >= 0 ? `«${nombreVoz(vozDeCanal(i))}»` : conArticuloDePista(cancion, p.id))),
@@ -3646,6 +3650,12 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onDeshacer={deshacerPaso}
         onRehacer={rehacerPaso}
         onCerrar={() => setVerFilas(false)}
+        onGrabar={() => {
+          // (desde la Mesa, la Mesa ya está debajo: basta con cerrar la vista)
+          setVerFilas(false);
+          setLlamarRec(Date.now());
+          if (!soloMesa) setVerMesa(true);
+        }}
       />
     ) : null;
 
@@ -3841,6 +3851,24 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               </section>
             )}
 
+            {/* Lo que más se usa, lo primero: editar en la vista de pistas, o tocar y grabar en la Mesa */}
+            <div className="cancion-ir">
+              <button type="button" className="boton-secundario ancho boton-filas" onClick={() => setVerFilas(true)} disabled={cargando || !ondasPistas}>
+                <IconoFilas />
+                <span className="cancion-ir-textos">
+                  <span>Vista de pistas</span>
+                  <small>Editar y montar</small>
+                </span>
+              </button>
+              <button type="button" className="boton-mesa-pistas" onClick={() => setVerMesa(true)}>
+                <IconoMesa />
+                <span className="cancion-ir-textos">
+                  <span>Entrar en la Mesa</span>
+                  <small>Tocar y grabar</small>
+                </span>
+              </button>
+            </div>
+
             {/* (con una sola pista tuya no hay nada que quitar) */}
             {(!cancion.nombres || PISTAS.filter((p) => !pistaVacia(cancion, p.id) && !quitadas.includes(p.id)).length > 1) && (
               <section aria-label="Mezclas rápidas">
@@ -3935,16 +3963,6 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               ))}
             </section>
 
-            <button type="button" className="boton-secundario ancho boton-filas" onClick={() => setVerFilas(true)} disabled={cargando || !ondasPistas}>
-              <IconoFilas />
-              <span>Vista de pistas</span>
-            </button>
-
-            <button type="button" className="boton-mesa-pistas" onClick={() => setVerMesa(true)}>
-              <IconoMesa />
-              <span>Entrar en la Mesa</span>
-            </button>
-
             <section className="practica" aria-label="Para practicar">
               <div className="practica-fila">
                 <span className="practica-titulo">Velocidad</span>
@@ -3992,6 +4010,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                 </p>
               )}
 
+              <Plegable id="partes" titulo="Partes" resumen={marcas.length ? `${marcas.length} ${marcas.length === 1 ? "marca" : "marcas"}` : "Sin marcas"} siempre={horizontal}>
               <div className="practica-fila partes">
                 <span className="practica-titulo">Partes</span>
                 {marcas.length > 0 ? (
@@ -4028,7 +4047,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               <p className="practica-ayuda">
                 Pon la canción donde empieza cada parte y toca su nombre. Luego, tocar la parte va a ella y ↻ la repite. Esta canción lo recuerda, igual que su mezcla y su velocidad.
               </p>
+              </Plegable>
 
+              <Plegable id="letra" titulo="Letra" resumen={letra.length ? `${letra.length} ${letra.length === 1 ? "línea" : "líneas"}` : "Sin letra"} siempre={horizontal}>
               <div className="practica-fila letra-fila">
                 <span className="practica-titulo">Letra</span>
                 <span className="practica-ayuda">
@@ -4047,7 +4068,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                   ? "La letra avanza con la canción en la Mesa mientras grabas, como un karaoke. La ven todos los del equipo."
                   : "La letra avanza con la canción en la Mesa mientras grabas, como un karaoke."}
               </p>
+              </Plegable>
 
+              <Plegable id="click" titulo="Click" resumen={click ? `${Math.round(click.bpm)} BPM${oirClick ? " · sonando" : ""}` : "Sin click"} siempre={horizontal}>
               <div className="practica-fila click-cancion">
                 <span className="practica-titulo">Click</span>
                 {click ? (
@@ -4095,7 +4118,14 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                     ? "No he encontrado un pulso claro en la batería de esta canción."
                     : "Para tocar en directo con click: lo saca de la batería y esta canción lo recuerda."}
               </p>
+              </Plegable>
 
+              <Plegable
+                id="trozo"
+                titulo="Repetir un trozo"
+                resumen={trozoValido && desde !== null && hasta !== null ? `${formatoTiempo(desde)} – ${formatoTiempo(hasta)}${repetir ? " · repitiendo" : ""}` : "Y por compases"}
+                siempre={horizontal}
+              >
               <div className="practica-fila trozo">
                 <span className="practica-titulo">Repetir un trozo</span>
                 <div className="trozo-botones">
@@ -4130,9 +4160,11 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                       : "Activa «Repetir» para que suene en bucle."}
               </p>
               <PracticaBucle p={practica} hayTrozo={trozoValido} repitiendo={repetir && trozoValido} velocidad={velocidad} />
+              </Plegable>
             </section>
 
             <section className="guardar" aria-label="Guardar la mezcla">
+              <Plegable id="guardar" titulo="Guardar mi mezcla" resumen={guardado?.estado === "preparando" ? "Preparando…" : guardado?.estado === "listo" ? "Lista" : formato === "mp3" ? "MP3" : "WAV"} siempre={horizontal}>
               {guardado?.estado === "listo" ? (
                 <button type="button" className="boton-principal ancho" onClick={entregar}>
                   Guardar o compartir el archivo
@@ -4151,6 +4183,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               </p>
               <SelectorFormato />
               <SelectorVolumen />
+              </Plegable>
             </section>
           </>
         )}

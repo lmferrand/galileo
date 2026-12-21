@@ -222,6 +222,8 @@ interface Props {
   /** La mezcla de cada canal de pista (orden de PISTAS), para el inspector */
   mezcla: MezclaVista;
   onCerrar: () => void;
+  /** «● Grabar»: cierra la vista y abre la Mesa con REC iluminado (sin él, no sale el botón) */
+  onGrabar?: () => void;
   /** Donde dos trozos de una fila se pisan: false, suena el de encima; true, suenan los dos */
   juntos: boolean;
   onJuntos: (v: boolean) => void;
@@ -1000,6 +1002,7 @@ export default function VistaPistas({
   canalesVoces,
   mezcla,
   onCerrar,
+  onGrabar,
   auto,
   bloqueadas: bloqueadasFuera,
   onBloquear,
@@ -4705,6 +4708,15 @@ export default function VistaPistas({
               </svg>
             )}
           </button>
+          {/* Se graba en la Mesa (allí están las entradas y REC): este botón lleva allí */}
+          {onGrabar && !terminado && (
+            <button type="button" className="vp-tecla vp-grabar" onClick={onGrabar} aria-label="Grabar: ir a la Mesa, a su REC" title="Grabar: te lleva a la Mesa, donde REC graba lo que tocas">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="6" />
+              </svg>
+              <span className="vp-grabar-texto">Grabar</span>
+            </button>
+          )}
         </div>
         <Pantalla posicion={posicion} duracion={duracion} pulso={pulso} buscandoPulso={buscandoPulso} onBuscarPulso={onBuscarPulso} tono={tono} leyendoTono={leyendoTono} onTono={leerTono} notacion={notacion} />
         <div className="vp-mandos">
@@ -5078,7 +5090,7 @@ export default function VistaPistas({
                     aria-label={`${nombreVoz(f.voz)}${vozRec === f.voz ? ", REC graba aquí" : ""}: toca para su nombre, su volumen y su lado`}
                   >
                     {nombreVoz(f.voz)}
-                    <small>{vozRec === f.voz ? "REC graba aquí" : tomasDeVoz(f.voz) === 1 ? "1 toma" : `${tomasDeVoz(f.voz)} tomas`}</small>
+                    <small>{vozRec === f.voz ? "● REC" : tomasDeVoz(f.voz) === 1 ? "1 toma" : `${tomasDeVoz(f.voz)} tomas`}</small>
                   </button>
                   <span className="vp-cab-botones">
                     <button
@@ -5907,7 +5919,10 @@ export default function VistaPistas({
                 ? "Componiendo «Lo mejor»…"
                 : nota
                   ? nota
-                  : grupos.some((g) => g.length > 1 && abiertos.has(grupoDeToma(g[0])))
+                  : // (la herramienta puesta se explica mientras dura, no solo al elegirla)
+                    herramienta !== "mover" && !(herramienta === "mejor" && grupos.some((g) => g.length > 1 && abiertos.has(grupoDeToma(g[0]))))
+                    ? notaHerramienta(herramienta, pref.tono)
+                    : grupos.some((g) => g.length > 1 && abiertos.has(grupoDeToma(g[0])))
                     ? herramienta === "mejor"
                       ? "Pasa el dedo por los trozos buenos de cada toma: suben a «Lo mejor» y se juntan. Toca uno iluminado para quitarlo; toca una toma para que suene entera."
                       : "Para quedarte con lo mejor de cada toma, elige ★ Lo mejor arriba y pasa el dedo por los trozos buenos. Con ✋ arrastras la carpeta entera; con ✂ cortas donde toques."

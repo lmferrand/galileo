@@ -150,6 +150,8 @@ export interface TomasDeCancion {
 export interface PistasMesa {
   /** La canción (al cambiarla, la Mesa no se desmonta: ver «Otra canción» más abajo) */
   id: string;
+  /** Cuándo se pulsó «● Grabar» en la vista de pistas: la tecla REC se ilumina un rato y la pantalla lo dice */
+  llamarRec?: number;
   nombres: string[];
   /** Son tus pistas (sin separar): sus nombres van escritos en una cinta sobre el rótulo de cada canal */
   propias?: boolean;
@@ -1514,6 +1516,15 @@ export default function ConsolaMesa({
   // se pisan el bajo y la batería) y en los medios (donde la guitarra, el piano o el resto tapan la
   // voz). Si el choque dura un par de segundos, un consejo en la pantalla; el mismo no se repite enseguida.
   const [consejo, setConsejo] = useState<string | null>(null);
+  // Venir de «● Grabar» (vista de pistas): REC se ilumina unos segundos para que se vea dónde se graba
+  const [llamandoRec, setLlamandoRec] = useState(false);
+  const llamarRec = pistas?.llamarRec;
+  useEffect(() => {
+    if (!llamarRec || Date.now() - llamarRec > 4000) return;
+    setLlamandoRec(true);
+    const t = setTimeout(() => setLlamandoRec(false), 7000);
+    return () => clearTimeout(t);
+  }, [llamarRec]);
   useEffect(() => {
     if (!conPistas || !tocandoCancion) return;
     const suave: { graves: number; medios: number }[] = [];
@@ -1970,7 +1981,9 @@ export default function ConsolaMesa({
   // Lo que enseña la pantalla de la grabadora: el mando que se mueve o cómo están las entradas
   const aviso = lectura
     ? `${lectura.donde} · ${lectura.texto}`
-    : consejo
+    : llamandoRec && !grabando && cuenta === null
+      ? "● Pulsa REC para grabar lo que tocas"
+      : consejo
       ? `Consejo · ${consejo}`
       : cuenta !== null
         ? `● Prepárate: ${cuenta}…${avisoRec ? ` · ${avisoRec}` : ""}`
@@ -2094,7 +2107,7 @@ export default function ConsolaMesa({
     t: pistas?.transporte ?? null,
     aviso,
     contador: grabando && !conPistas ? transcurrido : null,
-    rec: { grabando: !!grabando || cuenta !== null, ocupado: estado === "abriendo" || !!pistas?.transporte.cargando, onPulsar: () => void pulsarRec() },
+    rec: { grabando: !!grabando || cuenta !== null, ocupado: estado === "abriendo" || !!pistas?.transporte.cargando, onPulsar: () => void pulsarRec(), llama: llamandoRec },
     toma: (tomas.length > 0 || anadidas.length > 0) && !grabando && cuenta === null ? () => setVerTomas(true) : null,
     filas: pistas?.tomas.filas && !grabando && cuenta === null ? pistas.tomas.filas : null,
     mezclas: pistas?.mezclas

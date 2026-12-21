@@ -388,7 +388,7 @@ export default function Pistas() {
         <div className="pistas-bloques">
           <button type="button" className="bloque principal" onClick={() => entrada.current?.click()} disabled={anadiendo !== null || abriendoZip}>
             <IconoNota />
-            <span>{trabajando ? "Añadir" : "Canciones"}</span>
+            <span>Añadir</span>
           </button>
           <button type="button" className="bloque" onClick={() => entradaZip.current?.click()} disabled={anadiendo !== null || abriendoZip}>
             <IconoZip />
@@ -688,7 +688,21 @@ export default function Pistas() {
 
       <section className="biblioteca" aria-label="Canciones separadas">
         {canciones === null ? null : canciones.length === 0 ? (
-          !trabajando && <p className="biblioteca-vacia">Aquí aparecerán las canciones que separes.</p>
+          !trabajando && (
+            // Sin canciones todavía: el primer paso, claro y a mano
+            <div className="biblioteca-vacia biblioteca-primera">
+              <p className="biblioteca-primera-titulo">Empieza con una canción</p>
+              <p>Elige un audio (MP3, WAV, M4A…) y se separa en voz, guitarra, bajo, batería, piano y lo demás, cada uno en su pista.</p>
+              <div className="biblioteca-primera-botones">
+                <button type="button" className="boton-principal" onClick={() => entrada.current?.click()} disabled={anadiendo !== null || abriendoZip}>
+                  ＋ Añadir una canción
+                </button>
+                <button type="button" className="boton-texto" onClick={() => setHoja("tocar")}>
+                  o prueba una de «Para tocar»
+                </button>
+              </div>
+            </div>
+          )
         ) : (
           <ul>
             {canciones.map((c) => (
@@ -820,6 +834,8 @@ function TarjetaTrabajo({ trabajo, enCola, tanda }: { trabajo: Trabajo; enCola: 
 function IconoNota() {
   return (
     <svg viewBox="0 0 24 24" className="icono" aria-hidden="true">
+      {/* (con un ＋: el botón es para añadir) */}
+      <path d="M2 5.5h5M4.5 3v5" />
       <path d="M9 18.5V5.5l10-2v12.5" />
       <circle cx="6.5" cy="18.5" r="2.5" />
       <circle cx="16.5" cy="16" r="2.5" />

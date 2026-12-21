@@ -4921,3 +4921,23 @@ html.con-mesa body::before {
     animation: none;
   }
 }
+
+/* Venir de «● Grabar» (vista de pistas): REC se ilumina unos segundos para que se vea dónde se graba */
+.gm-grabar.llama {
+  animation: gm-llama 1.4s ease-in-out infinite;
+}
+@keyframes gm-llama {
+  0%,
+  100% {
+    box-shadow: 0 0 6px 1px rgba(255, 70, 40, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 24px 6px rgba(255, 70, 40, 0.65);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gm-grabar.llama {
+    animation: none;
+    box-shadow: 0 0 20px 4px rgba(255, 70, 40, 0.55);
+  }
+}

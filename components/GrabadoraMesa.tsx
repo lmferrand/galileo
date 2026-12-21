@@ -197,7 +197,7 @@ interface Props {
   /** Lo que enseña la pantalla en lugar de la ayuda (el mando que se mueve, las entradas…) */
   aviso: string | null;
   /** REC: grabar lo que tocas (y pararlo) */
-  rec: { grabando: boolean; ocupado: boolean; onPulsar: () => void };
+  rec: { grabando: boolean; ocupado: boolean; onPulsar: () => void; llama?: boolean };
   /** Sin canción, mientras se graba, el contador cuenta lo grabado */
   contador: Posicion | null;
   /** Hay una toma: abrirla (escuchar, guardar, borrar) */
@@ -358,7 +358,7 @@ export default function GrabadoraMesa({ escala, t: tVivo, aviso, rec, contador, 
         {/* REC: graba lo que tocas (parpadea en rojo mientras graba) */}
         <button
           type="button"
-          className={`gm-tecla gm-grabar${rec.grabando ? " on" : ""}`}
+          className={`gm-tecla gm-grabar${rec.grabando ? " on" : rec.llama ? " llama" : ""}`}
           style={enCaja(TECLAS.grabar)}
           aria-label={rec.grabando ? "Parar de grabar" : "Grabar lo que tocas"}
           aria-pressed={rec.grabando}

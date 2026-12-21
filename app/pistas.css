@@ -9188,3 +9188,186 @@ body:has(.reacciones-barra) .app-pistas {
     padding-block: 3px;
   }
 }
+
+/* ---- Mejoras de uso del Estudio (v217) ---- */
+
+/* Inicio sin canciones: el primer paso, en una tarjeta que se lee sobre la foto */
+.app-pistas .biblioteca-primera {
+  padding: 18px 18px 14px;
+  border-radius: 18px;
+  border: 1px solid color-mix(in oklab, var(--laton) 35%, transparent);
+  background: rgba(20, 10, 5, 0.78);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: var(--texto-2);
+  font-size: 14.5px;
+  line-height: 1.45;
+}
+.biblioteca-primera-titulo {
+  margin: 0 0 4px;
+  font-family: var(--f-display);
+  font-size: 22px;
+  color: var(--texto);
+}
+.biblioteca-primera > p {
+  margin: 0;
+  max-width: 52ch;
+}
+.biblioteca-primera-botones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 14px;
+}
+.biblioteca-primera-botones .boton-principal {
+  flex: 0 1 auto;
+}
+@media (min-width: 760px) {
+  /* Tan ancha como los cuatro bloques de encima, no toda la pantalla */
+  .app-pistas .biblioteca-primera {
+    max-width: calc(4 * 160px + 3 * 14px);
+  }
+}
+
+/* La canción: lo primero, a dónde ir (editar o tocar y grabar), uno al lado del otro */
+.cancion-ir {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.cancion-ir .boton-filas,
+.cancion-ir .boton-mesa-pistas {
+  margin: 0;
+  min-height: 58px;
+  padding: 10px 12px;
+  justify-content: flex-start;
+  text-align: left;
+}
+.cancion-ir-textos {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+.cancion-ir-textos small {
+  font-size: 12.5px;
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+/* Las herramientas que se pliegan (en vertical): título y resumen; lo demás al tocarlas */
+.plegable {
+  margin-top: 6px;
+  border-top: 1px solid var(--linea);
+}
+.plegable-cabeza {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.plegable-resumen {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  color: var(--texto-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plegable-flecha {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--texto-3);
+  transition: transform 0.2s ease;
+}
+.plegable.abierta .plegable-flecha {
+  transform: rotate(180deg);
+}
+.plegable-cabeza:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.plegable-cuerpo {
+  padding-bottom: 12px;
+}
+/* (dentro ya no hace falta el título otra vez: está en la cabecera) */
+.plegable-cuerpo > .practica-fila:first-child > .practica-titulo:first-child {
+  display: none;
+}
+.guardar .plegable {
+  margin-top: 0;
+  border-top: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .plegable-flecha {
+    transition: none;
+  }
+}
+
+/* Vista de pistas: «● Grabar» junto al transporte (lleva a la Mesa, a su REC) */
+.vp-tecla.vp-grabar {
+  color: #ff5a3c;
+}
+.vp-grabar svg {
+  stroke: none;
+}
+.vp-grabar-texto {
+  display: none;
+}
+@media (min-width: 900px) {
+  .vp-tecla.vp-grabar {
+    width: auto;
+    grid-auto-flow: column;
+    gap: 5px;
+    padding: 0 10px;
+  }
+  .vp-grabar-texto {
+    display: inline;
+    color: var(--texto);
+    font-size: 13px;
+    font-weight: 700;
+  }
+}
+/* En el PC, la barra de herramientas en una sola fila (a 1440 px, Exportar y ? bajaban solos) */
+@media (min-width: 901px) {
+  .vp-herramientas {
+    column-gap: 6px;
+  }
+  .vp-herramientas .vp-auto-boton {
+    font-size: 13px;
+  }
+  .vp-herramientas select {
+    max-width: 118px;
+  }
+  .vp-herramientas .vp-rejilla {
+    gap: 4px;
+  }
+  .vp-herramientas .vp-rejilla button {
+    padding: 0 9px;
+  }
+  .vp-herramientas .vp-rejilla button span {
+    font-size: 14px;
+  }
+  .vp-herramientas .vp-insp-boton,
+  .vp-herramientas .vp-auto-boton {
+    padding-inline: 10px;
+  }
+}
