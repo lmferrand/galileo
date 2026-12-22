@@ -494,6 +494,8 @@ const claveOnda = (t: TomaCancion) => `${fuenteDeToma(t)}:${t.ver ?? ""}`;
 
 /** Lo más cerca que se puede ver: píxeles por segundo (1 píxel, 1 milisegundo) */
 const PX_MAX = 1000;
+/** Lo más alta que se hace una fila de audio cuando sobra sitio debajo (el doble de la de siempre) */
+const FILA_MAX = 112;
 /** Desde cuántos píxeles por segundo se dibuja la onda al detalle (y solo los trozos que se ven) */
 const PX_DETALLE = 50;
 /** Puntos de la onda al detalle en cada trozo que se dibuja (5 segundos) */
@@ -1141,6 +1143,38 @@ export default function VistaPistas({
     if (!el) return;
     const ro = new ResizeObserver(() => setAncho(el.clientWidth));
     ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Las pistas llenan el alto que sobra: con el iPad de pie quedaba media pantalla vacía debajo (22-dic-2026).
+  // Cada fila de audio crece por igual hasta FILA_MAX; con muchas filas se quedan en su alto de siempre.
+  // Se mide sobre lo que hay pintado (el alto de una fila de verdad), así medir después de crecer da lo mismo.
+  const cuerpo = useRef<HTMLDivElement>(null);
+  const [filaAuto, setFilaAuto] = useState<number | null>(null);
+  useEffect(() => {
+    const el = cuerpo.current;
+    const lienzo = carriles.current;
+    if (!el || !lienzo) return;
+    const medir = () => {
+      // (el alto de siempre de una fila: el de los estilos, .vp y su «max-width: 600px» en pistas.css)
+      const base = window.matchMedia("(max-width: 600px)").matches ? 52 : 56;
+      const filas = [...lienzo.querySelectorAll<HTMLElement>(".vp-carril[data-fila]")];
+      if (!filas.length || !el.clientHeight) return;
+      const ahora = filas[0].offsetHeight;
+      const iguales = filas.filter((f) => Math.abs(f.offsetHeight - ahora) < 1).length;
+      // (sin las barras de desplazamiento y dejándoles sitio: si no, al crecer salía una, la medida
+      // cambiaba y las filas se ponían a crecer y encoger sin parar)
+      const natural = lienzo.clientHeight - iguales * (ahora - base);
+      const libre = el.clientHeight - natural - 18;
+      const nueva = Math.min(FILA_MAX, Math.max(base, Math.floor(base + libre / iguales)));
+      setFilaAuto((antes) => {
+        const valor = nueva > base ? nueva : null;
+        return antes === valor ? antes : valor;
+      });
+    };
+    const ro = new ResizeObserver(medir);
+    ro.observe(el);
+    ro.observe(lienzo);
     return () => ro.disconnect();
   }, []);
 
@@ -4702,6 +4736,7 @@ export default function VistaPistas({
   return (
     <div
       className={`vp${verAuto ? " ver-auto" : ""}${abajo ? " con-notas" : ""}${conAlt ? " con-alt" : ""}${grupo ? " arrastrando" : ""}${herramienta === "bucle" || herramienta === "estirar" ? ` herr-${herramienta}` : ""}`}
+      style={filaAuto ? ({ "--vp-fila": `${filaAuto}px` } as CSSProperties) : undefined}
       role="dialog"
       aria-modal="true"
       aria-label={`Vista de pistas de ${nombre}`}
@@ -5041,7 +5076,7 @@ export default function VistaPistas({
             onCerrar={() => setInspector(false)}
           />
         )}
-        <div className={`vp-cuerpo con-${herramienta}`}>
+        <div className={`vp-cuerpo con-${herramienta}`} ref={cuerpo}>
           <div className="vp-nombres">
             <div className="vp-regla-hueco">
               {pulso && (
