@@ -21,7 +21,9 @@ export function useTactil(): boolean {
 }
 
 // Lo que solo se hace con teclado o ratón
-const DE_TECLAS = /\b(?:Alt|Supr|Mayús|Ctrl)\b|doble clic|ratón/i;
+const DE_TECLAS = /\b(?:Alt|Supr|Mayús|Ctrl)\b|doble clic|ratón|\bflechas\b/i;
+// Las teclas de una letra: «S corta en la línea, D duplica, J une»
+const DE_LETRAS = /(?:^|[\s,])[A-Z] (?:corta|duplica|une|parte|borra|elige)\b/;
 
 /**
  * Una ayuda escrita para el ratón, para el dedo: «Ctrl + Z» es ↶ (el botón de deshacer), «Ctrl + V» es
@@ -35,7 +37,13 @@ export function paraDedo(texto: string): string {
     .replace(/\s*\([^()]*(?:\b(?:Alt|Supr|Mayús|Ctrl)\b|clic|ratón)[^()]*\)/gi, "")
     .replace(/\s*\([A-Z0-9]\)/g, "");
   const frases = limpio.match(/[^.;]+[.;]?/g) ?? [];
-  const quedan = frases.filter((f) => !DE_TECLAS.test(f)).map((f) => f.trim());
-  const junto = quedan.join(" ").replace(/;$/, ".").trim();
+  const quedan = frases.filter((f) => !DE_TECLAS.test(f) && !DE_LETRAS.test(f)).map((f) => f.trim());
+  // (al quitar frases, «fila; Las esquinas» o «fundidos. las flechas»: punto y mayúscula donde toca)
+  const junto = quedan
+    .join(" ")
+    .replace(/;\s+(?=[A-ZÁÉÍÓÚ↶])/g, ". ")
+    .replace(/\.\s+([a-záéíóúñ])/g, (_, c: string) => `. ${c.toUpperCase()}`)
+    .replace(/;$/, ".")
+    .trim();
   return junto || texto;
 }

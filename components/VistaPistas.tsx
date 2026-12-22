@@ -494,6 +494,8 @@ const claveOnda = (t: TomaCancion) => `${fuenteDeToma(t)}:${t.ver ?? ""}`;
 
 /** Lo más cerca que se puede ver: píxeles por segundo (1 píxel, 1 milisegundo) */
 const PX_MAX = 1000;
+/** Lo que hay que mantener pulsado con el dedo para que salga el menú (el del botón derecho) */
+const MS_PULSADO = 550;
 /** Lo más alta que se hace una fila de audio cuando sobra sitio debajo (el doble de la de siempre) */
 const FILA_MAX = 112;
 /** Desde cuántos píxeles por segundo se dibuja la onda al detalle (y solo los trozos que se ven) */
@@ -4091,6 +4093,53 @@ export default function VistaPistas({
   const [menuT, setMenuT] = useState(false);
   /** El menú del botón derecho: dónde, y si es sobre algo (un trozo, una toma) o sobre el vacío */
   const [menuCtx, setMenuCtx] = useState<{ x: number; y: number; sobre: "algo" | "vacio"; pegable: boolean } | null>(null);
+  /** El menú de lo que hay en ese punto (si no estaba elegido, se elige): el botón derecho o mantener pulsado */
+  // (al levantar el dedo que lo abrió, ese toque cae encima del menú: no cuenta como elegir una opción)
+  const menuPorDedo = useRef(false);
+  const abrirMenuEn = (x: number, y: number, objetivo: HTMLElement, porDedo = false) => {
+    if (porDedo) {
+      menuPorDedo.current = true;
+      const fin = () => setTimeout(() => (menuPorDedo.current = false), 400);
+      window.addEventListener("pointerup", fin, { once: true, capture: true });
+      window.addEventListener("pointercancel", fin, { once: true, capture: true });
+    }
+    const u = objetivo.closest<HTMLElement>("[data-unidad]")?.dataset.unidad;
+    if (u && !sel.includes(u)) {
+      setSel([u]);
+      if (u.startsWith("t:")) setElegida({ id: u.slice(2), carpeta: null });
+      else if (u.startsWith("p:")) setElegida(null);
+    }
+    setMenuT(false);
+    setMenuCtx({ x, y, sobre: u || (rango && sel.length === 0) ? "algo" : "vacio", pegable: !!portapapeles.current });
+  };
+  // Mantener pulsado con el dedo: el mismo menú que el botón derecho (en el iPad no hay botón derecho y
+  // Safari no avisa al mantener pulsado). Si el dedo se mueve antes, es el arrastre de siempre (22-dic-2026).
+  const pulsado = useRef<{ id: number; x: number; y: number; t: ReturnType<typeof setTimeout> } | null>(null);
+  const soltarPulsado = () => {
+    if (pulsado.current) clearTimeout(pulsado.current.t);
+    pulsado.current = null;
+  };
+  useEffect(() => soltarPulsado, []);
+  const empezarPulsado = (e: EventoPuntero<HTMLDivElement>) => {
+    soltarPulsado();
+    const objetivo = e.target as HTMLElement;
+    // (solo con un dedo, con la mano ✋ y fuera de la regla)
+    if (e.pointerType !== "touch" || !e.isPrimary || herramienta !== "mover" || objetivo.closest(".vp-regla")) return;
+    const { pointerId: id, clientX: x, clientY: y } = e;
+    pulsado.current = {
+      id,
+      x,
+      y,
+      t: setTimeout(() => {
+        pulsado.current = null;
+        if (gestoRango.current || gestoAuto.current || arrastre.current?.movido) return;
+        // (lo que hubiera empezado ese dedo se deja; su toque ya no cuenta como un toque)
+        cancelar();
+        sinClic.current = true;
+        abrirMenuEn(x, y, objetivo, true);
+      }, MS_PULSADO),
+    };
+  };
   const [verAyuda, setVerAyuda] = useState(false);
   /** En la ayuda: la orden a la que se le está poniendo tecla (la siguiente que pulses) */
   const [capturando, setCapturando] = useState<IdOrden | null>(null);
@@ -4383,7 +4432,8 @@ export default function VistaPistas({
           if (rango) borrarRango(false);
           else borrarElegido();
         }
-        const pegarCon = textoTeclas(atajos, "pegar") || "«Pegar» (botón derecho)";
+        // (con el dedo no hay teclas: el botón de abajo)
+        const pegarCon = tactil ? "«Pegar en la línea», abajo" : textoTeclas(atajos, "pegar") || "«Pegar» (botón derecho)";
         setNota(id === "cortarCopia" ? `Cortado (${n}). Pon la línea donde quieras y pulsa ${pegarCon} para pegarlo.` : `Copiado (${n}). Pon la línea donde quieras y pulsa ${pegarCon}.`);
         return true;
       }
@@ -5274,15 +5324,15 @@ export default function VistaPistas({
               if ((e.target as HTMLElement).closest(".vp-regla")) return;
               e.preventDefault();
               if (arrastre.current || gestoRango.current || gestoAuto.current) return;
-              const u = (e.target as HTMLElement).closest<HTMLElement>("[data-unidad]")?.dataset.unidad;
-              if (u && !sel.includes(u)) {
-                setSel([u]);
-                if (u.startsWith("t:")) setElegida({ id: u.slice(2), carpeta: null });
-                else if (u.startsWith("p:")) setElegida(null);
-              }
-              setMenuT(false);
-              setMenuCtx({ x: e.clientX, y: e.clientY, sobre: u || (rango && sel.length === 0) ? "algo" : "vacio", pegable: !!portapapeles.current });
+              abrirMenuEn(e.clientX, e.clientY, e.target as HTMLElement);
             }}
+            onPointerDownCapture={empezarPulsado}
+            onPointerMoveCapture={(e) => {
+              const p = pulsado.current;
+              if (p && e.pointerId === p.id && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) soltarPulsado();
+            }}
+            onPointerUpCapture={soltarPulsado}
+            onPointerCancelCapture={soltarPulsado}
             onScroll={(e) => {
               // (los nombres de las regiones siguen a la vista sin repintar nada: ver .vp-region-nombre)
               e.currentTarget.style.setProperty("--vp-scroll", `${e.currentTarget.scrollLeft}px`);
@@ -5683,6 +5733,7 @@ export default function VistaPistas({
                 nota ??
                   "Arrastra para moverlo, también a otra fila; con Alt, sale una copia. Las esquinas de abajo recortan o recuperan; las de arriba, fundidos. Mayús + clic elige más; las flechas lo empujan 10 ms; S corta en la línea, D duplica, J une; Ctrl + Z deshace.",
               )}
+              {!nota && tactil && " Mantén el dedo encima para ver más: copiar, pegar, cambiar el nombre…"}
             </p>
             {aviso && <p className="vp-aviso">{dedo(aviso)}</p>}
           </>
@@ -6053,13 +6104,20 @@ export default function VistaPistas({
                     : grupos.some((g) => g.length > 1)
                       ? "Toca una carpeta de tomas para abrirla y toca la toma que quieras que suene. Arrastra para que entre antes o después."
                       : tomas.length
-                        ? "Arrastra una toma o un trozo de pista para que entre antes o después (con Alt, una copia); sus esquinas de abajo lo recortan. Con el ratón, arrastra desde un sitio vacío para elegir varios. Ctrl + Z deshace."
+                        ? `Arrastra una toma o un trozo de pista para que entre antes o después (con Alt, una copia); sus esquinas de abajo lo recortan. Con el ratón, arrastra desde un sitio vacío para elegir varios. Ctrl + Z deshace.${tactil ? " Mantén el dedo encima para ver más opciones." : ""}`
                         : `Para grabar, ● Grabar (arriba) te lleva a la Mesa: tus tomas salen aquí, cada una en su sitio. Para traer un archivo de audio (WAV, MP3…), ＋ Audio, debajo de las voces${tactil ? "" : " (o arrástralo aquí)"}. Las pistas también se mueven, se copian (Alt) y se recortan por sus esquinas; Ctrl + Z deshace.`)}
             </p>
             {copiasRitmo > 0 && !componiendo && (
               <div className="vp-pie-botones">
                 <button type="button" className="boton-principal" disabled={quitandoRitmo} onClick={() => void quitarRitmo()}>
                   {quitandoRitmo ? "Volviendo a las originales…" : `Quitar «Al ritmo» y volver a las originales (${copiasRitmo})`}
+                </button>
+              </div>
+            )}
+            {hayCopiado && !componiendo && (
+              <div className="vp-pie-botones">
+                <button type="button" className="boton-secundario" onClick={pegar} disabled={editando}>
+                  Pegar en la línea<span className="vp-atajo"> (Ctrl + V)</span>
                 </button>
               </div>
             )}
@@ -6153,6 +6211,7 @@ export default function VistaPistas({
                   role="menuitem"
                   disabled={!puede(id)}
                   onClick={() => {
+                    if (menuPorDedo.current) return;
                     setMenuCtx(null);
                     ejecutar(id);
                   }}

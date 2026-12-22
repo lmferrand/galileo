@@ -9570,3 +9570,29 @@ body:has(.reacciones-barra) .app-pistas {
     overflow-x: visible;
   }
 }
+
+/* ---- Octava tanda (v226) ---- */
+
+/* iPad de pie: la canción casi a todo lo ancho (era la columna del móvil, con madera a los lados) */
+@media (min-width: 700px) and (max-aspect-ratio: 1/1) {
+  .app-pistas.con-escenario {
+    max-width: 760px;
+  }
+}
+/* Mantener pulsado abre el menú: que el iPad no saque su lupa ni su menú de copiar encima */
+.vp-carriles {
+  -webkit-touch-callout: none;
+}
+/* El nombre de la toma o la pista elegida, apartado del cuadradito del fundido (se leía «uitarra») */
+.vp-clip[aria-pressed="true"] .vp-region-nombre,
+.vp-bloque[aria-pressed="true"] .vp-bloque-nombre,
+.vp-bloque.elegida .vp-bloque-nombre {
+  margin-left: 12px;
+}
+@media (pointer: coarse) {
+  .vp-clip[aria-pressed="true"] .vp-region-nombre,
+  .vp-bloque[aria-pressed="true"] .vp-bloque-nombre,
+  .vp-bloque.elegida .vp-bloque-nombre {
+    margin-left: 20px;
+  }
+}
