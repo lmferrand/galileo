@@ -29,6 +29,7 @@ import {
   totalDeToma,
   vozDe,
   type ClipPista,
+  type InstrumentoPista,
   type RecetaAfinar,
   type TomaCancion,
   type Trozo,
@@ -41,6 +42,7 @@ import { aislarClips, aislarTomas, copiaDeToma, cortesIguales, juntarClips, MIN_
 import { CRUZADO_CORTO, cruzar, curva, vueltasDe, type Curva, type Fundidos } from "@/lib/pistas/fundidos";
 import { borrarCerrando, correrDesde, juntarTramos, MODOS_ARRASTRE, resolverSolapes, type Ambito, type ModoArrastre } from "@/lib/pistas/modos";
 import type { ClickCancion, Marca, VozCancion } from "@/lib/pistas/ajustesCancion";
+import { INSTRUMENTOS_PISTA } from "@/lib/pistas/musicos";
 import { colorDe, iniciales } from "@/lib/proyectos/sala";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { paraDedo, useTactil } from "@/lib/tactil";
@@ -211,6 +213,10 @@ interface Props {
   onVozRec: (i: number) => void;
   /** En una canción de equipo: si esa pista es tuya (solo grabas en las tuyas; las de cada uno salen solas al grabar) */
   vozMia?: (i: number) => boolean;
+  /** «＋ Instrumento»: una pista nueva para ese instrumento, lista para grabar; su número de voz (o null si no cabe) */
+  onNuevaPista: (i: InstrumentoPista) => number | null;
+  /** Cómo se llamará la pista nueva de ese instrumento («Bajo», «Leonardo · Bajo 2») */
+  nombreNuevaPista: (i: InstrumentoPista) => string;
   onVoz: (i: number, cambio: Partial<VozCancion>) => void;
   /** Borrar una voz con sus tomas (las de debajo suben; la única se queda vacía); se puede deshacer; el motivo si no se puede */
   onBorrarVoz: (i: number) => Promise<string | null>;
@@ -308,7 +314,10 @@ function Iniciales({ nombre, uid }: { nombre: string; uid: string }) {
 
 /** El icono de una voz: en un equipo, el del instrumento de su músico (lib/pistas/musicos); si no, un micro (o un piano, si es lo que hay grabado) */
 const ICONO_INSTRUMENTO: Record<string, TipoPista> = { voz: "voz", acustica: "guitarra", electrica: "guitarra", bajo: "bajo", piano: "piano", bateria: "bateria", otro: "cinta" };
-const iconoDeVoz = (v: VozCancion | undefined, conPiano = false): TipoPista => (v?.musico ? (ICONO_INSTRUMENTO[v.musico.instrumento] ?? "voz") : conPiano ? "piano" : "voz");
+const iconoDeVoz = (v: VozCancion | undefined, conPiano = false): TipoPista => {
+  const i = v?.musico?.instrumento ?? v?.instrumento;
+  return i ? (ICONO_INSTRUMENTO[i] ?? "voz") : conPiano ? "piano" : "voz";
+};
 
 /** El icono de cada clase de pista (dibujado a trazo, como grabado en una placa) */
 function IconoPista({ tipo }: { tipo: TipoPista }) {
@@ -1002,6 +1011,8 @@ export default function VistaPistas({
   vozRec,
   onVozRec,
   vozMia,
+  onNuevaPista,
+  nombreNuevaPista,
   onVoz,
   onBorrarVoz,
   onBorrarPista,
@@ -4093,6 +4104,17 @@ export default function VistaPistas({
   const [menuT, setMenuT] = useState(false);
   /** El menú del botón derecho: dónde, y si es sobre algo (un trozo, una toma) o sobre el vacío */
   const [menuCtx, setMenuCtx] = useState<{ x: number; y: number; sobre: "algo" | "vacio"; pegable: boolean } | null>(null);
+  /** La lista de «＋ Instrumento» abierta, junto a su botón */
+  // (`arriba`/`abajo`: dónde empieza; en la mitad de abajo de la pantalla, sube desde el botón)
+  const [menuInst, setMenuInst] = useState<{ x: number; arriba?: number; abajo?: number; alto: number } | null>(null);
+  const nuevaPista = (i: InstrumentoPista) => {
+    setMenuInst(null);
+    const v = onNuevaPista(i);
+    if (v === null) return setAviso("Ya no caben más pistas en esta canción.");
+    setElegida(null);
+    setVozElegida({ v, con: null });
+    setNota(`Lista para grabar en «${nombreNuevaPista(i)}»: pulsa ● Grabar arriba y lo que toques entra aquí.${i === "piano" ? " Con el piano USB enchufado o con el de la pantalla." : ""}`);
+  };
   /** El menú de lo que hay en ese punto (si no estaba elegido, se elige): el botón derecho o mantener pulsado */
   // (al levantar el dedo que lo abrió, ese toque cae encima del menú: no cuenta como elegir una opción)
   const menuPorDedo = useRef(false);
@@ -4523,11 +4545,12 @@ export default function VistaPistas({
       // (con «Cortar» abajo, Supr, Retroceso y S son para él: lo elegido allí)
       if (verCorte && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "Delete" || e.key === "Backspace" || (e.key.toLowerCase() === "s" && !e.shiftKey))) return;
       // (con un menú o una ventana abierta, Esc la cierra; lo demás es para ella)
-      if (menuCtx || hayHoja) {
+      if (menuCtx || menuInst || hayHoja) {
         if (e.key !== "Escape") return;
         e.preventDefault();
         e.stopPropagation();
         setMenuCtx(null);
+        setMenuInst(null);
         setVerAyuda(false);
         setVerExportar(false);
         setRenombrando(null);
@@ -5254,20 +5277,23 @@ export default function VistaPistas({
                 </div>
               ),
             )}
-            {voces.length < MAX_VOCES && !vozMia && (
+            {voces.length < MAX_VOCES && (
               <div className="vp-anadir-hueco">
                 <button
                   type="button"
-                  className="vp-nombre vp-anadir-voz"
-                  onClick={() => {
-                    const v = voces.length;
-                    onVozRec(v);
-                    setElegida(null);
-                    setNota(null);
-                    setVozElegida({ v, con: null });
+                  className="vp-nombre vp-anadir-voz vp-anadir-instrumento"
+                  aria-haspopup="menu"
+                  aria-expanded={!!menuInst}
+                  title="Una pista nueva para grabar: voz, guitarra, bajo, piano o batería"
+                  onClick={(e) => {
+                    const b = e.currentTarget.getBoundingClientRect();
+                    const sube = b.top > window.innerHeight / 2;
+                    setMenuInst((ya) =>
+                      ya ? null : sube ? { x: b.left, abajo: window.innerHeight - b.top + 4, alto: b.top - 10 } : { x: b.left, arriba: b.bottom + 4, alto: window.innerHeight - b.bottom - 10 },
+                    );
                   }}
                 >
-                  <span>＋ Otra voz</span>
+                  <span>＋ Instrumento</span>
                 </button>
               </div>
             )}
@@ -6171,6 +6197,39 @@ export default function VistaPistas({
               >
                 <kbd>{m.letra}</kbd>
                 <span>{m.nombre}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {menuInst && (
+        <div className="vp-menu-fondo" onPointerDown={() => setMenuInst(null)} onContextMenu={(e) => (e.preventDefault(), setMenuInst(null))}>
+          <div
+            className="vp-menu vp-menu-instrumentos"
+            role="menu"
+            aria-label="Pista nueva para"
+            style={{ left: Math.max(6, Math.min(menuInst.x, window.innerWidth - 250)), top: menuInst.arriba, bottom: menuInst.abajo, maxHeight: Math.max(160, menuInst.alto), overflowY: "auto" }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") return setMenuInst(null);
+              if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+              e.preventDefault();
+              const bs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+              const i = bs.indexOf(document.activeElement as HTMLButtonElement);
+              bs[(i + (e.key === "ArrowDown" ? 1 : bs.length - 1)) % bs.length]?.focus();
+            }}
+          >
+            <p className="vp-menu-titulo">Pista nueva para…</p>
+            {INSTRUMENTOS_PISTA.map((x) => (
+              <button key={x.id} type="button" role="menuitem" onClick={() => nuevaPista(x.id)}>
+                <span className="vp-menu-inst">
+                  <span className="vp-cab-icono" style={{ "--color": COLOR_TIPO[ICONO_INSTRUMENTO[x.id] ?? "voz"] } as CSSProperties}>
+                    <IconoPista tipo={ICONO_INSTRUMENTO[x.id] ?? "voz"} />
+                  </span>
+                  {x.nombre}
+                </span>
+                {nombreNuevaPista(x.id) !== x.nombre && <small className="vp-menu-nombre">{nombreNuevaPista(x.id)}</small>}
               </button>
             ))}
           </div>

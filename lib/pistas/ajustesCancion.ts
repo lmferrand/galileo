@@ -4,7 +4,7 @@
 
 import { sanearMusicos, type MusicosMesa } from "../mesa/compartida";
 import { limpiarLetra, type LineaLetra } from "./letra";
-import { MAX_VOCES, type MusicoToma } from "./tipos";
+import { MAX_VOCES, type InstrumentoPista, type MusicoToma } from "./tipos";
 
 export interface Marca {
   /** Segundo de la canción */
@@ -33,6 +33,8 @@ export interface VozCancion {
   nombre: string;
   /** En una canción de equipo: de quién es esta pista y con qué instrumento graba en ella (lib/pistas/musicos) */
   musico?: MusicoToma;
+  /** Fuera de un equipo: el instrumento con que se creó («＋ Instrumento»), para su dibujo */
+  instrumento?: InstrumentoPista;
   /** De 0 a 1,5 (1 = como se grabó) */
   volumen: number;
   /** De −1 (izquierda) a 1 (derecha) */
@@ -128,12 +130,14 @@ function leerVoces(v: unknown, rec: unknown): { voces: VozCancion[]; vozRec: num
     const o = (x && typeof x === "object" ? x : {}) as Partial<VozCancion>;
     const numero = (n: unknown, min: number, max: number, def: number) => (typeof n === "number" && Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def);
     const m = musicoLimpio(o.musico);
+    const inst = typeof o.instrumento === "string" && INSTRUMENTOS.includes(o.instrumento) ? (o.instrumento as InstrumentoPista) : undefined;
     return {
       nombre: typeof o.nombre === "string" && o.nombre.trim() ? o.nombre.slice(0, 30) : `Voz ${i + 1}`,
       volumen: numero(o.volumen, 0, 1.5, 1),
       pan: numero(o.pan, -1, 1, 0),
       silencio: o.silencio === true,
       ...(m ? { musico: m } : {}),
+      ...(inst && !m ? { instrumento: inst } : {}),
     };
   });
   if (!voces.length) voces.push(vozNueva(0));

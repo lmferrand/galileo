@@ -2552,6 +2552,43 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         llena: vocesTodas.length >= MAX_VOCES,
       }
     : undefined;
+  // ---- «＋ Instrumento» en la vista de pistas: una pista nueva para ese instrumento, lista para grabar ----
+  // En un equipo, tu pista («Leonardo · Bajo»); en una canción tuya, «Bajo» (o «Bajo 2»). Si hay una voz
+  // vacía y con su nombre de fábrica («Voz 1»), se aprovecha esa en vez de añadir otra (22-dic-2026).
+  const vozVaciaDeFabrica = () =>
+    vocesTodas.findIndex((v, k) => !v.musico && !v.instrumento && v.nombre.trim() === `Voz ${k + 1}` && !tomasCancion.some((t) => vozDe(t) === k));
+  const nombreNuevaPista = (i: InstrumentoPista): string => {
+    if (miMusico) return nombrePistaMusico({ ...miMusico, instrumento: i, n: siguienteNumero(vocesTodas, miMusico.uid, i) });
+    const hueco = vozVaciaDeFabrica();
+    if (i === "voz") return `Voz ${(hueco >= 0 ? hueco : vocesTodas.length) + 1}`;
+    const base = datosInstrumento(i).nombre;
+    const usados = new Set(vocesTodas.map((v) => v.nombre.trim().toLowerCase()));
+    let n = 1;
+    while (usados.has((n === 1 ? base : `${base} ${n}`).toLowerCase())) n++;
+    return n === 1 ? base : `${base} ${n}`;
+  };
+  const nuevaPista = (i: InstrumentoPista): number | null => {
+    if (miMusico) {
+      if (vocesTodas.length >= MAX_VOCES) return null;
+      const n = siguienteNumero(vocesTodas, miMusico.uid, i);
+      const musico: MusicoToma = { uid: miMusico.uid, nombre: miMusico.nombre, instrumento: i, ...(n > 1 ? { n } : {}) };
+      setVoces([...vocesTodas, vozDeMusico(musico)]);
+      elegirInstrumentoRec(i, n);
+      return vocesTodas.length;
+    }
+    const nombre = nombreNuevaPista(i);
+    const hueco = vozVaciaDeFabrica();
+    const conInstrumento = i === "voz" ? {} : { instrumento: i };
+    if (hueco >= 0) {
+      setVoces(vocesTodas.map((v, k) => (k === hueco ? { ...v, nombre, ...conInstrumento } : v)));
+      setVozRec(hueco);
+      return hueco;
+    }
+    if (vocesTodas.length >= MAX_VOCES) return null;
+    setVoces([...vocesTodas, { ...vozNueva(vocesTodas.length), nombre, ...conInstrumento }]);
+    setVozRec(vocesTodas.length);
+    return vocesTodas.length;
+  };
   const escucharSala = sala.escuchar;
   useEffect(() => {
     escucharSala(recibirDeSala);
@@ -3739,6 +3776,8 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         vozRec={vozRecAhora}
         onVozRec={elegirVozRecAqui}
         vozMia={miMusico ? vozMia : undefined}
+        onNuevaPista={nuevaPista}
+        nombreNuevaPista={nombreNuevaPista}
         onVoz={cambiarVozEnVista}
         onBorrarVoz={borrarVoz}
         onBorrarPista={(id) => borrarPista(id as Pista)}
