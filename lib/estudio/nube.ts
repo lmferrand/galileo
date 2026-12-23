@@ -8,10 +8,14 @@
 
 /** Dirección del Space, p. ej. "https://usuario-separador.hf.space". Vacía = no se usa. */
 export const SPACE = "https://galileomusic-separador.hf.space";
+/** El lector de notas (herramientas/lector-nube: MuScriptor). Gasta de los mismos minutos gratis de cada persona. */
+export const LECTOR = "https://galileomusic-lector.hf.space";
 
 const RECUERDO_CUPO = "clavija-nube-sin-cupo";
 const ESPERA_MAX_MS = 8 * 60 * 1000;
 const DESPERTAR_MAX_MS = 150 * 1000;
+/** Para leer una partitura no se espera tanto: si la gráfica no despierta, se escucha en el aparato */
+const DESPERTAR_LECTOR_MS = 60 * 1000;
 
 export type FaseNube = "despertando" | "subiendo" | "separando" | "bajando";
 export type MotivoFallo = "cupo" | "dormido" | "error";
@@ -46,12 +50,12 @@ const esperar = (ms: number, senal: AbortSignal) =>
   });
 
 /** Un Space que nadie usa en dos días se duerme; la primera visita lo despierta (1–2 min). */
-async function despierto(senal: AbortSignal, alAvanzar: (f: FaseNube) => void) {
-  const fin = Date.now() + DESPERTAR_MAX_MS;
+async function despierto(senal: AbortSignal, alAvanzar: (f: "despertando") => void, space = SPACE, maxMs = DESPERTAR_MAX_MS) {
+  const fin = Date.now() + maxMs;
   let primera = true;
   for (;;) {
     try {
-      const r = await fetch(`${SPACE}/gradio_api/info`, { cache: "no-store", signal: senal });
+      const r = await fetch(`${space}/gradio_api/info`, { cache: "no-store", signal: senal });
       // Dormido, Hugging Face contesta con su página (HTML), no con lo de Gradio
       if (r.ok && (r.headers.get("content-type") ?? "").includes("json")) return;
     } catch (e) {
@@ -75,13 +79,13 @@ function errorDeGradio(texto: string, titulo = ""): ErrorNube {
   return new ErrorNube("error", texto || titulo || "La gráfica ha fallado.");
 }
 
-/** El número de la función «separar» del Space (lo dice su /config). */
-async function funcionSeparar(senal: AbortSignal): Promise<number> {
-  const r = await fetch(`${SPACE}/config`, { cache: "no-store", signal: senal });
+/** El número de una función del Space («separar», «leer»…): lo dice su /config. */
+async function funcionDe(nombre: string, senal: AbortSignal, space = SPACE): Promise<number> {
+  const r = await fetch(`${space}/config`, { cache: "no-store", signal: senal });
   if (!r.ok) throw new ErrorNube("error", `La gráfica no responde (${r.status}).`);
   const c = (await r.json()) as { dependencies?: { id?: number; api_name?: string | null }[] };
-  const i = c.dependencies?.findIndex((d) => d.api_name === "separar") ?? -1;
-  if (i < 0) throw new ErrorNube("error", "La gráfica no sabe separar.");
+  const i = c.dependencies?.findIndex((d) => d.api_name === nombre) ?? -1;
+  if (i < 0) throw new ErrorNube("error", `La gráfica no sabe «${nombre}».`);
   return c.dependencies?.[i].id ?? i;
 }
 
@@ -160,7 +164,7 @@ export async function separarEnLaNube(archivo: File, nombre: string, alAvanzar: 
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         data: [{ path: ruta, orig_name: archivo.name, meta: { _type: "gradio.FileData" } }, nombre],
-        fn_index: await funcionSeparar(senal),
+        fn_index: await funcionDe("separar", senal),
         session_hash: sesion,
         event_data: null,
         trigger_id: null,
@@ -176,6 +180,55 @@ export async function separarEnLaNube(archivo: File, nombre: string, alAvanzar: 
     const zip = await fetch(url, { cache: "no-store", signal: senal });
     if (!zip.ok) throw new ErrorNube("error", `No se han podido bajar las pistas (${zip.status}).`);
     return new File([await zip.blob()], `${nombre}.zip`, { type: "application/zip" });
+  } catch (e) {
+    if (e instanceof ErrorNube) throw e;
+    if (senal.aborted && senal.reason instanceof ErrorNube) throw senal.reason;
+    throw new ErrorNube("error", (e as Error).message || "La gráfica no responde.");
+  } finally {
+    clearTimeout(reloj);
+  }
+}
+
+export type FaseLector = "despertando" | "subiendo" | "leyendo";
+/** Una nota del lector: [empieza (s), acaba (s), altura MIDI, instrumento (índice en «instrumentos»)] */
+export type NotaNube = [number, number, number, number];
+
+/**
+ * Manda un audio (mejor un wav mono a 16 kHz: pesa poco) al lector de notas y devuelve lo que ha
+ * escrito. `instrumentos`: los grupos de MuScriptor que puede escribir, separados por comas (con
+ * una pista ya separada, solo el suyo). Lanza ErrorNube («cupo» si se han acabado los minutos).
+ */
+export async function leerNotasEnLaNube(audio: Blob, instrumentos: string, alAvanzar: (f: FaseLector) => void): Promise<{ notas: NotaNube[]; instrumentos: string[]; credito: string }> {
+  const control = new AbortController();
+  const reloj = setTimeout(() => control.abort(new ErrorNube("error", "La gráfica tarda demasiado.")), ESPERA_MAX_MS);
+  const senal = control.signal;
+  try {
+    await despierto(senal, alAvanzar, LECTOR, DESPERTAR_LECTOR_MS);
+    alAvanzar("subiendo");
+    const formulario = new FormData();
+    formulario.append("files", audio, "pista.wav");
+    const subida = await fetch(`${LECTOR}/gradio_api/upload`, { method: "POST", body: formulario, signal: senal });
+    if (!subida.ok) throw new ErrorNube(subida.status === 503 ? "dormido" : "error", `No se ha podido subir la pista (${subida.status}).`);
+    const [ruta] = (await subida.json()) as string[];
+    if (!ruta) throw new ErrorNube("error", "No se ha podido subir la pista.");
+    alAvanzar("leyendo");
+    const sesion = Math.random().toString(36).slice(2, 12);
+    const llamada = await fetch(`${LECTOR}/gradio_api/queue/join`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        data: [{ path: ruta, orig_name: "pista.wav", meta: { _type: "gradio.FileData" } }, "medium", instrumentos],
+        fn_index: await funcionDe("leer", senal, LECTOR),
+        session_hash: sesion,
+        event_data: null,
+        trigger_id: null,
+      }),
+      signal: senal,
+    });
+    if (!llamada.ok) throw new ErrorNube("error", `La gráfica no acepta la pista (${llamada.status}).`);
+    const [r] = (await resultado(`${LECTOR}/gradio_api/queue/data?session_hash=${sesion}`, senal)) as { notas?: NotaNube[]; instrumentos?: string[]; credito?: string }[];
+    if (!r || !Array.isArray(r.notas)) throw new ErrorNube("error", "La gráfica no ha devuelto las notas.");
+    return { notas: r.notas, instrumentos: r.instrumentos ?? [], credito: r.credito ?? "Notas leídas con MuScriptor (Mirelo × Kyutai)." };
   } catch (e) {
     if (e instanceof ErrorNube) throw e;
     if (senal.aborted && senal.reason instanceof ErrorNube) throw senal.reason;

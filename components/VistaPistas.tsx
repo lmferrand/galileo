@@ -154,7 +154,7 @@ interface Props {
   /** La tonalidad en la que se canta en una toma (para proponerla al afinar) */
   onTonalidad: (id: string) => Promise<Tonalidad | null>;
   /** La partitura de una toma o de una pista de la canción, escuchada como ese instrumento */
-  onPartitura: (fuente: FuentePartitura, instrumento: InstrumentoPartitura, progreso: (p: number) => void, deNuevo?: boolean) => Promise<Partitura | string>;
+  onPartitura: (fuente: FuentePartitura, instrumento: InstrumentoPartitura, progreso: (p: number, texto?: string) => void, deNuevo?: boolean) => Promise<Partitura | string>;
   /** Guarda una partitura corregida a mano (false: no cabe en el aparato) */
   onGuardarPartitura: (fuente: FuentePartitura, p: Partitura) => boolean;
   /** En una canción de equipo: mandarle una partitura en PDF */

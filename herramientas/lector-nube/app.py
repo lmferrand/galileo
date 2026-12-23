@@ -28,14 +28,19 @@ SR = 16000  # MuScriptor escucha a 16 kHz, en mono
 DURACION_MAX_S = 600
 # Tamaños que se cargan al arrancar (el primero es el de por defecto)
 TAMANOS = [t.strip() for t in os.environ.get("TAMANOS", "medium,large").split(",") if t.strip()]
-# Cada llamada a la gráfica lee como mucho este trozo (múltiplo de 5 s, lo que lee el modelo de
-# una vez): así ninguna llamada pide demasiados segundos de gráfica.
+# La gráfica lee el audio en trozos de este largo (múltiplo de 5 s, lo que lee el modelo de una vez),
+# pero TODO en una sola llamada: a quien entra sin cuenta, ZeroGPU le deja muy pocas llamadas al día
+# («ZeroGPU runs limit»), y una canción de 3 minutos en trozos de una llamada gastaba tres.
 TROZO_S = float(os.environ.get("TROZO_S", "60"))
 # Segundos de gráfica que se piden por trozo: pedir de más gasta prioridad en la cola y, si quedan
 # menos minutos que lo pedido, ZeroGPU no deja empezar. Medido el 21-dic con «medium»: de 0,18 a
 # 0,52 s de gráfica por segundo de mezcla (las pistas sueltas, menos). «large», sin medir aún.
 GPU_BASE_S = float(os.environ.get("GPU_BASE_S", "5"))
 GPU_POR_SEGUNDO = {"small": 0.4, "medium": 0.7, "large": 1.6}
+# Con una pista ya separada y su instrumento fijado se gasta mucho menos (medido el 23-dic con
+# «medium», s de gráfica por s de pista, lo peor: bajo 0,17, batería 0,10, guitarra 0,36, piano 0,75)
+POR_SEGUNDO_FIJADO = {"bajo": 0.3, "otro": 0.8}
+BAJOS = {"acoustic_bass", "electric_bass", "contrabass", "drums"}
 GPU_MAX_S = float(os.environ.get("GPU_MAX_S", "150"))
 CREDITO = "Notas leídas con MuScriptor (Mirelo × Kyutai), pesos con licencia CC BY-NC 4.0."
 GRUPOS = [
@@ -70,27 +75,43 @@ def a_grafica(modelo: TranscriptionModel) -> TranscriptionModel:
 MODELOS = {t: a_grafica(TranscriptionModel.load_model(t, device="cpu")) for t in TAMANOS}
 
 
+def _por_segundo(tamano: str, instrumentos: list) -> float:
+    base = GPU_POR_SEGUNDO.get(tamano, 2.0)
+    if not instrumentos or tamano != "medium":
+        return base
+    return POR_SEGUNDO_FIJADO["bajo" if set(instrumentos) <= BAJOS else "otro"]
+
+
 def _segundos_gpu(ruta: str, tamano: str, instrumentos: list, segundos: float) -> int:
-    return int(min(GPU_MAX_S, GPU_BASE_S + segundos * GPU_POR_SEGUNDO.get(tamano, 2.0)))
+    return int(min(GPU_MAX_S, GPU_BASE_S + segundos * _por_segundo(tamano, instrumentos)))
 
 
 @spaces.GPU(duration=_segundos_gpu)
 def leer_en_gpu(ruta: str, tamano: str, instrumentos: list, segundos: float) -> dict:
-    """Un trozo de audio (archivo .npy, mono a 16 kHz) → sus notas, con los tiempos del trozo."""
+    """Todo el audio (archivo .npy, mono a 16 kHz) → sus notas, leído en trozos de TROZO_S en una sola llamada."""
     t0 = time.time()
     modelo = MODELOS[tamano]
-    wav = torch.from_numpy(np.load(ruta))[None]
-    notas, abiertas = [], {}
-    for ev in modelo.transcribe((wav, SR), instruments=instrumentos or None):
-        if isinstance(ev, NoteStartEvent):
-            abiertas[ev.index] = ev
-        elif isinstance(ev, NoteEndEvent):
-            s = ev.start_event
-            abiertas.pop(s.index, None)
-            notas.append((s.start_time, ev.end_time, s.pitch, s.instrument))
-    for s in abiertas.values():  # (no debería quedar ninguna)
-        notas.append((s.start_time, segundos, s.pitch, s.instrument))
-    return {"notas": notas, "gpu_s": time.time() - t0}
+    audio = np.load(ruta)
+    trozo = int(max(5, round(TROZO_S / 5) * 5) * SR)
+    notas, gpu = [], []
+    for desde in range(0, len(audio), trozo):
+        parte = audio[desde:desde + trozo]
+        if len(parte) < SR // 10:
+            break
+        t1, t = time.time(), desde / SR
+        wav = torch.from_numpy(np.ascontiguousarray(parte))[None]
+        abiertas = {}
+        for ev in modelo.transcribe((wav, SR), instruments=instrumentos or None):
+            if isinstance(ev, NoteStartEvent):
+                abiertas[ev.index] = ev
+            elif isinstance(ev, NoteEndEvent):
+                s = ev.start_event
+                abiertas.pop(s.index, None)
+                notas.append((s.start_time + t, ev.end_time + t, s.pitch, s.instrument))
+        for s in abiertas.values():  # (no debería quedar ninguna)
+            notas.append((s.start_time + t, t + len(parte) / SR, s.pitch, s.instrument))
+        gpu.append(round(time.time() - t1, 2))
+    return {"notas": notas, "gpu_s": gpu, "total_s": time.time() - t0}
 
 
 def decodificar(ruta: str) -> np.ndarray:
@@ -132,19 +153,11 @@ def leer(archivo, tamano, instrumentos):
     audio = decodificar(ruta)
     segundos = len(audio) / SR
     carpeta = tempfile.mkdtemp(prefix="galileo-lector-")
-    trozo = int(max(5, round(TROZO_S / 5) * 5) * SR)
-    todas, gpu = [], []
     try:
-        for desde in range(0, len(audio), trozo):
-            parte = audio[desde:desde + trozo]
-            if len(parte) < SR // 10:
-                break
-            ruta_parte = os.path.join(carpeta, "trozo.npy")
-            np.save(ruta_parte, parte)
-            r = leer_en_gpu(ruta_parte, tamano, lista, len(parte) / SR)
-            t = desde / SR
-            todas += [(ini + t, fin + t, nota, inst) for ini, fin, nota, inst in r["notas"]]
-            gpu.append(round(r["gpu_s"], 2))
+        ruta_audio = os.path.join(carpeta, "audio.npy")
+        np.save(ruta_audio, audio)
+        r = leer_en_gpu(ruta_audio, tamano, lista, segundos)
+        todas, gpu = list(r["notas"]), r["gpu_s"]
     finally:
         shutil.rmtree(carpeta, ignore_errors=True)
     todas.sort(key=lambda n: (n[0], n[2]))

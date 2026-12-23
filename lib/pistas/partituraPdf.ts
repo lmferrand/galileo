@@ -237,7 +237,8 @@ export function hacerPdf({ titulo, parte, partitura: p, tablatura }: DatosPdf): 
     }
     const pie = ALTO - 24;
     const derecha = hojas.length > 1 ? `${h + 1} / ${hojas.length}` : "";
-    r.push(texto("Escrita con Galileo", "F1", 7.5, MARGEN_X, pie, "izq", 0.5));
+    // (leída en la gráfica: el crédito del lector, que su licencia pide)
+    r.push(texto(p.lector && h === 0 ? recortado(textoPdf(`Escrita con Galileo. ${p.lector}`), "F1", 7.5, ancho * 0.75) : "Escrita con Galileo", "F1", 7.5, MARGEN_X, pie, "izq", 0.5));
     if (h > 0) r.push(texto(recortado(`${nombre} · ${deQue}`, "F1", 7.5, ancho * 0.6), "F1", 7.5, ANCHO / 2, pie, "centro", 0.5));
     if (derecha) r.push(texto(derecha, "F1", 7.5, ANCHO - MARGEN_X, pie, "der", 0.5));
     return r.join("\n");

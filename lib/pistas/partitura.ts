@@ -99,6 +99,10 @@ export interface Partitura {
   tonalidad: Tonalidad;
   /** Corregida a mano (viene de lo guardado, no de escuchar) */
   corregida?: boolean;
+  /** Leída en la gráfica gratis (no por el oído del aparato): el crédito del lector, que hay que enseñar */
+  lector?: string;
+  /** Se iba a leer en la gráfica y no se ha podido: por qué (sale debajo, para que se sepa) */
+  porQueAqui?: string;
 }
 
 /** La nota más clara cada 10 ms (Hz; 0 donde no hay) y la fuerza del ataque en cada punto */

@@ -93,7 +93,7 @@ interface Props {
   /** Es de una toma tocada en el piano de Galileo: sale de sus notas, no de escucharla */
   tocada?: boolean;
   /** La guardada, si está corregida; si no (o con `deNuevo`), la que se oye */
-  cargar: (instrumento: InstrumentoPartitura, progreso: (p: number) => void, deNuevo?: boolean) => Promise<Partitura | string>;
+  cargar: (instrumento: InstrumentoPartitura, progreso: (p: number, texto?: string) => void, deNuevo?: boolean) => Promise<Partitura | string>;
   /** Guarda la corregida (false: no cabe en el aparato) */
   guardar: (p: Partitura) => boolean;
   onIr: (s: number) => void;
@@ -113,6 +113,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const [instr, setInstr] = useState<InstrumentoPartitura>(instrumento ?? "voz");
   const [resultado, setResultado] = useState<{ instr: InstrumentoPartitura; valor: Partitura | string } | null>(null);
   const [progreso, setProgreso] = useState(0);
+  /** Qué está haciendo mientras escucha (en la gráfica: despertándola, subiendo, leyendo) */
+  const [textoProgreso, setTextoProgreso] = useState<string | null>(null);
   const [vista, setVista] = useState<Vista>(leerVista);
   const [zoom, setZoom] = useState(1);
   const [sel, setSel] = useState<number | null>(null);
@@ -144,7 +146,11 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   useEffect(() => {
     let vivo = true;
     void cargarAhora
-      .current(instr, (p) => vivo && setProgreso(p))
+      .current(instr, (p, texto) => {
+        if (!vivo) return;
+        setProgreso(p);
+        setTextoProgreso(texto ?? null);
+      })
       .then((valor) => {
         if (!vivo) return;
         setResultado({ instr, valor });
@@ -265,7 +271,15 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     if (!base) return;
     setEscuchando(true);
     setProgreso(0);
-    const r = await cargarAhora.current(instr, setProgreso, true);
+    setTextoProgreso(null);
+    const r = await cargarAhora.current(
+      instr,
+      (x, texto) => {
+        setProgreso(x);
+        setTextoProgreso(texto ?? null);
+      },
+      true,
+    );
     setEscuchando(false);
     if (typeof r === "string") {
       setAviso(r);
@@ -492,7 +506,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const ayuda = error
     ? error
     : !p || escuchando
-      ? `Escuchando la pista nota a nota… ${Math.round(progreso * 100)} %`
+      ? `${textoProgreso ?? "Escuchando la pista nota a nota…"} ${Math.round(progreso * 100)} %`
       : aviso
         ? aviso
         : hoja
@@ -505,7 +519,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
             ? `${textoNota(sel)}. ${penta ? "Arrástrala arriba o abajo, o usa los botones." : "Cámbiala con los botones."}`
             : lapiz
               ? `Toca el pentagrama donde quieras poner una nota${conAcordes ? " (encima de otra, se suma a su acorde)" : ""}.`
-              : `${Math.round(p.bpm)} por minuto · ${p.compas}/4 · ${notas.length} notas en ${compases} compases. Toca una nota para cambiarla.`;
+              : `${Math.round(p.bpm)} por minuto · ${p.compas}/4 · ${notas.length} notas en ${compases} compases. Toca una nota para cambiarla.${p.lector ? ` ${p.lector}` : ""}${p.porQueAqui ? ` ${p.porQueAqui}` : ""}`;
 
   return (
     <section
@@ -517,7 +531,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
         {pestanas}
         <span className="vp-notas-titulo">
           <b>Partitura de «{nombre}»</b>
-          <span>{!p ? "Escuchando…" : corregida ? "Corregida a mano" : tocada && instr === "piano" ? "Las notas que has tocado" : "Como la oye Galileo"}</span>
+          <span title={p?.lector}>{!p ? "Escuchando…" : corregida ? "Corregida a mano" : tocada && instr === "piano" ? "Las notas que has tocado" : p.lector ? "Leída en la gráfica" : "Como la oye Galileo"}</span>
         </span>
         <label className="vp-notas-mando">
           <span>Se oye como</span>
