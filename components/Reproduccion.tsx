@@ -1542,6 +1542,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         setVoces(lista.flatMap((v, k) => (k === i ? [] : k > i && v.nombre.trim() === `Voz ${k + 1}` ? [{ ...v, nombre: `Voz ${k}` }] : [v])));
         setVozRec(vozRec > i ? vozRec - 1 : vozRec === i ? Math.max(0, i - 1) : vozRec);
         ponerBloqueadas(bloqueadas.flatMap((k) => subir(k) ?? []));
+      } else {
+        // (la única: se queda guardada para grabar, pero deja de verse; vuelve con tomas o con «＋ Instrumento»)
+        setVoces(lista.map((v, k) => (k === i ? { ...v, oculta: true } : v)));
       }
       return null;
     });
@@ -2580,7 +2583,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     const hueco = vozVaciaDeFabrica();
     const conInstrumento = i === "voz" ? {} : { instrumento: i };
     if (hueco >= 0) {
-      setVoces(vocesTodas.map((v, k) => (k === hueco ? { ...v, nombre, ...conInstrumento } : v)));
+      setVoces(vocesTodas.map((v, k) => (k === hueco ? { ...v, nombre, ...conInstrumento, oculta: false } : v)));
       setVozRec(hueco);
       return hueco;
     }

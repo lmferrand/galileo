@@ -1517,7 +1517,7 @@ export default function VistaPistas({
     setSel([]);
     setNota(
       sola
-        ? `Borradas las tomas de «${nombre}»: la pista se queda vacía para grabar. La flecha ↶ de arriba las recupera.`
+        ? `«${nombre}» borrada. Si grabas en la Mesa o usas «＋ Instrumento», vuelve a salir; la flecha ↶ de arriba la recupera.`
         : `«${nombre}» borrada. Si te has equivocado, la flecha ↶ de arriba la recupera.`,
     );
   };
@@ -1543,7 +1543,7 @@ export default function VistaPistas({
             ? `«${nombre}» tiene el candado puesto: quítalo en su fila para poder borrarla.`
             : voz >= 0
               ? voces.length === 1
-                ? `¿Borrar ${n === 1 ? "la toma" : `las ${n} tomas`} de «${nombre}»? La pista se queda vacía para grabar.`
+                ? `¿Borrar «${nombre}»${n ? ` y ${n === 1 ? "su toma" : `sus ${n} tomas`}` : ""}? Desaparece de la lista; si grabas en la Mesa o usas «＋ Instrumento», vuelve a salir.`
                 : `¿Borrar «${nombre}»${n ? ` y ${n === 1 ? "su toma" : `sus ${n} tomas`}` : ""}? Las voces de debajo suben un puesto.`
               : `¿Borrar «${nombre}»? Deja de sonar y desaparece de la vista; su sonido sigue guardado para recuperarla.`}{" "}
           {candado ? "" : "La flecha ↶ lo deshace."}
@@ -4048,6 +4048,7 @@ export default function VistaPistas({
   // Cada voz con su cabecera (aunque no tenga tomas: para grabar en ella) y, debajo, sus carpetas
   const filas: (FilaTomas | { clave: string; voz: number })[] = [];
   for (let v = 0; v < voces.length; v++) {
+    if (voces[v].oculta && !tomas.some((t) => vozDe(t) === v)) continue;
     filas.push({ clave: `voz:${v}`, voz: v });
     for (const f of filasTomas) if (vozDe(f.toma) === v) filas.push(f);
   }
@@ -5169,7 +5170,17 @@ export default function VistaPistas({
             {pistas.map((p, i) => {
               const tipo = tipoDePista(p.id, p.nombre);
               return (
-                <div key={p.id} className={`vp-cab${p.apagada ? " apagada" : ""}${esSel({ k: "pista", id: p.id }) ? " sel" : ""}`} style={{ "--color": COLOR_TIPO[tipo] } as CSSProperties}>
+                <div
+                  key={p.id}
+                  className={`vp-cab${p.apagada ? " apagada" : ""}${esSel({ k: "pista", id: p.id }) ? " sel" : ""}`}
+                  style={{ "--color": COLOR_TIPO[tipo] } as CSSProperties}
+                  onClick={(e) => {
+                    // (el número, el dibujo o el hueco: lo mismo que su nombre; sus botones van a lo suyo)
+                    if ((e.target as HTMLElement).closest("button, input, a")) return;
+                    elegirPista(p.id);
+                    elegirCanal({ k: "pista", id: p.id });
+                  }}
+                >
                   <span className="vp-cab-num">{i + 1}</span>
                   <span className="vp-cab-icono">
                     <IconoPista tipo={tipo} />
@@ -5222,6 +5233,11 @@ export default function VistaPistas({
                   key={f.clave}
                   className={`vp-voz-hueco vp-cab vp-cab-voz${vozSel === f.voz ? " elegida" : ""}${voces[f.voz].silencio ? " apagada" : ""}${vozRec === f.voz ? " rec" : ""}${esSel({ k: "voz", v: f.voz }) ? " sel" : ""}`}
                   style={{ "--color": colorVoz(f.voz) } as CSSProperties}
+                  onClick={(e) => {
+                    if ((e.target as HTMLElement).closest("button, input, a")) return;
+                    elegirVoz(f.voz);
+                    elegirCanal({ k: "voz", v: f.voz });
+                  }}
                 >
                   <span className="vp-cab-num">
                     {voces[f.voz].musico ? <Iniciales nombre={voces[f.voz].musico!.nombre} uid={voces[f.voz].musico!.uid} /> : pistas.length + f.voz + 1}
@@ -5732,6 +5748,23 @@ export default function VistaPistas({
                   Pegar en la línea<span className="vp-atajo"> (Ctrl + V)</span>
                 </button>
               )}
+              {elegidas.length === 1 && elegidas[0].clip && PISTAS[elegidas[0].clip.pista] && (
+                <button
+                  type="button"
+                  className="boton-texto vp-borrar"
+                  disabled={editando}
+                  onClick={() => {
+                    const id = elegidas[0].clip && PISTAS[elegidas[0].clip.pista]?.id;
+                    if (!id) return;
+                    // (deja de elegir el trozo: abajo pasa a la pista, con su pregunta)
+                    setSel([]);
+                    elegirPista(id);
+                    setConfirmar(`p:${id}`);
+                  }}
+                >
+                  Borrar la pista entera
+                </button>
+              )}
               {elegidas.length === 1 && elegidas[0].clip && elegidas[0].clip.fuente < PISTAS.length && (
                 <button
                   type="button"
@@ -5805,6 +5838,21 @@ export default function VistaPistas({
               {movidas.length > 0 && (
                 <button type="button" className="boton-texto" onClick={() => onSitio(movidas.map((t) => ({ id: t.id, desde: origenDe(t) })))}>
                   Como estaba
+                </button>
+              )}
+              {(!vozMia || vozMia(vozDe(tomaSel))) && (
+                <button
+                  type="button"
+                  className="boton-texto vp-borrar"
+                  disabled={editando}
+                  onClick={() => {
+                    const v = vozDe(tomaSel);
+                    setSel([]);
+                    elegirVoz(v);
+                    setConfirmar(`v:${v}`);
+                  }}
+                >
+                  Borrar la pista entera
                 </button>
               )}
             </div>
@@ -6021,7 +6069,7 @@ export default function VistaPistas({
               <button type="button" className="boton-secundario" aria-pressed={voces[vozSel].silencio} onClick={() => onVoz(vozSel, { silencio: !voces[vozSel].silencio })}>
                 {voces[vozSel].silencio ? "Callada" : "Suena"}
               </button>
-              {(voces.length > 1 || tomas.some((t) => vozDe(t) === vozSel)) && confirmar !== `v:${vozSel}` && (
+              {confirmar !== `v:${vozSel}` && (
                 <button
                   type="button"
                   className="boton-texto vp-borrar"

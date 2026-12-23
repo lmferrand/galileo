@@ -35,6 +35,8 @@ export interface VozCancion {
   musico?: MusicoToma;
   /** Fuera de un equipo: el instrumento con que se creó («＋ Instrumento»), para su dibujo */
   instrumento?: InstrumentoPista;
+  /** Borrada siendo la única (vacía): no sale en la vista hasta que vuelva a tener tomas o se reuse */
+  oculta?: boolean;
   /** De 0 a 1,5 (1 = como se grabó) */
   volumen: number;
   /** De −1 (izquierda) a 1 (derecha) */
@@ -138,6 +140,7 @@ function leerVoces(v: unknown, rec: unknown): { voces: VozCancion[]; vozRec: num
       silencio: o.silencio === true,
       ...(m ? { musico: m } : {}),
       ...(inst && !m ? { instrumento: inst } : {}),
+      ...(o.oculta === true ? { oculta: true } : {}),
     };
   });
   if (!voces.length) voces.push(vozNueva(0));
