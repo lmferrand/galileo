@@ -100,6 +100,18 @@ export const CABEZA = elipse(0, 0, 0.66, 0.44, -22);
 export const CABEZA_HUECA = `${elipse(0, 0, 0.66, 0.46, -22)}${elipse(0, 0, 0.56, 0.2, -34, true)}`;
 export const CABEZA_REDONDA = `${elipse(0, 0, 0.86, 0.5)}${elipse(0, 0, 0.42, 0.29, 60, true)}`;
 
+/** Una raya gruesa de (x1, y1) a (x2, y2) */
+const raya = (x1: number, y1: number, x2: number, y2: number, grueso: number) => {
+  const l = Math.hypot(x2 - x1, y2 - y1);
+  const nx = (-(y2 - y1) / l) * (grueso / 2);
+  const ny = ((x2 - x1) / l) * (grueso / 2);
+  return poligono([x1 + nx, y1 + ny], [x2 + nx, y2 + ny], [x2 - nx, y2 - ny], [x1 - nx, y1 - ny]);
+};
+/** La cabeza de x de los platos y el charles (del ancho de una negra) */
+export const CABEZA_CRUZ = `${raya(-0.55, -0.42, 0.55, 0.42, 0.17)}${raya(-0.55, 0.42, 0.55, -0.42, 0.17)}`;
+/** La clave de percusión: dos barras gruesas, centradas en la línea de en medio (y 0) */
+export const CLAVE_PERCUSION = `${poligono([0, -1], [0.38, -1], [0.38, 1], [0, 1])}${poligono([0.78, -1], [1.16, -1], [1.16, 1], [0.78, 1])}`;
+
 /** El corchete de la corchea, desde la punta de la plica hacia abajo (plica arriba) */
 export const CORCHETE = trazo(
   [

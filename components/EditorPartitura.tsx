@@ -34,6 +34,7 @@ import { acordeDe, AFINACION, finDe, maquetar, nombreDe, ordenar, trastes as pon
 import { anchoCabecera, medirPentagrama } from "@/lib/pistas/dibujoPartitura";
 import Pentagrama, { CabeceraPentagrama, Figura } from "./Pentagrama";
 import { PianoCola } from "@/lib/piano/cola";
+import { BateriaSintetica, nombreGolpe, otraPieza } from "@/lib/pistas/bateria";
 import { guardarArchivo } from "@/lib/pistas/exportar";
 import { hacerPdf, nombrePdf } from "@/lib/pistas/partituraPdf";
 
@@ -111,6 +112,9 @@ const leerVista = (): Vista => {
 
 export default function EditorPartitura({ pestanas, cancion, equipo, nombre, color, instrumento, tocada, notacion, posicion, cargar, guardar, onIr, onCerrar }: Props) {
   const [instr, setInstr] = useState<InstrumentoPartitura>(instrumento ?? "voz");
+  // (la batería, solo para las pistas de batería: las demás no se leen como golpes)
+  const instrumentos: InstrumentoPartitura[] = instrumento === "bateria" ? [...INSTRUMENTOS, "bateria"] : INSTRUMENTOS;
+  const esBateria = instr === "bateria";
   const [resultado, setResultado] = useState<{ instr: InstrumentoPartitura; valor: Partitura | string } | null>(null);
   const [progreso, setProgreso] = useState(0);
   /** Qué está haciendo mientras escucha (en la gráfica: despertándola, subiendo, leyendo) */
@@ -215,6 +219,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     if (sel === null || !n) return;
     // (las teclas de las que suenan con ella, también las de la otra mano, se saltan)
     const cogidas = new Set(conAcordes ? estado.notas.flatMap((x, k) => (k !== sel && x.q === n.q ? [x.midi] : [])) : []);
+    // (en la batería, a la pieza de encima o de debajo)
+    if (esBateria) return cambiarNota(sel, { midi: otraPieza(n.midi, semitonos > 0 ? 1 : -1, cogidas) });
     let midi = n.midi + semitonos;
     while (cogidas.has(midi)) midi += semitonos;
     cambiarNota(sel, { midi });
@@ -332,7 +338,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const alto = Math.max(max + 2, min + 13);
   const filas = Array.from({ length: alto - (min - 2) + 1 }, (_, k) => alto - k);
   const qIni = p ? inicioCompas(p, cPrimero) : 0;
-  const penta = vista === "pentagrama";
+  // (la batería, siempre en el pentagrama: en «Notas» cada fila sería una nota, no una pieza)
+  const penta = vista === "pentagrama" || esBateria;
   const izq = penta ? cabecera : TECLAS;
   const ancho = penta ? (m?.ancho ?? 0) * esp : compases * semis * semi;
   const altoLienzo = penta ? (medidas?.alto ?? 0) * esp : filas.length * FILA;
@@ -341,7 +348,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const inicios = penta && m ? m.compases.map((c) => ({ c: c.c, x: c.x * esp })) : Array.from({ length: compases }, (_, k) => ({ c: cPrimero + k, x: k * semis * semi }));
 
   // ---- Oír lo escrito con el piano ----
-  const sonando = useRef<{ ctx: AudioContext; piano: PianoCola; timer: ReturnType<typeof setInterval> | null; raf: number } | null>(null);
+  const sonando = useRef<{ ctx: AudioContext; piano: PianoCola | BateriaSintetica; timer: ReturnType<typeof setInterval> | null; raf: number } | null>(null);
   /** Dónde va la línea del piano (px): con lo último que se ha pintado, aunque se corrija o se acerque mientras suena */
   const xPiano = useRef<(q: number) => number>(() => 0);
   useEffect(() => {
@@ -366,8 +373,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     }
     if (!p || !p.notas.length) return;
     const ctx = new AudioContext();
-    // (con el piano elegido en la Mesa, sin sus efectos)
-    const piano = new PianoCola(ctx, { ligero: true });
+    // (con el piano elegido en la Mesa, sin sus efectos; la batería, con una sencilla hecha aquí)
+    const piano = esBateria ? new BateriaSintetica(ctx) : new PianoCola(ctx, { ligero: true });
     piano.salida.connect(ctx.destination);
     const s = { ctx, piano, timer: null as ReturnType<typeof setInterval> | null, raf: 0 };
     sonando.current = s;
@@ -491,6 +498,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     const resto = dentro % DIVISIONES;
     const donde = resto ? `tiempo ${tiempo} y ${resto === 2 ? "medio" : resto === 1 ? "un cuarto" : "tres cuartos"}` : `tiempo ${tiempo}`;
     const cuantas = acordeDe(notas, i).length;
+    if (esBateria) return `Compás ${c}, ${donde}: ${nombreGolpe(n.midi)}, ${figura(n.d)}${cuantas > 1 ? ` (con ${cuantas} golpes a la vez)` : ""}`;
     return `Compás ${c}, ${donde}: ${nombreDe(n.midi, t, notacion)}, ${figura(n.d)}${dosManos ? `, mano ${n.izq ? "izquierda" : "derecha"}` : ""}${cuantas > 1 ? ` (en un acorde de ${cuantas} notas)` : ""}`;
   };
   const cambiarVista = (v: Vista) => {
@@ -514,7 +522,9 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
         : !notas.length
           ? corregida
             ? "Has borrado todas las notas: con ↶ las recuperas, o «Volver a escuchar»."
-            : `No se oye ninguna nota clara como ${REGISTROS[instr].nombre.toLowerCase()}: prueba con otro instrumento.`
+            : esBateria
+              ? "La gráfica no ha encontrado ningún golpe de batería en esta pista."
+              : `No se oye ninguna nota clara como ${REGISTROS[instr].nombre.toLowerCase()}: prueba con otro instrumento.`
           : sel !== null && notas[sel]
             ? `${textoNota(sel)}. ${penta ? "Arrástrala arriba o abajo, o usa los botones." : "Cámbiala con los botones."}`
             : lapiz
@@ -536,7 +546,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
         <label className="vp-notas-mando">
           <span>Se oye como</span>
           <select value={instr} onChange={(e) => setInstr(e.target.value as InstrumentoPartitura)} aria-label="Qué instrumento es">
-            {INSTRUMENTOS.map((i) => (
+            {instrumentos.map((i) => (
               <option key={i} value={i}>
                 {REGISTROS[i].nombre}
               </option>
@@ -594,14 +604,16 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
       )}
       {p && !hoja && (
         <div className="vp-parti-mandos" role="toolbar" aria-label="Corregir la partitura">
-          <span className="vp-parti-grupo" role="group" aria-label="Cómo verla">
-            <button type="button" className={penta ? "activo" : ""} aria-pressed={penta} onClick={() => cambiarVista("pentagrama")}>
-              Pentagrama
-            </button>
-            <button type="button" className={penta ? "" : "activo"} aria-pressed={!penta} onClick={() => cambiarVista("notas")}>
-              Notas
-            </button>
-          </span>
+          {!esBateria && (
+            <span className="vp-parti-grupo" role="group" aria-label="Cómo verla">
+              <button type="button" className={penta ? "activo" : ""} aria-pressed={penta} onClick={() => cambiarVista("pentagrama")}>
+                Pentagrama
+              </button>
+              <button type="button" className={penta ? "" : "activo"} aria-pressed={!penta} onClick={() => cambiarVista("notas")}>
+                Notas
+              </button>
+            </span>
+          )}
           <span className="vp-notas-pasos">
             <button type="button" onClick={deshacer} disabled={!ed?.atras.length} aria-label="Atrás (Ctrl + Z)" title="Atrás (Ctrl + Z)">
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -638,10 +650,22 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
             </button>
           </span>
           <span className="vp-parti-grupo" role="group" aria-label="La nota elegida">
-            <button type="button" disabled={!elegida} onClick={() => subir(1)} aria-label="Subir un semitono (↑)" title="Subir un semitono (↑; con Mayús, una octava)">
+            <button
+              type="button"
+              disabled={!elegida}
+              onClick={() => subir(1)}
+              aria-label={esBateria ? "A la pieza de encima (↑)" : "Subir un semitono (↑)"}
+              title={esBateria ? "A la pieza de encima (↑): de caja a tom, de tom a charles…" : "Subir un semitono (↑; con Mayús, una octava)"}
+            >
               ▲
             </button>
-            <button type="button" disabled={!elegida} onClick={() => subir(-1)} aria-label="Bajar un semitono (↓)" title="Bajar un semitono (↓; con Mayús, una octava)">
+            <button
+              type="button"
+              disabled={!elegida}
+              onClick={() => subir(-1)}
+              aria-label={esBateria ? "A la pieza de debajo (↓)" : "Bajar un semitono (↓)"}
+              title={esBateria ? "A la pieza de debajo (↓)" : "Bajar un semitono (↓; con Mayús, una octava)"}
+            >
               ▼
             </button>
             <button type="button" disabled={!elegida} onClick={() => mover(-1)} aria-label="Antes: una semicorchea (Mayús + ←)" title="Antes: una semicorchea (Mayús + ←)">
@@ -659,7 +683,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
               </button>
             )}
           </span>
-          <label className="vp-notas-mando">
+          {!esBateria && (
+            <label className="vp-notas-mando">
             <span>Tonalidad</span>
             <select
               value={`${t.tonica}:${t.modo}`}
@@ -678,7 +703,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
                 )),
               )}
             </select>
-          </label>
+            </label>
+          )}
           {corregida && (
             <button type="button" className="vp-parti-denuevo" onClick={() => void deNuevo()} disabled={escuchando} title={`Vuelve a ${tocada && instr === "piano" ? "las notas que has tocado" : "lo que oye Galileo"} (con ↶ recuperas lo tuyo)`}>
               Volver a escuchar
@@ -687,7 +713,6 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
         </div>
       )}
       <p className={`vp-notas-ayuda${(!p && !error) || escuchando ? " afinando" : ""}`} aria-live="polite">
-        {instrumento === null && !p ? "La batería no tiene notas que escribir: elige el instrumento que quieras escuchar. " : ""}
         {ayuda}
       </p>
       <div className={`vp-notas-cuerpo${penta ? " pg-papel-fondo" : ""}`} ref={cuerpo} onScroll={alDesplazar}>

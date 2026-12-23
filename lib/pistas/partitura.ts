@@ -19,7 +19,7 @@ import { FRECUENCIA } from "./tipos";
 export type FuentePartitura = { toma: string } | { pista: number };
 
 /** Los instrumentos que se escuchan (cada uno en su registro y con su clave) */
-export type InstrumentoPartitura = "voz" | "bajo" | "guitarra" | "piano";
+export type InstrumentoPartitura = "voz" | "bajo" | "guitarra" | "piano" | "bateria";
 
 interface Registro {
   nombre: string;
@@ -51,6 +51,8 @@ export const REGISTROS: Record<InstrumentoPartitura, Registro> = {
   bajo: { nombre: "Bajo", min: 30, max: 400, bajar: 16, ventana: 256, clave: "fa", octavaArriba: true, ataque: 2.2, pulsada: true, acordes: false, dosManos: false, corta: 0.06 },
   guitarra: { nombre: "Guitarra", min: 75, max: 1400, bajar: 4, ventana: 512, clave: "sol", octavaArriba: true, ataque: 2.2, pulsada: true, acordes: true, dosManos: false, corta: 0.06 },
   piano: { nombre: "Piano", min: 55, max: 1800, bajar: 4, ventana: 512, clave: "sol", octavaArriba: false, ataque: 2.4, pulsada: true, acordes: true, dosManos: true, corta: 0.06 },
+  // (la batería no se escucha en el aparato: la lee la gráfica; su pentagrama es el de percusión, lib/pistas/bateria)
+  bateria: { nombre: "Batería", min: 30, max: 400, bajar: 16, ventana: 256, clave: "sol", octavaArriba: false, ataque: 2.2, pulsada: true, acordes: true, dosManos: false, corta: 0.06 },
 };
 
 /** Cada cuánto se mira la nota: 10 ms */
@@ -415,7 +417,7 @@ export function figura(d: number): string {
 /** Qué instrumento es, por el nombre de la pista o el del músico */
 export function instrumentoDe(texto: string): InstrumentoPartitura | null {
   const t = texto.toLowerCase();
-  if (/bater|drum|percu/.test(t)) return null;
+  if (/bater|drum|percu/.test(t)) return "bateria";
   if (/bajo|bass/.test(t)) return "bajo";
   if (/piano|teclad|pno/.test(t)) return "piano";
   if (/guitar|acust|ac[uú]stica|el[eé]ctrica|electr/.test(t)) return "guitarra";

@@ -1653,7 +1653,9 @@ export default function VistaPistas({
     if (!abajo) return null;
     if (tomaAbajo) {
       const m = tomaAbajo.musico;
-      return { fuente: { toma: tomaAbajo.id }, clave: `t:${tomaAbajo.id}`, nombre: tomaAbajo.nombre, instrumento: tocada(tomaAbajo) ? "piano" : m ? instrumentoDe(m.instrumento) : "voz" };
+      // (fuera de un equipo, el instrumento con que se creó su pista: una «Batería» se lee como batería)
+      const deVoz = voces[tomaAbajo.voz ?? 0]?.instrumento;
+      return { fuente: { toma: tomaAbajo.id }, clave: `t:${tomaAbajo.id}`, nombre: tomaAbajo.nombre, instrumento: tocada(tomaAbajo) ? "piano" : m ? instrumentoDe(m.instrumento) : deVoz ? instrumentoDe(deVoz) : "voz" };
     }
     const clip = abajo.clave?.startsWith("p:") ? clips.find((x) => `p:${x.id}` === abajo.clave) : undefined;
     const f = clip ? clip.fuente : abajo.fila[0] === "p" ? Number(abajo.fila.slice(2)) : -1;

@@ -82,7 +82,8 @@ import { guardarPartitura, leerPartitura } from "@/lib/pistas/partiturasGuardada
 import { escuchar, partituraDe, type FuentePartitura, type InstrumentoPartitura, type Partitura } from "@/lib/pistas/partitura";
 import { escucharAcordes, partituraDeAcordes, partituraTocada } from "@/lib/pistas/acordes";
 import { notasDeLaNube, partituraDeNotasNube, seLeeEnLaNube } from "@/lib/pistas/lectorNube";
-import { ErrorNube } from "@/lib/estudio/nube";
+import { ErrorNube, nubeDisponible } from "@/lib/estudio/nube";
+import { partituraDeGolpes } from "@/lib/pistas/bateria";
 import { callarNotas, componerNotas, correrNotas, estirarNotas, juntarNotas, moverNotas, ventanaNotas, type NotaPiano, type NotasPiano } from "@/lib/piano/notas";
 import type { AjustesPiano } from "@/lib/piano/ajustes";
 import { comoSeGrabo, rehacerPiano } from "@/lib/piano/rehacer";
@@ -1094,6 +1095,18 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
   ): Promise<Partitura> => {
     // (la guitarra toca varias notas a la vez: la escucha el lector de acordes)
     if (instrumento === "guitarra" || instrumento === "piano") return partituraDeAcordes(await escucharAcordes(datos, progreso), instrumento, empieza, c, la4);
+    // (la batería, solo en la gráfica gratis: el oído del aparato no sabe de golpes)
+    if (instrumento === "bateria") {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) throw new Error("La partitura de la batería se lee en la gráfica gratis, y para eso hace falta conexión.");
+      if (!nubeDisponible()) throw new Error("Se han acabado tus usos gratis de hoy en la gráfica: la partitura de la batería tendrá que esperar a mañana.");
+      try {
+        const { notas, credito } = await notasDeLaNube(claveNube, datos, instrumento, progreso);
+        return partituraDeGolpes(notas, empieza, c, credito);
+      } catch (e) {
+        if (e instanceof ErrorNube && e.motivo === "cupo") throw new Error("Se han acabado tus usos gratis de hoy en la gráfica: la partitura de la batería tendrá que esperar a mañana.");
+        throw new Error("La gráfica no ha podido leer la batería ahora: vuelve a probar en un rato.");
+      }
+    }
     // (el bajo, mejor en la gráfica gratis; sin conexión o sin minutos, con el oído de aquí)
     if (seLeeEnLaNube(instrumento))
       try {

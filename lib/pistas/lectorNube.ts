@@ -1,6 +1,7 @@
-// La partitura leída en la gráfica gratis (el lector MuScriptor de lib/estudio/nube): de momento, solo
-// el bajo, donde acierta más que el oído del aparato (84 % frente a 73 % de las notas, medido con las
-// pistas separadas). Lo leído se guarda en el aparato: volver a abrir la partitura no gasta minutos.
+// La partitura leída en la gráfica gratis (el lector MuScriptor de lib/estudio/nube): el bajo, donde
+// acierta más que el oído del aparato (84 % frente a 73 % de las notas, medido con las pistas
+// separadas), y la batería, que el aparato no sabe oír. Lo leído se guarda en el aparato: volver a
+// abrir la partitura no gasta usos.
 
 import { leerNotasEnLaNube, nubeDisponible, type FaseLector, type NotaNube } from "@/lib/estudio/nube";
 import { tonalidadDe } from "./afinarVoz";
@@ -11,6 +12,8 @@ import { FRECUENCIA } from "./tipos";
 /** Lo que MuScriptor puede escribir de cada instrumento de la partitura (los que se leen en la nube) */
 const GRUPOS: Partial<Record<InstrumentoPartitura, string>> = {
   bajo: "acoustic_bass,electric_bass",
+  // (la batería, solo aquí: el aparato no sabe oírla; acierta el 98 % de los golpes que escribe)
+  bateria: "drums",
 };
 
 const SR = 16000;

@@ -3,7 +3,7 @@
 // (components/Pentagrama) y el PDF (lib/pistas/partituraPdf): así lo que se imprime es lo que se ve.
 
 import type { Tonalidad } from "./afinarVoz";
-import { ALTERACIONES, CABEZA, CABEZA_HUECA, CABEZA_REDONDA, CLAVE_FA, CLAVE_SOL, CORCHETE, SILENCIOS } from "./glifos";
+import { ALTERACIONES, CABEZA, CABEZA_CRUZ, CABEZA_HUECA, CABEZA_REDONDA, CLAVE_FA, CLAVE_PERCUSION, CLAVE_SOL, CORCHETE, SILENCIOS } from "./glifos";
 import { REGISTROS, type InstrumentoPartitura } from "./partitura";
 import { APARTE, claveDe, COLUMNA, signosArmadura, type CompasEscrito, type Evento } from "./pentagrama";
 
@@ -12,6 +12,8 @@ export const SIGNOS: Record<string, string> = {
   sol: CLAVE_SOL,
   fa: CLAVE_FA,
   negra: CABEZA,
+  cruz: CABEZA_CRUZ,
+  percusion: CLAVE_PERCUSION,
   blanca: CABEZA_HUECA,
   redonda: CABEZA_REDONDA,
   corchete: CORCHETE,
@@ -130,7 +132,9 @@ export function dibujarCabecera(instrumento: InstrumentoPartitura, tonalidad: To
     const clave = claveDe(instrumento, izq);
     const signos = signosArmadura(tonalidad, clave);
     const y = (paso: number) => yDe(techoDe(medidas, izq), paso);
-    piezas.push({ t: "signo", s: clave, x: x0 + 0.7, y: y(clave === "sol" ? 2 : 6) });
+    // (la batería, con la clave de percusión)
+    if (instrumento === "bateria") piezas.push({ t: "signo", s: "percusion", x: x0 + 1, y: y(4) });
+    else piezas.push({ t: "signo", s: clave, x: x0 + 0.7, y: y(clave === "sol" ? 2 : 6) });
     signos.forEach((s, i) => piezas.push({ t: "signo", s: `a${s.alt}`, x: x0 + 4.2 + i * 0.95, y: y(s.paso) }));
     if (compas !== null) {
       const x = x0 + 4 + signos.length * 0.95 + 1.1;
@@ -259,7 +263,7 @@ export function dibujarCompas(
       const yn = y(k.paso);
       const suyas = ayudas(x, k.paso, techo, redonda ? 1.3 : 1.1);
       if (k.alt !== null) suyas.push({ t: "signo", s: `a${k.alt}`, x: e.x - izquierda - (redonda ? 1.65 : 1.4) - k.columna * COLUMNA, y: yn });
-      suyas.push({ t: "signo", s: redonda ? "redonda" : e.fig === 8 ? "blanca" : "negra", x, y: yn });
+      suyas.push({ t: "signo", s: k.cruz ? "cruz" : redonda ? "redonda" : e.fig === 8 ? "blanca" : "negra", x, y: yn });
       if (e.puntillo) {
         // (en un espacio: el de encima si la nota está en una línea, o el de debajo si ese ya está cogido)
         let p = k.paso % 2 === 0 ? k.paso + 1 : k.paso;

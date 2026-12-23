@@ -12,6 +12,7 @@
 import type { Notacion } from "@/lib/notas";
 import type { Tonalidad } from "./afinarVoz";
 import { conBemoles, DIVISIONES, REGISTROS, type InstrumentoPartitura, type NotaEscrita } from "./partitura";
+import { conCruz, golpeDePaso, pasoGolpe } from "./bateria";
 
 // ——— Los nombres de las notas y la armadura ———
 
@@ -103,12 +104,14 @@ const abajo = (n: NotaEscrita, i: InstrumentoPartitura) => REGISTROS[i].dosManos
 
 /** El paso (línea o espacio) de una nota en su pentagrama */
 export function pasoDe(midi: number, i: InstrumentoPartitura, t: Tonalidad, izq = false): number {
+  if (i === "bateria") return pasoGolpe(midi);
   const n = deletrear(escrita(midi, i), t);
   return n.octava * 7 + n.letra - LINEA_BAJA[claveDe(i, izq)];
 }
 
 /** La nota (como suena) que hay en un paso, con la alteración de la armadura */
 export function midiDePaso(paso: number, i: InstrumentoPartitura, t: Tonalidad, izq = false): number {
+  if (i === "bateria") return golpeDePaso(paso);
   const d = paso + LINEA_BAJA[claveDe(i, izq)];
   const letra = mod(d, 7);
   const oct = Math.floor(d / 7);
@@ -183,6 +186,8 @@ export interface Cabeza {
   columna: number;
   /** Va al otro lado de la plica: tiene otra pegada (a una línea o un espacio de ella) */
   aparte: boolean;
+  /** Cabeza de x (los platos y el charles de la batería) */
+  cruz?: boolean;
 }
 
 /** Un trozo escrito: una figura (redonda 16, blanca 8, negra 4, corchea 2, semicorchea 1) de una nota, de un acorde o un silencio */
@@ -377,8 +382,10 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
   const compases: CompasEscrito[] = [];
   const mapa: Maqueta["mapa"] = [];
   if (!notas.length) return { compases, ancho: 0, mapa };
+  const perc = instrumento === "bateria";
   const nombres = notas.map((n) => deletrear(escrita(n.midi, instrumento), t));
-  const pasos = nombres.map((n, k) => n.octava * 7 + n.letra - LINEA_BAJA[claveDe(instrumento, abajo(notas[k], instrumento))]);
+  // (la batería: cada pieza en su sitio del pentagrama de percusión)
+  const pasos = perc ? notas.map((n) => pasoGolpe(n.midi)) : nombres.map((n, k) => n.octava * 7 + n.letra - LINEA_BAJA[claveDe(instrumento, abajo(notas[k], instrumento))]);
   // Cada mano, con sus acordes y por cuál va
   const manos = (REGISTROS[instrumento].dosManos ? [false, true] : [false]).map((izq) => {
     const acordes: Acorde[] = [];
@@ -410,6 +417,10 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
       const estado = new Map<number, number>();
       for (const e of suyos)
         for (const c of e.cabezas) {
+          if (perc) {
+            c.cruz = conCruz(notas[c.nota].midi);
+            continue;
+          }
           const n = nombres[c.nota];
           const d = n.octava * 7 + n.letra;
           const ahora = estado.get(d) ?? deArmadura[n.letra];
@@ -426,6 +437,8 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
         const sube = g.reduce((s, h) => s + peso(suyos[h]), 0) < 0;
         for (const h of g) suyos[h].sube = sube;
       }
+      // (la batería, a una sola voz: todas las plicas arriba)
+      if (perc) for (const e of suyos) e.sube = true;
       for (const e of suyos) colocarCabezas(e);
       grupos.push(...unidos.map((g) => g.map((h) => h + eventos.length)));
       eventos.push(...suyos);
