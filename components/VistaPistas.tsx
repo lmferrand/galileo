@@ -4108,6 +4108,108 @@ export default function VistaPistas({
   /** La lista de «＋ Instrumento» abierta, junto a su botón */
   // (`arriba`/`abajo`: dónde empieza; en la mitad de abajo de la pantalla, sube desde el botón)
   const [menuInst, setMenuInst] = useState<{ x: number; arriba?: number; abajo?: number; alto: number } | null>(null);
+  // ---- El menú de la cabecera de una fila (su nombre, su dibujo, M, S, candado): botón derecho o mantener el dedo ----
+  const [menuCab, setMenuCab] = useState<{ fila: string; x: number; arriba?: number; abajo?: number } | null>(null);
+  const abrirMenuCab = (fila: string, x: number, y: number, porDedo = false) => {
+    if (porDedo) {
+      menuPorDedo.current = true;
+      const fin = () => setTimeout(() => (menuPorDedo.current = false), 400);
+      window.addEventListener("pointerup", fin, { once: true, capture: true });
+      window.addEventListener("pointercancel", fin, { once: true, capture: true });
+    }
+    setMenuCtx(null);
+    setMenuInst(null);
+    setMenuCab(y > window.innerHeight / 2 ? { fila, x, abajo: window.innerHeight - y + 2 } : { fila, x, arriba: y + 2 });
+  };
+  const pulsadoCab = useRef<{ id: number; x: number; y: number; t: ReturnType<typeof setTimeout> } | null>(null);
+  const soltarPulsadoCab = () => {
+    if (pulsadoCab.current) clearTimeout(pulsadoCab.current.t);
+    pulsadoCab.current = null;
+  };
+  useEffect(() => soltarPulsadoCab, []);
+  /** Lo que lleva cada cabecera para su menú: el botón derecho y, con el dedo, mantenerlo encima medio segundo */
+  const gestosCab = (fila: string) => ({
+    onContextMenu: (e: EventoRaton<HTMLDivElement>) => {
+      e.preventDefault();
+      soltarPulsadoCab();
+      abrirMenuCab(fila, e.clientX, e.clientY);
+    },
+    onPointerDown: (e: EventoPuntero<HTMLDivElement>) => {
+      soltarPulsadoCab();
+      const t = e.target as HTMLElement;
+      // (con el dedo; no en la barra del volumen ni en M, S o el candado, que se tocan como siempre)
+      if (e.pointerType !== "touch" || !e.isPrimary || t.closest("input") || (t.closest("button") && !t.closest(".vp-cab-nombre"))) return;
+      const { pointerId: id, clientX: x, clientY: y } = e;
+      pulsadoCab.current = { id, x, y, t: setTimeout(() => ((pulsadoCab.current = null), abrirMenuCab(fila, x, y, true)), MS_PULSADO) };
+    },
+    onPointerMove: (e: EventoPuntero<HTMLDivElement>) => {
+      const p = pulsadoCab.current;
+      if (p && e.pointerId === p.id && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) soltarPulsadoCab();
+    },
+    onPointerUp: soltarPulsadoCab,
+    onPointerCancel: soltarPulsadoCab,
+  });
+  const alternarCandado = (fila: string) => {
+    const si = bloqueadas.includes(fila);
+    onBloquear(fila, !si);
+    setAviso(null);
+    setNota(si ? `«${nombreFila(fila)}» ya no tiene candado: se puede cambiar.` : `Candado puesto en «${nombreFila(fila)}»: sus trozos, sus tomas y su automatización no se mueven ni se cambian.`);
+  };
+  /** Las opciones del menú de la cabecera, según sea una pista de la canción o una voz de grabar */
+  const opcionesCab = (fila: string): { id: string; texto: string; hacer: () => void; peligro?: boolean }[] => {
+    const n = Number(fila.slice(2));
+    const candado = bloqueadas.includes(fila);
+    const opcionCandado = { id: "candado", texto: candado ? "Quitar el candado" : "Poner el candado", hacer: () => alternarCandado(fila) };
+    if (fila[0] === "p") {
+      const id = PISTAS[n]?.id;
+      const p = pistas.find((x) => x.id === id);
+      if (!id || !p) return [];
+      return [
+        { id: "m", texto: p.silencio ? "Volver a oírla" : "Callarla", hacer: p.onSilencio },
+        { id: "s", texto: p.solo ? "Quitar el solo" : "Solo (callar las demás)", hacer: p.onSolo },
+        opcionCandado,
+        {
+          id: "borrar",
+          texto: "Borrar pista",
+          peligro: true,
+          hacer: () => {
+            setSel([]);
+            elegirPista(id);
+            setConfirmar(`p:${id}`);
+          },
+        },
+      ];
+    }
+    const mia = !vozMia || vozMia(n);
+    return [
+      ...(mia && vozRec !== n ? [{ id: "rec", texto: "● Grabar aquí", hacer: () => onVozRec(n) }] : []),
+      { id: "m", texto: voces[n]?.silencio ? "Volver a oírla" : "Callarla", hacer: () => onVoz(n, { silencio: !voces[n]?.silencio }) },
+      opcionCandado,
+      ...(mia
+        ? [
+            {
+              id: "nombre",
+              texto: "Cambiar el nombre",
+              hacer: () => {
+                setSel([]);
+                elegirVoz(n);
+                setTimeout(() => document.querySelector<HTMLInputElement>(".vp-pie input.vp-voz-texto")?.select(), 80);
+              },
+            },
+          ]
+        : []),
+      {
+        id: "borrar",
+        texto: "Borrar pista",
+        peligro: true,
+        hacer: () => {
+          setSel([]);
+          elegirVoz(n);
+          setConfirmar(`v:${n}`);
+        },
+      },
+    ];
+  };
   const nuevaPista = (i: InstrumentoPista) => {
     setMenuInst(null);
     const v = onNuevaPista(i);
@@ -4546,12 +4648,13 @@ export default function VistaPistas({
       // (con «Cortar» abajo, Supr, Retroceso y S son para él: lo elegido allí)
       if (verCorte && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "Delete" || e.key === "Backspace" || (e.key.toLowerCase() === "s" && !e.shiftKey))) return;
       // (con un menú o una ventana abierta, Esc la cierra; lo demás es para ella)
-      if (menuCtx || menuInst || hayHoja) {
+      if (menuCtx || menuInst || menuCab || hayHoja) {
         if (e.key !== "Escape") return;
         e.preventDefault();
         e.stopPropagation();
         setMenuCtx(null);
         setMenuInst(null);
+        setMenuCab(null);
         setVerAyuda(false);
         setVerExportar(false);
         setRenombrando(null);
@@ -5174,6 +5277,7 @@ export default function VistaPistas({
                   key={p.id}
                   className={`vp-cab${p.apagada ? " apagada" : ""}${esSel({ k: "pista", id: p.id }) ? " sel" : ""}`}
                   style={{ "--color": COLOR_TIPO[tipo] } as CSSProperties}
+                  {...gestosCab(`p:${PISTAS.findIndex((x) => x.id === p.id)}`)}
                   onClick={(e) => {
                     // (el número, el dibujo o el hueco: lo mismo que su nombre; sus botones van a lo suyo)
                     if ((e.target as HTMLElement).closest("button, input, a")) return;
@@ -5233,6 +5337,7 @@ export default function VistaPistas({
                   key={f.clave}
                   className={`vp-voz-hueco vp-cab vp-cab-voz${vozSel === f.voz ? " elegida" : ""}${voces[f.voz].silencio ? " apagada" : ""}${vozRec === f.voz ? " rec" : ""}${esSel({ k: "voz", v: f.voz }) ? " sel" : ""}`}
                   style={{ "--color": colorVoz(f.voz) } as CSSProperties}
+                  {...gestosCab(`v:${f.voz}`)}
                   onClick={(e) => {
                     if ((e.target as HTMLElement).closest("button, input, a")) return;
                     elegirVoz(f.voz);
@@ -6245,6 +6350,43 @@ export default function VistaPistas({
               >
                 <kbd>{m.letra}</kbd>
                 <span>{m.nombre}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {menuCab && (
+        <div className="vp-menu-fondo" onPointerDown={() => setMenuCab(null)} onContextMenu={(e) => (e.preventDefault(), setMenuCab(null))}>
+          <div
+            className="vp-menu vp-menu-cab"
+            role="menu"
+            aria-label={nombreFila(menuCab.fila)}
+            style={{ left: Math.max(6, Math.min(menuCab.x, window.innerWidth - 250)), top: menuCab.arriba, bottom: menuCab.abajo, maxHeight: "calc(100dvh - 12px)", overflowY: "auto" }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+              e.preventDefault();
+              const bs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+              const i = bs.indexOf(document.activeElement as HTMLButtonElement);
+              bs[(i + (e.key === "ArrowDown" ? 1 : bs.length - 1)) % bs.length]?.focus();
+            }}
+          >
+            <p className="vp-menu-titulo">{nombreFila(menuCab.fila)}</p>
+            {opcionesCab(menuCab.fila).map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                role="menuitem"
+                className={o.peligro ? "vp-menu-peligro" : undefined}
+                disabled={terminado && (o.id === "borrar" || o.id === "candado")}
+                onClick={() => {
+                  if (menuPorDedo.current) return;
+                  setMenuCab(null);
+                  o.hacer();
+                }}
+              >
+                <span>{o.texto}</span>
               </button>
             ))}
           </div>

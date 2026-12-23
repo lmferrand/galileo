@@ -9619,3 +9619,14 @@ body:has(.reacciones-barra) .app-pistas {
   opacity: 0.65;
   white-space: nowrap;
 }
+
+/* ---- El menú de la cabecera de una fila (v229): botón derecho o mantener el dedo en su nombre ---- */
+.vp-menu-cab {
+  min-width: 220px;
+}
+.vp-menu button.vp-menu-peligro {
+  color: #f0a08a;
+}
+.vp-cab {
+  -webkit-touch-callout: none;
+}
