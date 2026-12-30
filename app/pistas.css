@@ -8697,6 +8697,16 @@ body:has(.reacciones-barra) .app-pistas {
 .vp-parti-mandos > * {
   flex: none;
 }
+.vp-parti-mandos .vp-notas-mando select {
+  max-width: 116px;
+}
+/* (con ratón no se puede deslizar con el dedo: lo que no cabe, a otra fila) */
+@media (hover: hover) and (pointer: fine) {
+  .vp-parti-mandos {
+    flex-wrap: wrap;
+    column-gap: 8px;
+  }
+}
 .vp-parti-grupo {
   display: inline-flex;
   border: 1px solid #0b0705;

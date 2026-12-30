@@ -4,6 +4,7 @@
 
 import type { Tonalidad } from "./afinarVoz";
 import { anchoCabecera, CUERDA, dibujarCabecera, dibujarCompas, LETRA, LINEA, lineas, margenLlave, medirPentagrama, SIGNOS, type MedidasPentagrama, type Pieza } from "./dibujoPartitura";
+import type { Mastil } from "./cuerdas";
 import { REGISTROS, type Partitura } from "./partitura";
 import { AFINACION, maquetar, trastes as ponerTrastes, type CompasEscrito } from "./pentagrama";
 
@@ -24,6 +25,8 @@ export interface DatosPdf {
   partitura: Partitura;
   /** Con la tablatura debajo (si el instrumento la tiene) */
   tablatura: boolean;
+  /** Las cuerdas con que se toca, y cómo decirlo en la hoja (sin esto, la afinación estándar) */
+  cuerdas?: Mastil & { texto: string | null };
 }
 
 interface LineaPdf {
@@ -175,11 +178,11 @@ const texto = (s: string, f: keyof typeof ANCHOS, tam: number, x: number, y: num
 };
 
 /** El PDF entero, en bytes, y cuántas hojas tiene */
-export function hacerPdf({ titulo, parte, partitura: p, tablatura }: DatosPdf): { bytes: Uint8Array<ArrayBuffer>; paginas: number } {
+export function hacerPdf({ titulo, parte, partitura: p, tablatura, cuerdas }: DatosPdf): { bytes: Uint8Array<ArrayBuffer>; paginas: number } {
   const t = p.tonalidad;
-  const afinacion = tablatura ? AFINACION[p.instrumento] : undefined;
+  const afinacion = tablatura ? (cuerdas?.aire ?? AFINACION[p.instrumento]) : undefined;
   const m = maquetar(p.notas, p.compas, p.uno, p.instrumento, t);
-  const trastes = afinacion ? ponerTrastes(p.notas, afinacion) : null;
+  const trastes = afinacion ? ponerTrastes(p.notas, afinacion, cuerdas?.trastes) : null;
   const filas = repartirEnLineas(m.compases, t, p.instrumento, afinacion?.length ?? 0);
   const nombre = textoPdf(titulo) || "Partitura";
   const deQue = textoPdf(parte);
@@ -212,6 +215,8 @@ export function hacerPdf({ titulo, parte, partitura: p, tablatura }: DatosPdf): 
       const e = 3.1;
       r.push(`q ${e} 0 0 ${-e} ${MARGEN_X + 3} ${n3(ALTO - (y + 70))} cm\n${ordenes([{ t: "signo", s: "negra", x: 0, y: 0 }, { t: "raya", x: 0.5, y: -3.4, w: 0.14, h: 3.3 }])}\nQ`);
       r.push(texto(`= ${Math.round(p.bpm)}`, "F1", 10, MARGEN_X + 9.5, y + 71.5));
+      // (y con qué cuerdas se toca, si no son las de siempre)
+      if (afinacion && cuerdas?.texto) r.push(texto(recortado(textoPdf(cuerdas.texto), "F1", 10, ancho - 60), "F1", 10, ANCHO - MARGEN_X, y + 71.5, "der"));
       y += CABECERA;
     }
     // En las hojas llenas, el sitio que sobra se reparte entre las líneas

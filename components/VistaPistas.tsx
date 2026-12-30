@@ -65,6 +65,7 @@ import EditorTeclas, { type DatosTeclas } from "./EditorTeclas";
 import type { NotaPiano } from "@/lib/piano/notas";
 import EditorCorte, { type PiezaCorte } from "./EditorCorte";
 import EditorPartitura, { esTeclaDePartitura, type PartituraAlEquipo } from "./EditorPartitura";
+import type { ConCuerdas, Cuerdas } from "@/lib/pistas/cuerdas";
 import { instrumentoDe, type FuentePartitura, type InstrumentoPartitura, type Partitura } from "@/lib/pistas/partitura";
 import { EVENTO_AJUSTES, leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
 import { atajosDeFabrica, choques, guardarAtajos, leerAtajos, MENU_HERRAMIENTAS, ORDENES, ordenDe, RESERVADAS, teclasDe, textoTeclas, type IdOrden, type MapaAtajos } from "@/lib/pistas/atajos";
@@ -154,9 +155,11 @@ interface Props {
   /** La tonalidad en la que se canta en una toma (para proponerla al afinar) */
   onTonalidad: (id: string) => Promise<Tonalidad | null>;
   /** La partitura de una toma o de una pista de la canción, escuchada como ese instrumento */
-  onPartitura: (fuente: FuentePartitura, instrumento: InstrumentoPartitura, progreso: (p: number, texto?: string) => void, deNuevo?: boolean) => Promise<Partitura | string>;
+  onPartitura: (fuente: FuentePartitura, instrumento: InstrumentoPartitura, progreso: (p: number, texto?: string) => void, deNuevo?: boolean, aire?: number[]) => Promise<Partitura | string>;
   /** Guarda una partitura corregida a mano (false: no cabe en el aparato) */
   onGuardarPartitura: (fuente: FuentePartitura, p: Partitura) => boolean;
+  /** Con qué afinación y cejilla se toca (guitarra y bajo) */
+  cuerdasPartitura: { leer: (fuente: FuentePartitura, i: ConCuerdas) => Cuerdas; guardar: (fuente: FuentePartitura, i: ConCuerdas, c: Cuerdas) => void };
   /** En una canción de equipo: mandarle una partitura en PDF */
   partituraAlEquipo?: PartituraAlEquipo;
   /** «Afinar la voz»: la misma toma, afinada en la tonalidad (`escala`: «sola», «cromatica» o «tónica:modo») con esa fuerza */
@@ -983,6 +986,7 @@ export default function VistaPistas({
   onTonalidad,
   onPartitura,
   onGuardarPartitura,
+  cuerdasPartitura,
   partituraAlEquipo,
   onAfinar: onAfinarFuera,
   onNotas,
@@ -5742,8 +5746,10 @@ export default function VistaPistas({
           tocada={!!tomaAbajo && tocada(tomaAbajo)}
           notacion={notacion}
           posicion={posicion}
-          cargar={(instrumento, progreso, deNuevo) => onPartitura(fuenteAbajo.fuente, instrumento, progreso, deNuevo)}
+          cargar={(instrumento, progreso, deNuevo, aire) => onPartitura(fuenteAbajo.fuente, instrumento, progreso, deNuevo, aire)}
           guardar={(p) => onGuardarPartitura(fuenteAbajo.fuente, p)}
+          leerCuerdas={(i) => cuerdasPartitura.leer(fuenteAbajo.fuente, i)}
+          guardarCuerdas={(i, c) => cuerdasPartitura.guardar(fuenteAbajo.fuente, i, c)}
           onIr={onIr}
           onCerrar={() => setAbajo(null)}
         />

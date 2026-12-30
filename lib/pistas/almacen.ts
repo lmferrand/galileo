@@ -10,6 +10,7 @@
 
 import { fuenteDeToma, MAX_TOMAS_GUARDADAS, PISTAS, type Cancion, type Pista, type TomaCancion } from "./tipos";
 import { olvidarVersiones } from "@/lib/mesa/versiones";
+import { olvidarCuerdas } from "./cuerdas";
 import { olvidarPartituras } from "./partiturasGuardadas";
 import { escribirNotas, leerNotas, type NotasPiano } from "../piano/notas";
 
@@ -364,6 +365,7 @@ export async function borrarCancion(id: string, pistas: Pista[]) {
   olvidarVersiones(id);
   // (y sus partituras corregidas)
   olvidarPartituras(id);
+  olvidarCuerdas(id);
 }
 
 /** Pide al navegador que no borre la biblioteca cuando ande justo de espacio. */

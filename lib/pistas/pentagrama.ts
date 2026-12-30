@@ -142,7 +142,7 @@ export function ordenar(notas: NotaEscrita[], pref: number | null = null, suyas:
   notas.forEach((n, i) => {
     if (i === pref) return;
     if (la && suyas.includes(i)) {
-      if (!acorde.some((x) => x.midi === n.midi)) acorde.push({ ...la, midi: n.midi });
+      if (!acorde.some((x) => x.midi === n.midi)) acorde.push({ ...n, q: la.q, d: la.d });
       return;
     }
     const x = { ...n };
@@ -567,12 +567,15 @@ interface Postura {
 const yaMiradas = new Map<string, Postura[]>();
 /**
  * Las formas de tocar un acorde (o una nota sola), de la más fácil a la menos: cada nota en una cuerda distinta,
- * las agudas en las cuerdas agudas y sin abrir la mano más de la cuenta. Mejor cerca de la cejuela.
+ * las agudas en las cuerdas agudas y sin abrir la mano más de la cuenta. Mejor cerca de la cejuela. Las que tienen
+ * la cuerda puesta a mano (`fijas`), en ella, si así se puede tocar todo.
  */
-function posturas(midis: number[], cuerdas: number[]): Postura[] {
-  const clave = `${cuerdas.length}:${midis.join()}`;
+function posturas(midis: number[], cuerdas: number[], tope = TRASTES, fijas?: (number | undefined)[]): Postura[] {
+  const clave = `${cuerdas.join()}:${tope}:${midis.join()}${fijas ? `:${fijas.join()}` : ""}`;
   const ya = yaMiradas.get(clave);
   if (ya) return ya;
+  // (en alguna afinación, como la Nashville, las cuerdas de abajo no son las más graves: entonces vale cualquiera libre)
+  const enOrden = cuerdas.every((c, i) => !i || c <= cuerdas[i - 1]);
   // (de la más aguda a la más grave, como las cuerdas)
   const orden = midis.map((_, i) => i).sort((x, y) => midis[y] - midis[x]);
   const todas: { p: Postura; fuera: number }[] = [];
@@ -585,9 +588,12 @@ function posturas(midis: number[], cuerdas: number[]): Postura[] {
       todas.push({ p: { dedos: [...ahora], coste: v + (max > min ? (max - min) * 0.15 : 0), mano: max > 0 ? min : null }, fuera });
       return;
     }
-    for (let cuerda = desde; cuerda < cuerdas.length; cuerda++) {
+    const fija = fijas?.[orden[i]];
+    for (let cuerda = enOrden ? desde : 0; cuerda < cuerdas.length; cuerda++) {
+      if (fija !== undefined && cuerda !== fija) continue;
+      if (!enOrden && orden.slice(0, i).some((k) => ahora[k]?.cuerda === cuerda)) continue;
       const traste = midis[orden[i]] - cuerdas[cuerda];
-      if (traste < 0 || traste > TRASTES) continue;
+      if (traste < 0 || traste > tope) continue;
       const a = traste ? Math.min(min, traste) : min;
       const b = traste ? Math.max(max, traste) : max;
       if (b - a > MANO) continue;
@@ -599,6 +605,11 @@ function posturas(midis: number[], cuerdas: number[]): Postura[] {
     probar(i + 1, desde, min, max, v, fuera + 1);
   };
   probar(0, 0, Infinity, -Infinity, 0, 0);
+  // (si con las cuerdas puestas a mano se queda alguna nota sin sitio, como si no lo estuvieran)
+  if (fijas && menos > 0) {
+    const sin = posturas(midis, cuerdas, tope);
+    if (sin[0].dedos.filter((x) => !x).length < menos) return sin;
+  }
   const buenas = todas
     .filter((x) => x.fuera === menos)
     .map((x) => x.p)
@@ -613,15 +624,18 @@ function posturas(midis: number[], cuerdas: number[]): Postura[] {
 const salto = (de: number, a: number) => Math.max(0, Math.abs(a - de) - 2) * 0.35;
 
 /** La forma más fácil de tocar un acorde él solo, y lo que cuesta */
-export function digitar(midis: number[], cuerdas: number[]): { dedos: (Dedo | null)[]; coste: number } {
-  return posturas(midis, cuerdas)[0];
+export function digitar(midis: number[], cuerdas: number[], tope = TRASTES, fijas?: (number | undefined)[]): { dedos: (Dedo | null)[]; coste: number } {
+  return posturas(midis, cuerdas, tope, fijas)[0];
 }
+
+/** Las cuerdas puestas a mano de esas notas (undefined: ninguna) */
+const puestas = (notas: NotaEscrita[]) => (notas.some((n) => n.cuerda !== undefined) ? notas.map((n) => n.cuerda) : undefined);
 
 /**
  * En qué cuerda y en qué traste se toca cada nota (en orden; las que empiezan a la vez, en cuerdas distintas): de
  * todas las formas de tocar la canción entera, la que menos obliga a mover la mano y a subir por el mástil.
  */
-export function trastes(notas: NotaEscrita[], cuerdas: number[]): (Dedo | null)[] {
+export function trastes(notas: NotaEscrita[], cuerdas: number[], tope = TRASTES): (Dedo | null)[] {
   const pasos: { formas: Postura[]; coste: number[]; mano: number[]; de: number[] }[] = [];
   for (let i = 0; i < notas.length; ) {
     let j = i + 1;
@@ -629,6 +643,8 @@ export function trastes(notas: NotaEscrita[], cuerdas: number[]): (Dedo | null)[
     const formas = posturas(
       notas.slice(i, j).map((n) => n.midi),
       cuerdas,
+      tope,
+      puestas(notas.slice(i, j)),
     );
     const prev = pasos[pasos.length - 1];
     const paso = { formas, coste: [] as number[], mano: [] as number[], de: [] as number[] };
@@ -658,4 +674,23 @@ export function trastes(notas: NotaEscrita[], cuerdas: number[]): (Dedo | null)[
     k = pasos[i].de[k];
   }
   return elegidas.reverse().flat();
+}
+
+/**
+ * La nota `i`, en la cuerda siguiente (hacia abajo y, tras la última, otra vez arriba) en la que se puede tocar con
+ * las que suenan a la vez. `en`: la cuerda en que está ahora. null: no hay otra. Las notas de su acorde que
+ * estorben se sueltan de la cuerda que tuvieran puesta.
+ */
+export function enOtraCuerda(notas: NotaEscrita[], i: number, en: number, cuerdas: number[], tope = TRASTES): NotaEscrita[] | null {
+  const suyas = notas.flatMap((n, k) => (n.q === notas[i].q ? [k] : []));
+  const midis = suyas.map((k) => notas[k].midi);
+  for (let paso = 1; paso < cuerdas.length; paso++) {
+    const cuerda = (en + paso) % cuerdas.length;
+    for (const soltar of [false, true]) {
+      const fijas = suyas.map((k) => (k === i ? cuerda : soltar ? undefined : notas[k].cuerda));
+      const { dedos } = digitar(midis, cuerdas, tope, fijas);
+      if (dedos.every((d, j) => d && (fijas[j] === undefined || d.cuerda === fijas[j]))) return notas.map((n, k) => (suyas.includes(k) ? { ...n, cuerda: fijas[suyas.indexOf(k)] } : n));
+    }
+  }
+  return null;
 }

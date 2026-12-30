@@ -81,6 +81,8 @@ export interface NotaOida {
 /** Una nota escrita: su altura (MIDI), en qué parte empieza (doceavos de tiempo desde el primer golpe de la canción: ver lib/pistas/rejilla) y cuántas dura */
 export interface NotaEscrita {
   midi: number;
+  /** En guitarra y bajo, la cuerda puesta a mano (0: la 1.ª, la de arriba de la tablatura). Sin ella, la elige Galileo */
+  cuerda?: number;
   q: number;
   d: number;
   /** En el piano: la toca la mano izquierda (va en el pentagrama de abajo) */
