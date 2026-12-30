@@ -6,13 +6,13 @@
 //   3) Los golpes: programación dinámica (Ellis, 2007): cae en los ataques sin salirse del tempo.
 //   4) Si la canción va a tempo fijo (grabada con click), una rejilla recta: así no se corre nunca.
 //      Y el pulso se apoya en el bombo: si se ha quedado a contratiempo (en la caja), se corre medio
-//      golpe (ver alBombo).
+//      golpe, salvo que la caja ya marque un 2 y 4 claro en los golpes (ver alBombo).
 //   5) El compás: cada cuántos golpes se repite el dibujo de bombo y caja (3, 4 o 6; ver elCompas).
 //   6) El 1 del compás: de cada grupo de golpes, el que más bombo lleva y, si se da la pista del
 //      bajo, en el que más cambia de nota (los acordes suelen cambiar en el 1; ver elUno).
 
 /** Cambia cuando el análisis mejora: los pulsos guardados con otro número se vuelven a sacar */
-export const VERSION_PULSO = 2;
+export const VERSION_PULSO = 3;
 
 export interface Pulso {
   /** Segundo de cada golpe, en orden */
@@ -61,7 +61,7 @@ export function sacarPulso(estereo: Int16Array, frecuencia: number, opciones: Op
   if (golpes.length < 8) return null;
   const recta = rejillaFija(golpes, local);
   if (recta) golpes = recta;
-  golpes = alBombo(golpes, niveles.grave, graves);
+  golpes = alBombo(golpes, niveles, graves);
   if (golpes.length < 8) return null;
 
   const segundo = (f: number) => Math.round(((f * SALTO + ADELANTO) / SR) * 1000) / 1000;
@@ -85,10 +85,13 @@ export function sacarPulso(estereo: Int16Array, frecuencia: number, opciones: Op
  * El pulso se apoya en el bombo. Si el bombo cae casi siempre entre golpe y golpe y casi nunca en
  * ellos, el seguimiento se ha quedado a contratiempo, en la caja (pasa cuando la caja manda más que
  * el bombo en los ataques, como en la canción de ejemplo): se corre medio golpe, a donde está el bombo.
+ * Salvo que la caja ya marque el 2 y el 4 (ver cajaEnSuSitio): entonces los golpes están bien, y es el
+ * bombo el que toca a contratiempo.
  */
-function alBombo(golpes: number[], grave: Float32Array, ataquesGraves: Float32Array): number[] {
+function alBombo(golpes: number[], niveles: Niveles, ataquesGraves: Float32Array): number[] {
   const n = golpes.length;
   if (n < 8) return golpes;
+  const { grave } = niveles;
   const entre = golpes.slice(0, -1).map((g, i) => (g + golpes[i + 1]) / 2);
   let enEllos = 0;
   let enMedio = 0;
@@ -102,6 +105,7 @@ function alBombo(golpes: number[], grave: Float32Array, ataquesGraves: Float32Ar
   for (const v of grave) media += v;
   media /= Math.max(1, grave.length);
   if (enMedio <= 2 * enEllos || enMedio / entre.length <= media) return golpes;
+  if (cajaEnSuSitio(golpes, entre, niveles)) return golpes;
   // El bombo no tiene por qué caer justo en la mitad: el corrimiento (el mismo para todos) que mejor
   // coge sus ataques
   let mejor = 0;
@@ -119,6 +123,23 @@ function alBombo(golpes: number[], grave: Float32Array, ataquesGraves: Float32Ar
   }
   const ultimo = entre[entre.length - 1] + (golpes[n - 1] - golpes[n - 2]);
   return [...entre, ...(ultimo < grave.length ? [ultimo] : [])].map((g) => g + mejor);
+}
+
+/** Cuánta de la caja tiene que caer en golpes alternos (el 2 y el 4) para fiarse de ella: con una caja
+ *  en todos los golpes es 0,5; en las canciones de prueba con el pulso bien puesto, de 0,81 a 0,97 */
+const CAJA_ALTERNA = 0.8;
+
+/**
+ * ¿La caja cae en los golpes, y un golpe sí y otro no? Es el 2 y el 4 de casi toda la música con batería,
+ * y se mueve mucho menos que el bombo. (Si la caja cae en todos, el pulso puede haberse quedado en ella.)
+ */
+function cajaEnSuSitio(golpes: number[], entre: number[], niveles: Niveles): boolean {
+  // Todos juntos: así lo que el bombo suena por arriba se le quita igual a los golpes y a los de en medio
+  const { caja } = rasgosDeGolpes(golpes.flatMap((g, i) => (i < entre.length ? [g, entre[i]] : [g])), niveles);
+  const de4 = [0, 0, 0, 0];
+  caja.forEach((v, i) => (de4[i % 4] += v));
+  const enEllos = de4[0] + de4[2];
+  return enEllos > 2 * (de4[1] + de4[3]) && Math.max(de4[0], de4[2]) >= CAJA_ALTERNA * enEllos;
 }
 
 /** El volumen de la batería en cada trozo (~10 ms), por bandas: graves (el bombo), medios y agudos */

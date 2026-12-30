@@ -2020,6 +2020,10 @@ html.con-mesa body::before {
   min-height: 44px;
   padding: 10px 12px;
 }
+/* (el que se queda solo en su fila, a lo ancho) */
+.mm-retoques .boton-secundario:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
 .mm-retoques .boton-secundario:disabled {
   opacity: 0.45;
 }

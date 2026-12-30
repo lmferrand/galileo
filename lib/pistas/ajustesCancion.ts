@@ -24,8 +24,10 @@ export interface ClickCancion {
   bpm: number;
   /** Con qué versión del análisis se sacó (VERSION_PULSO de lib/pistas/pulso); sin número, la primera */
   v?: number;
-  /** Lo has retocado a mano (el compás, el 1, el doble o la mitad): no se vuelve a sacar solo */
+  /** Lo has retocado a mano (el compás, el 1, medio tiempo, el doble o la mitad): no se vuelve a sacar solo */
   mano?: boolean;
+  /** Está corrido medio tiempo a mano (ver medioTiempo): el botón, otra vez, lo devuelve a su sitio */
+  medio?: boolean;
 }
 
 /** Una voz de la canción (Voz 1 a Voz 4): sus tomas suenan con su volumen, a su lado, o calladas */
@@ -156,19 +158,38 @@ export function pulsoDoble(c: ClickCancion): ClickCancion {
     const sig = c.golpes[i + 1];
     if (sig !== undefined) golpes.push(Math.round(((g + sig) / 2) * 1000) / 1000);
   });
-  return { ...c, golpes, uno: (2 * c.uno) % c.compas, bpm: Math.round(c.bpm * 20) / 10, mano: true };
+  return { ...c, golpes, uno: (2 * c.uno) % c.compas, bpm: Math.round(c.bpm * 20) / 10, mano: true, medio: false };
 }
 
 /** El pulso a la mitad: uno de cada dos, quedándose con los que caen en el 1. */
 export function pulsoMitad(c: ClickCancion): ClickCancion {
   const par = c.uno % 2;
   const golpes = c.golpes.filter((_, i) => i % 2 === par);
-  return { ...c, golpes, uno: ((c.uno - par) / 2) % c.compas, bpm: Math.round(c.bpm * 5) / 10, mano: true };
+  return { ...c, golpes, uno: ((c.uno - par) / 2) % c.compas, bpm: Math.round(c.bpm * 5) / 10, mano: true, medio: false };
 }
 
 /** El 1, un golpe más allá. */
 export function moverUno(c: ClickCancion): ClickCancion {
   return { ...c, uno: (c.uno + 1) % c.compas, mano: true };
+}
+
+/**
+ * El pulso, medio tiempo más allá: para cuando se ha quedado justo entre golpe y golpe (a contratiempo).
+ * La segunda vez vuelve atrás, a donde estaba. El 1 va con su golpe.
+ */
+export function medioTiempo(c: ClickCancion): ClickCancion {
+  const g = c.golpes;
+  if (g.length < 2) return c;
+  const ms = (s: number) => Math.round(s * 1000) / 1000;
+  const golpes = g.slice(0, -1).map((x, i) => ms((x + g[i + 1]) / 2));
+  // Por delante, el que cabe antes del primero; por detrás, el del último (al volver, ya sobra)
+  const antes = ms(g[0] - (g[1] - g[0]) / 2);
+  const cabe = antes >= 0 ? 1 : 0;
+  if (cabe) golpes.unshift(antes);
+  if (!c.medio) golpes.push(ms(g[g.length - 1] + (g[g.length - 1] - g[g.length - 2]) / 2));
+  // (al ir, el golpe i pasa a los medios i; al volver, al i − 1)
+  const uno = (c.uno + cabe - (c.medio ? 1 : 0) + c.compas) % c.compas;
+  return { ...c, golpes, uno, mano: true, medio: !c.medio };
 }
 
 /** Otro compás (el 1 se queda en el golpe más cercano que quepa). */
@@ -198,7 +219,7 @@ function leerClick(c: unknown): ClickCancion | null {
   const uno = typeof p.uno === "number" ? ((Math.round(p.uno) % compas) + compas) % compas : 0;
   const medio = (golpes[golpes.length - 1] - golpes[0]) / (golpes.length - 1);
   const bpm = typeof p.bpm === "number" && Number.isFinite(p.bpm) ? p.bpm : Math.round(600 / medio) / 10;
-  return { golpes, uno, compas, bpm, ...(typeof p.v === "number" ? { v: p.v } : {}), ...(p.mano === true ? { mano: true } : {}) };
+  return { golpes, uno, compas, bpm, ...(typeof p.v === "number" ? { v: p.v } : {}), ...(p.mano === true ? { mano: true } : {}), ...(p.medio === true ? { medio: true } : {}) };
 }
 
 export function guardarAjustesCancion(id: string, a: AjustesCancion) {

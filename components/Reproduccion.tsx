@@ -93,6 +93,7 @@ import {
   ajustesPorDefecto,
   guardarAjustesCancion,
   leerAjustesCancion,
+  medioTiempo,
   moverUno,
   nombreNuevo,
   NOMBRES_PARTES,
@@ -3699,6 +3700,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
       onBuscar: () => void sacarElPulso(false),
       onCompas: (compas) => setClick((c) => (c ? ponerCompas(c, compas) : c)),
       onMoverUno: () => setClick((c) => (c ? moverUno(c) : c)),
+      onMedio: () => setClick((c) => (c ? medioTiempo(c) : c)),
       onDoble: () => setClick((c) => (c && puedeDoble ? pulsoDoble(c) : c)),
       onMitad: () => setClick((c) => (c && puedeMitad ? pulsoMitad(c) : c)),
       puedeDoble,
@@ -4340,6 +4342,9 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
                     <button type="button" className="chip" onClick={() => setClick(moverUno(click))}>
                       Mover el 1
                     </button>
+                    <button type="button" className="chip" onClick={() => setClick(medioTiempo(click))} aria-label="Correr el click medio tiempo">
+                      Medio tiempo
+                    </button>
                     <button type="button" className="chip" onClick={cambiarCompas}>
                       Compás de {click.compas}
                     </button>
@@ -4374,7 +4379,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
               </div>
               <p className="practica-ayuda">
                 {click
-                  ? "Suena en cada golpe de la batería; el agudo es el 1 del compás. Si va el doble de rápido (o de lento) de lo que cuentas, «A la mitad» (o «Al doble»); si el 1 no cae donde debe, «Mover el 1». En el directo puede ir solo a tus cascos."
+                  ? "Suena en cada golpe de la batería; el agudo es el 1 del compás. Si va el doble de rápido (o de lento) de lo que cuentas, «A la mitad» (o «Al doble»); si el 1 no cae donde debe, «Mover el 1»; si suena justo entre golpe y golpe, «Medio tiempo». En el directo puede ir solo a tus cascos."
                   : buscandoPulso === "sin"
                     ? "No he encontrado un pulso claro en la batería de esta canción."
                     : "Para tocar en directo con click: lo saca de la batería y esta canción lo recuerda."}

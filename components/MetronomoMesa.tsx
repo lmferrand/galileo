@@ -3,7 +3,7 @@
 // El metrónomo de la Mesa, en su hoja (se abre con su tecla en la pantalla de la grabadora).
 //  - Con canción: va con el ritmo y el compás de la canción (el click del reproductor: los golpes y
 //    el compás salen de su batería y el 1, con ayuda del bajo; la Mesa lo busca sola al abrirse). Se
-//    puede oír mientras suena, y corregir si no acierta: otro compás, mover el 1, el doble o la mitad.
+//    puede oír mientras suena, y corregir si no acierta: otro compás, mover el 1, medio tiempo, el doble o la mitad.
 //  - Sin canción: el tempo y el compás que pongas (MetronomoPanel, el mismo del afinador).
 // Y la cuenta de 3 segundos antes de grabar, que se puede quitar.
 
@@ -23,9 +23,10 @@ export interface MetronomoCancion {
   oir: boolean;
   onOir: (v: boolean) => void;
   onBuscar: () => void;
-  /** Corregir lo que se detectó: otro compás, el 1 un golpe más allá, el doble o la mitad de golpes */
+  /** Corregir lo que se detectó: otro compás, el 1 un golpe más allá, medio tiempo, el doble o la mitad de golpes */
   onCompas: (c: Compas) => void;
   onMoverUno: () => void;
+  onMedio: () => void;
   onDoble: () => void;
   onMitad: () => void;
   puedeDoble: boolean;
@@ -121,8 +122,8 @@ export default function MetronomoMesa({ cancion, posicion = null, tocando = fals
                     <button type="button" className="boton-secundario" onClick={cancion.onMoverUno}>
                       Mover el 1
                     </button>
-                    <button type="button" className="boton-secundario" onClick={cancion.onBuscar} disabled={cancion.buscando}>
-                      {cancion.buscando ? "Buscando…" : "Buscar otra vez"}
+                    <button type="button" className="boton-secundario" onClick={cancion.onMedio} aria-label="Correr el click medio tiempo">
+                      Medio tiempo
                     </button>
                     <button type="button" className="boton-secundario" onClick={cancion.onMitad} disabled={!cancion.puedeMitad} aria-label="La mitad de golpes">
                       La mitad
@@ -130,9 +131,12 @@ export default function MetronomoMesa({ cancion, posicion = null, tocando = fals
                     <button type="button" className="boton-secundario" onClick={cancion.onDoble} disabled={!cancion.puedeDoble} aria-label="El doble de golpes">
                       El doble
                     </button>
+                    <button type="button" className="boton-secundario" onClick={cancion.onBuscar} disabled={cancion.buscando}>
+                      {cancion.buscando ? "Buscando…" : "Buscar otra vez"}
+                    </button>
                   </div>
                   <p className="toma-ayuda mm-ayuda">
-                    El compás y el 1 salen de la batería y del bajo. Si el golpe fuerte no cae donde empieza el compás, enciende el click, pon la canción y pulsa «Mover el 1» hasta que cuadre. Esta canción lo recuerda.
+                    El compás y el 1 salen de la batería y del bajo. Si el golpe fuerte no cae donde empieza el compás, enciende el click, pon la canción y pulsa «Mover el 1» hasta que cuadre. Si el click suena justo entre golpe y golpe, «Medio tiempo». Esta canción lo recuerda.
                   </p>
                 </>
               ) : cancion.sinPulso ? (
