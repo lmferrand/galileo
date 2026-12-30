@@ -7,7 +7,8 @@ import { FOTOGRAMAS, hastaElPedal, type NotasPiano } from "../piano/notas";
 import { mono, tonalidadDe } from "./afinarVoz";
 import type { ClickCancion } from "./ajustesCancion";
 import { FRECUENCIA } from "./tipos";
-import { DIVISIONES, golpeDe, type NotaEscrita, type NotaOida, type Partitura } from "./partitura";
+import type { NotaEscrita, NotaOida, Partitura } from "./partitura";
+import { cuadrar, DIVISIONES, oirRejilla, pasoEn, SEMI, TERCIO, type Rejilla } from "./rejilla";
 import { soloTocadas } from "./oidoPiano";
 import { repartirManos } from "./manos";
 import { AFINACION, digitar, ordenar } from "./pentagrama";
@@ -171,23 +172,35 @@ const ECO = { fuerza: 0.6, ataque: 0.65 };
 /** Lo que se complica la postura de la guitarra para que una nota dudosa no valga la pena */
 const LEJOS = 1.5;
 
-/**
- * Las notas oídas, en acordes: las que empiezan a la vez (o en el mismo rasgueo) van juntas, sin los ecos, sin más
- * notas de las que se pueden tocar a la vez y, en la guitarra, solo las que caben en una mano (manda la más fuerte).
- */
-export function acordesDe(oidas: NotaFuerte[], golpes: number[], instrumento: "guitarra" | "piano"): { q: number; notas: NotaFuerte[] }[] {
-  // El mismo golpe: cada una, cerca de la de antes, y todas cerca de la primera
+/** Las que se tocan de un golpe (a la vez o en el mismo rasgueo), y cuándo: cada una, cerca de la de antes, y todas cerca de la primera */
+function juntas(oidas: NotaFuerte[]): { ini: number; notas: NotaFuerte[] }[] {
   const golpesOidos: NotaFuerte[][] = [];
   for (const n of oidas) {
     const g = golpesOidos[golpesOidos.length - 1];
     if (g && n.ini - g[g.length - 1].ini < RASGUEO && n.ini - g[0].ini < 2 * RASGUEO) g.push(n);
     else golpesOidos.push([n]);
   }
+  return golpesOidos.map((notas) => {
+    const total = notas.reduce((a, n) => a + n.fuerza, 0);
+    return { ini: notas.reduce((a, n) => a + n.ini * n.fuerza, 0) / total, notas };
+  });
+}
+/** En qué tiempos van en tresillo, y si llegan tarde */
+const rejillaDe = (oidas: NotaFuerte[], golpes: number[]) =>
+  oirRejilla(
+    juntas(oidas).map((g) => g.ini),
+    golpes,
+  );
+
+/**
+ * Las notas oídas, en acordes: las que empiezan a la vez (o en el mismo rasgueo) van juntas, sin los ecos, sin más
+ * notas de las que se pueden tocar a la vez y, en la guitarra, solo las que caben en una mano (manda la más fuerte).
+ */
+export function acordesDe(oidas: NotaFuerte[], golpes: number[], instrumento: "guitarra" | "piano", rejilla = rejillaDe(oidas, golpes)): { q: number; notas: NotaFuerte[] }[] {
   const por = new Map<number, NotaFuerte[]>();
-  for (const g of golpesOidos) {
-    const total = g.reduce((a, n) => a + n.fuerza, 0);
-    const q = Math.round(golpeDe(golpes, g.reduce((a, n) => a + n.ini * n.fuerza, 0) / total) * DIVISIONES);
-    por.set(q, [...(por.get(q) ?? []), ...g]);
+  for (const { ini, notas } of juntas(oidas)) {
+    const q = cuadrar(rejilla, golpes, ini);
+    por.set(q, [...(por.get(q) ?? []), ...notas]);
   }
   const cuerdas = AFINACION[instrumento];
   // (las notas del golpe de antes)
@@ -234,8 +247,8 @@ export function acordesDe(oidas: NotaFuerte[], golpes: number[], instrumento: "g
     .filter((a) => a.notas.length > 0);
 }
 
-/** Cómo de cerca (semicorcheas) y de parecidos tienen que ser dos acordes para ser el mismo, tocado otra vez */
-const REPASO = { cerca: 16, parecido: 0.5, casiTodos: 0.5, seOye: 0.3 };
+/** Cómo de cerca (en partes: un compás) y de parecidos tienen que ser dos acordes para ser el mismo, tocado otra vez */
+const REPASO = { cerca: 4 * DIVISIONES, parecido: 0.5, casiTodos: 0.5, seOye: 0.3 };
 
 /**
  * El mismo acorde tocado varias veces seguidas (un rasgueo detrás de otro) casi nunca sale igual de bien todas: a
@@ -283,22 +296,22 @@ export function repasar(acordes: { q: number; notas: NotaFuerte[] }[], o: Oido, 
 }
 
 /**
- * Los acordes, escritos en semicorcheas: cada uno dura hasta el siguiente o, si hay hueco, lo que suena: hasta que se
+ * Los acordes, escritos en la rejilla: cada uno dura hasta el siguiente o, si hay hueco, lo que suena: hasta que se
  * apaga la mitad de sus notas o, en el piano (`masLarga`), la última (las agudas se dejan de oír antes de soltarlas)
  */
-export function escribirAcordes(acordes: { q: number; notas: NotaFuerte[] }[], golpes: number[], masLarga = false): NotaEscrita[] {
+export function escribirAcordes(acordes: { q: number; notas: NotaFuerte[] }[], golpes: number[], rejilla: Rejilla, masLarga = false): NotaEscrita[] {
   const escritas: NotaEscrita[] = [];
   acordes.forEach((a, i) => {
     const fines = a.notas.map((n) => n.fin).sort((x, y) => x - y);
-    const fin = Math.max(a.q + 1, Math.round(golpeDe(golpes, masLarga ? fines[fines.length - 1] : fines[fines.length >> 1]) * DIVISIONES));
+    const fin = Math.max(a.q + pasoEn(rejilla, a.q), cuadrar(rejilla, golpes, masLarga ? fines[fines.length - 1] : fines[fines.length >> 1]));
     const sig = acordes[i + 1]?.q ?? Infinity;
     let hasta = Math.min(fin, sig);
     if (sig - hasta <= DIVISIONES) hasta = sig;
     else {
       const golpe = Math.ceil(hasta / DIVISIONES) * DIVISIONES;
-      if (golpe - hasta <= 2 && golpe <= sig) hasta = golpe;
-      // (una semicorchea de más después del golpe es que aún se estaba apagando)
-      else if (golpe - hasta === DIVISIONES - 1 && hasta - a.q > DIVISIONES) hasta--;
+      if (golpe - hasta <= 2 * SEMI && golpe <= sig) hasta = golpe;
+      // (una semicorchea o un tercio de más después del golpe es que aún se estaba apagando)
+      else if (golpe - hasta >= 2 * TERCIO && hasta - a.q > DIVISIONES) hasta = golpe - DIVISIONES;
     }
     for (const n of a.notas) escritas.push({ midi: n.midi, q: a.q, d: hasta - a.q });
   });
@@ -309,18 +322,21 @@ export function escribirAcordes(acordes: { q: number; notas: NotaFuerte[] }[], g
 export function partituraDeAcordes(o: Oido, instrumento: "guitarra" | "piano", empieza: number, pulso: ClickCancion, la4 = 440): Partitura {
   if (instrumento === "piano") return partituraDePiano(oirPiano(o, empieza, la4), pulso);
   const oidas = notasDeAcordes(o, instrumento, empieza, la4);
-  return montar(oidas, escribirAcordes(repasar(acordesDe(oidas, pulso.golpes, instrumento), o, instrumento, empieza, la4), pulso.golpes), instrumento, pulso);
+  const rejilla = rejillaDe(oidas, pulso.golpes);
+  return montar(oidas, escribirAcordes(repasar(acordesDe(oidas, pulso.golpes, instrumento, rejilla), o, instrumento, empieza, la4), pulso.golpes, rejilla), instrumento, pulso);
 }
 
 /** La partitura de un piano, en sus dos pentagramas, de las notas que se han oído (o de las que se sabe que se tocaron) */
 export function partituraDePiano(oidas: NotaFuerte[], pulso: ClickCancion): Partitura {
-  const acordes = acordesDe(oidas, pulso.golpes, "piano");
+  const rejilla = rejillaDe(oidas, pulso.golpes);
+  const acordes = acordesDe(oidas, pulso.golpes, "piano", rejilla);
   // Cada mano, por su lado: con sus notas y con lo que duran las suyas
   const cuantas = repartirManos(acordes.map((a) => ({ q: a.q, midis: a.notas.map((n) => n.midi) })));
   const deUna = (izq: boolean) =>
     escribirAcordes(
       acordes.map((a, i) => ({ q: a.q, notas: izq ? a.notas.slice(0, cuantas[i]) : a.notas.slice(cuantas[i]) })).filter((a) => a.notas.length),
       pulso.golpes,
+      rejilla,
       true,
     );
   return montar(oidas, ordenar([...deUna(true).map((n) => ({ ...n, izq: true })), ...deUna(false)]).notas, "piano", pulso);

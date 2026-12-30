@@ -8742,6 +8742,9 @@ body:has(.reacciones-barra) .app-pistas {
   width: 18px;
   fill: currentColor;
 }
+.vp-parti-grupo.figuras svg.pg-boton-tres {
+  width: 28px;
+}
 .vp-parti-pdf {
   height: 32px;
   padding: 0 14px;
@@ -8824,6 +8827,9 @@ body:has(.reacciones-barra) .app-pistas {
 }
 .pg-traste {
   font: 700 1.45px var(--f-ui);
+}
+.pg-tresillo {
+  font: italic 700 1.75px "Times New Roman", "Tinos", "Liberation Serif", serif;
 }
 .pg-papel {
   fill: var(--papel);

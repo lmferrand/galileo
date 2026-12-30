@@ -3,7 +3,8 @@
 // los platos con cabeza de x por arriba), cómo se escriben los golpes en compases y con qué suenan al oírlos.
 
 import type { ClickCancion } from "./ajustesCancion";
-import { DIVISIONES, golpeDe, type NotaEscrita, type NotaOida, type Partitura } from "./partitura";
+import type { NotaEscrita, NotaOida, Partitura } from "./partitura";
+import { cuadrar, DIVISIONES, oirRejilla } from "./rejilla";
 
 interface Pieza {
   nombre: string;
@@ -56,15 +57,24 @@ export function otraPieza(midi: number, dir: 1 | -1, cogidas: Set<number> = new 
   return midi;
 }
 
+/** Dos golpes a menos de esto (s) son a la vez */
+const A_LA_VEZ = 0.03;
+
 /**
- * Los golpes oídos, en semicorcheas: cada uno a la más cercana; los de la misma pieza a la vez, uno; y cada
+ * Los golpes oídos, en la rejilla: cada uno a la semicorchea (o al tercio, si el tiempo va en tresillo) más cercana; los de la misma pieza a la vez, uno; y cada
  * golpe dura hasta el siguiente, sin pasar del final de su tiempo (así se escribe la batería: sin ligaduras, y
  * los huecos con silencios).
  */
 export function escribirGolpes(oidas: NotaOida[], golpes: number[]): NotaEscrita[] {
   const porQ = new Map<number, Map<number, number>>();
+  // (el bombo y el charles a la vez son un solo golpe, para saber si hay tresillos)
+  const ataques = oidas.map((o) => o.ini).sort((a, b) => a - b);
+  const rejilla = oirRejilla(
+    ataques.filter((s, i) => !i || s - ataques[i - 1] > A_LA_VEZ),
+    golpes,
+  );
   for (const o of oidas) {
-    const q = Math.round(golpeDe(golpes, o.ini) * DIVISIONES);
+    const q = cuadrar(rejilla, golpes, o.ini);
     const pieza = PIEZAS.indexOf(piezaDe(o.midi));
     const suyas = porQ.get(q) ?? new Map<number, number>();
     if (!suyas.has(pieza)) suyas.set(pieza, o.midi);
@@ -74,7 +84,7 @@ export function escribirGolpes(oidas: NotaOida[], golpes: number[]): NotaEscrita
   const notas: NotaEscrita[] = [];
   qs.forEach((q, k) => {
     const finTiempo = (Math.floor(q / DIVISIONES) + 1) * DIVISIONES;
-    const d = Math.max(1, Math.min(finTiempo, qs[k + 1] ?? finTiempo) - q);
+    const d = Math.min(finTiempo, qs[k + 1] ?? finTiempo) - q;
     const midis = [...(porQ.get(q)?.values() ?? [])].sort((a, b) => pasoGolpe(a) - pasoGolpe(b));
     for (const midi of midis) notas.push({ midi, q, d });
   });

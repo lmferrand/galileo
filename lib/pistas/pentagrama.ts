@@ -1,7 +1,7 @@
 // De las notas escritas (lib/pistas/partitura) al pentagrama: cada nota con su nombre según la armadura
 // (Fa♯ o Sol♭), partida en figuras que se leen bien (ligadas si cruzan el compás o la mitad del compás),
 // los silencios de los huecos, las alteraciones que hacen falta en cada compás, las corcheas y
-// semicorcheas unidas por tiempos y el sitio de cada cosa. Y la tablatura: en qué cuerda y en qué traste.
+// semicorcheas unidas por tiempos, los tresillos con su 3 y el sitio de cada cosa. Y la tablatura: en qué cuerda y en qué traste.
 // El piano va en dos pentagramas, uno para cada mano: cada una con sus figuras, y a la misma altura lo que
 // suena a la vez.
 //
@@ -11,7 +11,8 @@
 
 import type { Notacion } from "@/lib/notas";
 import type { Tonalidad } from "./afinarVoz";
-import { conBemoles, DIVISIONES, REGISTROS, type InstrumentoPartitura, type NotaEscrita } from "./partitura";
+import { conBemoles, REGISTROS, type InstrumentoPartitura, type NotaEscrita } from "./partitura";
+import { DIVISIONES, ponerDeAcuerdo, SEMI, TERCIO, tiempoDe, tiemposEnTres } from "./rejilla";
 import { conCruz, golpeDePaso, pasoGolpe } from "./bateria";
 
 // ——— Los nombres de las notas y la armadura ———
@@ -123,7 +124,7 @@ export function midiDePaso(paso: number, i: InstrumentoPartitura, t: Tonalidad, 
 /** Las notas de un acorde: las que empiezan con esa y son de la misma mano (ella incluida) */
 export const acordeDe = (notas: NotaEscrita[], i: number): number[] => notas.flatMap((n, k) => (n.q === notas[i].q && !n.izq === !notas[i].izq ? [k] : []));
 
-/** La semicorchea en que se calla la última nota (en el piano, la última en empezar no siempre es la última en acabar) */
+/** La parte en que se calla la última nota (en el piano, la última en empezar no siempre es la última en acabar) */
 export const finDe = (notas: NotaEscrita[]): number => notas.reduce((m, n) => Math.max(m, n.q + n.d), -Infinity);
 
 /**
@@ -133,6 +134,8 @@ export const finDe = (notas: NotaEscrita[]): number => notas.reduce((m, n) => Ma
  * a la otra. Devuelve también dónde queda `pref`.
  */
 export function ordenar(notas: NotaEscrita[], pref: number | null = null, suyas: number[] = []): { notas: NotaEscrita[]; pref: number | null } {
+  // (en un tiempo de tresillo, todas a los tercios; en los demás, a las semicorcheas)
+  notas = ponerDeAcuerdo(notas);
   const la = pref !== null ? { ...notas[pref] } : null;
   const otras: NotaEscrita[] = [];
   const acorde: NotaEscrita[] = la ? [la] : [];
@@ -194,10 +197,12 @@ export interface Cabeza {
 export interface Evento {
   /** De la más grave a la más aguda (vacío: silencio) */
   cabezas: Cabeza[];
-  /** La semicorchea en que empieza y las que dura */
+  /** La parte en que empieza y las que dura (doceavos de tiempo: lib/pistas/rejilla) */
   q: number;
   d: number;
   fig: 1 | 2 | 4 | 8 | 16;
+  /** Es de un tresillo: su corchea dura un tercio de tiempo y su negra, dos */
+  tres: boolean;
   puntillo: boolean;
   /** Se une con una ligadura al trozo siguiente de la misma nota */
   ligada: boolean;
@@ -221,11 +226,13 @@ export interface CompasEscrito {
   eventos: Evento[];
   /** Las figuras que van unidas por una barra (índices de eventos) */
   grupos: number[][];
+  /** Las figuras y los silencios de cada tresillo, que llevan un 3 (índices de eventos) */
+  tresillos: number[][];
   x: number;
   ancho: number;
 }
 
-/** Si una figura de `v` semicorcheas puede empezar en la semicorchea `pos` de un compás de `L` */
+/** Si una figura de `v` semicorcheas (aquí se cuenta en semicorcheas, que es lo que miden las figuras) puede empezar en la semicorchea `pos` de un compás de `L` */
 function cabe(v: number, pos: number, L: number, silencio: boolean): boolean {
   const cruzaMitad = L === 16 && pos < 8 && pos + v > 8;
   switch (v) {
@@ -277,7 +284,7 @@ export interface Maqueta {
 }
 
 /** Lo que ocupa cada figura (espacios) */
-const anchoFigura = (d: number) => 1.9 + 1.5 * Math.log2(Math.max(1, d));
+const anchoFigura = (d: number) => 1.9 + 1.5 * Math.log2(Math.max(1, d / SEMI));
 /** Sitio antes de la primera nota del compás, de una alteración y de un corchete suelto */
 const MARGEN = 1.5;
 const ALTERACION = 1.15;
@@ -318,13 +325,44 @@ interface Acorde {
   notas: number[];
 }
 
-/** Las figuras de una mano en un compás (de `qc` a `fin`): sus notas, las que llegan de antes y los silencios que falten */
-function figurasDe(acordes: Acorde[], qc: number, fin: number, izq: boolean, pasos: number[]): Evento[] {
+type Trozo = { v: number; fig: Evento["fig"]; puntillo: boolean; tres: boolean };
+/** Un trozo dentro de un tiempo de tresillo: un tercio es una corchea y dos, una negra (los silencios del final, sueltos) */
+function partirTres(pos: number, d: number, silencio: boolean): Trozo[] {
+  const corchea: Trozo = { v: TERCIO, fig: 2, puntillo: false, tres: true };
+  if (d === 2 * TERCIO && !(silencio && pos > 0)) return [{ ...corchea, v: d, fig: 4 }];
+  const trozos: Trozo[] = [];
+  for (let queda = d; queda > 0; queda -= TERCIO) trozos.push({ ...corchea, v: Math.min(TERCIO, queda) });
+  return trozos;
+}
+/** Lo que dura una nota o un silencio, en figuras: en los tiempos de tresillo, tiempo a tiempo; en los demás, las de siempre */
+function trocear(pos: number, d: number, L: number, silencio: boolean, qc: number, tres: Set<number>): Trozo[] {
+  const trozos: Trozo[] = [];
+  while (d > 0) {
+    const t = tiempoDe(qc + pos);
+    let fin = (t + 1) * DIVISIONES - qc;
+    if (tres.has(t)) {
+      const suyo = Math.min(d, fin - pos);
+      trozos.push(...partirTres(pos % DIVISIONES, suyo, silencio));
+      pos += suyo;
+      d -= suyo;
+      continue;
+    }
+    while (fin < pos + d && !tres.has(tiempoDe(qc + fin))) fin += DIVISIONES;
+    const suyo = Math.min(d, fin - pos);
+    trozos.push(...partir(pos / SEMI, suyo / SEMI, L / SEMI, silencio).map((f) => ({ ...f, v: f.v * SEMI, tres: false })));
+    pos += suyo;
+    d -= suyo;
+  }
+  return trozos;
+}
+
+/** Las figuras de una mano en un compás (de `qc` a `fin`): sus notas, las que llegan de antes y los silencios que falten. `tres`: sus tiempos en tresillo */
+function figurasDe(acordes: Acorde[], qc: number, fin: number, izq: boolean, pasos: number[], tres: Set<number>): Evento[] {
   const L = fin - qc;
   const eventos: Evento[] = [];
   const poner = (suyas: number[], q: number, d: number, viene: boolean, sigue: boolean) => {
     const suena = suyas.length > 0;
-    const trozos = partir(q - qc, d, L, !suena);
+    const trozos = trocear(q - qc, d, L, !suena, qc, tres);
     let a = q;
     trozos.forEach((f, j) => {
       eventos.push({
@@ -332,6 +370,7 @@ function figurasDe(acordes: Acorde[], qc: number, fin: number, izq: boolean, pas
         q: a,
         d: f.v,
         fig: f.fig,
+        tres: f.tres,
         puntillo: f.puntillo,
         ligada: suena && (j < trozos.length - 1 || sigue),
         viene: suena && (j > 0 || viene),
@@ -352,7 +391,7 @@ function figurasDe(acordes: Acorde[], qc: number, fin: number, izq: boolean, pas
     poner(n.notas, a, b - a, n.q < qc, n.q + n.d > fin);
     q = b;
   }
-  if (!eventos.length) eventos.push({ cabezas: [], q: qc, d: L, fig: 16, puntillo: false, ligada: false, viene: false, sube: false, entero: true, izq, x: 0 });
+  if (!eventos.length) eventos.push({ cabezas: [], q: qc, d: L, fig: 16, tres: false, puntillo: false, ligada: false, viene: false, sube: false, entero: true, izq, x: 0 });
   else if (q < fin) poner([], q, fin - q, false, false);
   return eventos;
 }
@@ -372,6 +411,13 @@ function unir(eventos: Evento[], qc: number): number[][] {
   });
   if (g.length > 1) grupos.push(g);
   return grupos;
+}
+
+/** Los tresillos: las figuras y los silencios de cada tiempo que va en tres (índices de eventos) */
+function ponerTreses(eventos: Evento[]): number[][] {
+  const por = new Map<number, number[]>();
+  eventos.forEach((e, j) => e.tres && por.set(tiempoDe(e.q), [...(por.get(tiempoDe(e.q)) ?? []), j]));
+  return [...por.values()];
 }
 
 /** Todo el pentagrama: los compases desde el de la primera nota hasta el de la última, con su sitio */
@@ -396,7 +442,7 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
       else acordes.push({ q: n.q, d: n.d, notas: [k] });
     });
     for (const a of acordes) a.notas.sort((x, y) => pasos[x] - pasos[y] || notas[x].midi - notas[y].midi);
-    return { izq, acordes, i: 0 };
+    return { izq, acordes, i: 0, tres: tiemposEnTres(acordes) };
   });
   const primero = Math.floor((notas[0].q - q0) / L);
   const final = Math.floor((finDe(notas) - 1 - q0) / L);
@@ -406,12 +452,13 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
     const fin = qc + L;
     const eventos: Evento[] = [];
     const grupos: number[][] = [];
+    const tresillos: number[][] = [];
     for (const m of manos) {
       // (las que llegan de antes o empiezan aquí)
       while (m.i < m.acordes.length && m.acordes[m.i].q + m.acordes[m.i].d <= qc) m.i++;
       let j = m.i;
       while (j < m.acordes.length && m.acordes[j].q < fin) j++;
-      const suyos = figurasDe(m.acordes.slice(m.i, j), qc, fin, m.izq, pasos);
+      const suyos = figurasDe(m.acordes.slice(m.i, j), qc, fin, m.izq, pasos, m.tres);
 
       // Las alteraciones: valen hasta el final del compás, en su pentagrama
       const estado = new Map<number, number>();
@@ -432,15 +479,18 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
 
       // Las plicas: las unidas, todas hacia el mismo lado
       const unidos = unir(suyos, qc);
+      const treses = ponerTreses(suyos);
       for (const e of suyos) if (e.cabezas.length) e.sube = peso(e) < 0;
-      for (const g of unidos) {
-        const sube = g.reduce((s, h) => s + peso(suyos[h]), 0) < 0;
+      // (y las de un tresillo, también)
+      for (const g of [...unidos, ...treses]) {
+        const sube = g.reduce((s, h) => s + (suyos[h].cabezas.length ? peso(suyos[h]) : 0), 0) < 0;
         for (const h of g) suyos[h].sube = sube;
       }
       // (la batería, a una sola voz: todas las plicas arriba)
       if (perc) for (const e of suyos) e.sube = true;
       for (const e of suyos) colocarCabezas(e);
       grupos.push(...unidos.map((g) => g.map((h) => h + eventos.length)));
+      tresillos.push(...treses.map((g) => g.map((h) => h + eventos.length)));
       eventos.push(...suyos);
     }
 
@@ -458,24 +508,24 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
     });
     const ancho = Math.max(dentro, 7);
     for (const e of eventos) if (e.entero) e.x = x + ancho / 2;
-    compases.push({ c: k + 1, q: qc, eventos, grupos, x, ancho });
+    compases.push({ c: k + 1, q: qc, eventos, grupos, tresillos, x, ancho });
     x += ancho;
   }
   mapa.push({ q: q0 + (final + 1) * L, x });
   return { compases, ancho: x, mapa };
 }
 
-/** La x de una semicorchea (con decimales), entre las notas de al lado */
+/** La x de una parte (con decimales), entre las notas de al lado */
 export function xDeQ(m: Maqueta, q: number): number {
   return interpolar(m.mapa, "q", "x", q);
 }
-/** La semicorchea que hay en una x */
+/** La parte que hay en una x */
 export function qDeX(m: Maqueta, x: number): number {
   return interpolar(m.mapa, "x", "q", x);
 }
 function interpolar(mapa: Maqueta["mapa"], de: "q" | "x", a: "q" | "x", v: number): number {
   if (!mapa.length) return 0;
-  if (mapa.length === 1 || v <= mapa[0][de]) return mapa[0][a] + (v - mapa[0][de]) * (a === "x" ? 2 : 0.5);
+  if (mapa.length === 1 || v <= mapa[0][de]) return mapa[0][a] + (v - mapa[0][de]) * (a === "x" ? 2 / SEMI : SEMI / 2);
   let i = 0;
   let j = mapa.length - 1;
   if (v >= mapa[j][de]) return mapa[j][a];

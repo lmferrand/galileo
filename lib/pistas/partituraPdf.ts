@@ -148,8 +148,8 @@ export function trazoPdf(d: string): string {
 
 /** El nombre en el PDF de cada signo («a-1» no vale: los nombres, sin guiones) */
 const NOMBRE = new Map(Object.keys(SIGNOS).map((k, i) => [k, `S${i}`]));
-/** La letra de cada texto: las cifras del compás y el TAB, en Times negrita; los trastes, en Helvetica negrita */
-const FUENTE = { compas: "F3", tab: "F3", traste: "F4" } as const;
+/** La letra de cada texto: las cifras del compás y el TAB, en Times negrita; los trastes, en Helvetica negrita; el 3 de los tresillos, en Times negrita cursiva */
+const FUENTE = { compas: "F3", tab: "F3", traste: "F4", tresillo: "F2" } as const;
 const ANCHO_LETRA: Record<string, number> = { T: 0.667, A: 0.722, B: 0.667 };
 
 function ordenes(piezas: Pieza[]): string {

@@ -13,6 +13,7 @@ import { detectarTono } from "@/lib/yin";
 import { nombreNota, octava, type Notacion } from "@/lib/notas";
 import { mono, respirar, tonalidadDe, type Tonalidad } from "./afinarVoz";
 import type { ClickCancion } from "./ajustesCancion";
+import { cuadrar, DIVISIONES, golpeDe, oirRejilla, partesDe, pasoEn, PULSO_FIRME, PULSO_SUELTO, SEMI, segundoDe, TERCIO } from "./rejilla";
 import { FRECUENCIA } from "./tipos";
 
 /** De dónde sale la partitura: una toma o una pista de la canción (su número en PISTAS) */
@@ -68,8 +69,7 @@ const SALTO_PUNTOS = 4;
 const ESPERA_ALTURA = 10;
 /** Entre dos notas, un hueco de menos de esto (s) es que se tocaron ligadas: la primera llega a la segunda */
 const LIGADO = 0.09;
-/** Semicorcheas en cada golpe (negra) */
-export const DIVISIONES = 4;
+export { DIVISIONES, golpeDe, segundoDe };
 
 /** Una nota oída: de qué segundo a qué segundo (de la canción) y su altura (MIDI con decimales) */
 export interface NotaOida {
@@ -78,7 +78,7 @@ export interface NotaOida {
   midi: number;
 }
 
-/** Una nota escrita: su altura (MIDI), en qué semicorchea empieza (contando desde el primer golpe de la canción) y cuántas dura */
+/** Una nota escrita: su altura (MIDI), en qué parte empieza (doceavos de tiempo desde el primer golpe de la canción: ver lib/pistas/rejilla) y cuántas dura */
 export interface NotaEscrita {
   midi: number;
   q: number;
@@ -95,7 +95,7 @@ export interface Partitura {
   compas: number;
   /** El primer golpe que es un 1 de compás (índice en los golpes) */
   uno: number;
-  /** Los golpes de la canción (s), para volver de semicorcheas a segundos */
+  /** Los golpes de la canción (s), para volver de partes a segundos */
   golpes: number[];
   bpm: number;
   tonalidad: Tonalidad;
@@ -302,50 +302,28 @@ export function limpiarNotas(notas: NotaOida[], corta: number): NotaOida[] {
   return n.filter((_, i) => !fuera.has(i));
 }
 
-/** En qué golpe cae un segundo (con decimales: 2,5 = a mitad entre el golpe 2 y el 3) */
-export function golpeDe(golpes: number[], s: number): number {
-  const n = golpes.length;
-  if (n < 2) return 0;
-  if (s <= golpes[0]) return (s - golpes[0]) / (golpes[1] - golpes[0]);
-  if (s >= golpes[n - 1]) return n - 1 + (s - golpes[n - 1]) / (golpes[n - 1] - golpes[n - 2]);
-  let a = 0;
-  let b = n - 1;
-  while (b - a > 1) {
-    const c = (a + b) >> 1;
-    if (golpes[c] <= s) a = c;
-    else b = c;
-  }
-  return a + (s - golpes[a]) / (golpes[a + 1] - golpes[a]);
-}
-
-/** El segundo en que cae un golpe (con decimales) */
-export function segundoDe(golpes: number[], g: number): number {
-  const n = golpes.length;
-  if (n < 2) return 0;
-  if (g <= 0) return golpes[0] + g * (golpes[1] - golpes[0]);
-  if (g >= n - 1) return golpes[n - 1] + (g - (n - 1)) * (golpes[n - 1] - golpes[n - 2]);
-  const a = Math.floor(g);
-  return golpes[a] + (g - a) * (golpes[a + 1] - golpes[a]);
-}
-
 /**
- * Coloca las notas oídas en semicorcheas: cada principio y cada final, a la más cercana. `pulsada`: la
- * nota se apaga sola, así que llega hasta la siguiente si está cerca (a menos de un golpe) o, si no, al
- * golpe siguiente si le falta poco.
+ * Coloca las notas oídas en la rejilla: cada principio y cada final, a la semicorchea más cercana o, en los
+ * tiempos que van en tresillo, al tercio más cercano. `pulsada`: la nota se apaga sola, así que llega hasta la
+ * siguiente si está cerca (a menos de un golpe) o, si no, al golpe siguiente si le falta poco. `suelto`: lo que
+ * se aparta del pulso quien toca o canta (s).
  */
-export function escribir(oidas: NotaOida[], golpes: number[], pulsada = false): NotaEscrita[] {
-  const q = (s: number) => golpeDe(golpes, s) * DIVISIONES;
+export function escribir(oidas: NotaOida[], golpes: number[], pulsada = false, suelto = PULSO_FIRME): NotaEscrita[] {
+  const rejilla = oirRejilla(
+    oidas.map((o) => o.ini),
+    golpes,
+    suelto,
+  );
   const escritas: (NotaEscrita & { fuerza: number })[] = [];
   for (const o of oidas) {
-    const a = q(o.ini);
-    const b = q(o.fin);
-    let qa = Math.round(a);
-    let qb = Math.round(b);
+    const a = partesDe(golpes, o.ini);
+    const b = partesDe(golpes, o.fin);
+    const qa = cuadrar(rejilla, golpes, o.ini);
+    let qb = cuadrar(rejilla, golpes, o.fin);
     if (qb <= qa) {
-      // Más corta que una semicorchea: si dura al menos casi media, una semicorchea; si no, fuera
-      if (b - a < 0.4) continue;
-      qa = Math.floor(a + 0.5);
-      qb = qa + 1;
+      // Más corta que una semicorchea: si dura al menos casi media, una semicorchea (o un tercio); si no, fuera
+      if (b - a < 0.4 * SEMI) continue;
+      qb = qa + pasoEn(rejilla, qa);
     }
     escritas.push({ midi: Math.round(o.midi), q: qa, d: qb - qa, fuerza: b - a });
   }
@@ -353,7 +331,7 @@ export function escribir(oidas: NotaOida[], golpes: number[], pulsada = false): 
   const notas: NotaEscrita[] = [];
   for (const e of escritas) {
     const prev = notas[notas.length - 1];
-    // (dos en la misma semicorchea: se queda la que más duraba)
+    // (dos en el mismo sitio: se queda la que más duraba)
     if (prev && prev.q === e.q) continue;
     if (prev && prev.q + prev.d > e.q) prev.d = e.q - prev.q;
     notas.push({ midi: e.midi, q: e.q, d: e.d });
@@ -366,7 +344,7 @@ export function escribir(oidas: NotaOida[], golpes: number[], pulsada = false): 
       if (sig && sig.q > fin && sig.q - fin <= DIVISIONES) n.d = sig.q - n.q;
       else {
         const golpe = Math.ceil(fin / DIVISIONES) * DIVISIONES;
-        if (golpe - fin <= 2 && (!sig || sig.q >= golpe)) n.d = golpe - n.q;
+        if (golpe - fin <= 2 * SEMI && (!sig || sig.q >= golpe)) n.d = golpe - n.q;
       }
     }
   return notas;
@@ -377,7 +355,7 @@ export function partituraDe(f0: Float32Array, ataques: Float32Array, instrumento
   const oidas = notasOidas(f0, ataques, instrumento, empieza, la4);
   return {
     instrumento,
-    notas: escribir(oidas, pulso.golpes, REGISTROS[instrumento].pulsada),
+    notas: escribir(oidas, pulso.golpes, REGISTROS[instrumento].pulsada, instrumento === "voz" ? PULSO_SUELTO : PULSO_FIRME),
     compas: Math.max(1, Math.round(pulso.compas)),
     uno: pulso.uno,
     golpes: pulso.golpes,
@@ -386,17 +364,17 @@ export function partituraDe(f0: Float32Array, ataques: Float32Array, instrumento
   };
 }
 
-/** Semicorcheas en un compás */
-export const semisCompas = (p: Partitura) => p.compas * DIVISIONES;
-/** La semicorchea en que empieza el compás 1 (el del primer «1») */
+/** Las partes de un compás */
+export const partesCompas = (p: Partitura) => p.compas * DIVISIONES;
+/** La parte en que empieza el compás 1 (el del primer «1») */
 export const qUno = (p: Partitura) => p.uno * DIVISIONES;
-/** El número de compás en que cae una semicorchea (1 = el del primer «1»; antes, 0, −1…) */
-export const compasDe = (p: Partitura, q: number) => Math.floor((q - qUno(p)) / semisCompas(p)) + 1;
-/** La semicorchea en que empieza un compás */
-export const inicioCompas = (p: Partitura, c: number) => qUno(p) + (c - 1) * semisCompas(p);
-/** El segundo de la canción en que suena una semicorchea */
+/** El número de compás en que cae una parte (1 = el del primer «1»; antes, 0, −1…) */
+export const compasDe = (p: Partitura, q: number) => Math.floor((q - qUno(p)) / partesCompas(p)) + 1;
+/** La parte en que empieza un compás */
+export const inicioCompas = (p: Partitura, c: number) => qUno(p) + (c - 1) * partesCompas(p);
+/** El segundo de la canción en que suena una parte */
 export const segundoDeQ = (p: Partitura, q: number) => segundoDe(p.golpes, q / DIVISIONES);
-/** La semicorchea en que cae un segundo de la canción (con decimales) */
+/** La parte en que cae un segundo de la canción (con decimales) */
 export const qDeSegundo = (p: Partitura, s: number) => golpeDe(p.golpes, s) * DIVISIONES;
 
 /** Con bemoles o con sostenidos, según la tonalidad */
@@ -408,10 +386,18 @@ export function conBemoles(t: Tonalidad): boolean {
 /** «Do4», «Fa♯2»… */
 export const nombreEscrito = (midi: number, notacion: Notacion, bemoles: boolean) => `${nombreNota(midi, notacion, bemoles)}${octava(midi)}`;
 
-/** Cómo se llama lo que dura una nota (en semicorcheas) */
+/** Cómo se llama lo que dura una nota (en partes) */
 export function figura(d: number): string {
+  if (d === TERCIO) return "corchea de tresillo";
+  if (d === 2 * TERCIO) return "negra de tresillo";
   const nombres: Record<number, string> = { 1: "semicorchea", 2: "corchea", 3: "corchea con puntillo", 4: "negra", 6: "negra con puntillo", 8: "blanca", 12: "blanca con puntillo", 16: "redonda" };
-  return nombres[d] ?? `${d} semicorcheas`;
+  if (nombres[d / SEMI]) return nombres[d / SEMI];
+  if (d % SEMI === 0) return `${d / SEMI} semicorcheas`;
+  // (las que cruzan de un tresillo a otro tiempo: en tiempos)
+  const enteros = Math.floor(d / DIVISIONES);
+  const resto = d % DIVISIONES;
+  if (enteros && resto % TERCIO === 0) return `${enteros === 1 ? "un tiempo" : `${enteros} tiempos`} y ${resto === TERCIO ? "un tercio" : "dos tercios"}`;
+  return `${String(Math.round((d / DIVISIONES) * 10) / 10).replace(".", ",")} tiempos`;
 }
 
 /** Qué instrumento es, por el nombre de la pista o el del músico */

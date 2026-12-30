@@ -29,10 +29,10 @@ export type Pieza =
   | { t: "forma"; d: string }
   /** El hueco de papel detrás del número de un traste */
   | { t: "papel"; x: number; y: number; w: number; h: number }
-  | { t: "texto"; clase: "compas" | "tab" | "traste"; x: number; y: number; texto: string };
+  | { t: "texto"; clase: "compas" | "tab" | "traste" | "tresillo"; x: number; y: number; texto: string };
 
 /** El tamaño de cada letra (espacios) */
-export const LETRA = { compas: 3.02, tab: 1.7, traste: 1.45 };
+export const LETRA = { compas: 3.02, tab: 1.7, traste: 1.45, tresillo: 1.75 };
 
 /** Entre las líneas de la tablatura (espacios) */
 export const CUERDA = 1.35;
@@ -44,6 +44,8 @@ const PLICA = 0.12;
 export const LLAVE = 1.5;
 /** Como poco, entre los dos pentagramas del piano */
 const HUECO_MANOS = 6.5;
+/** Lo que ocupa el 3 de un tresillo con su corchete, más allá de las plicas */
+const ALTO_TRES = 2;
 
 export interface MedidasPentagrama {
   /** Sitio encima de la línea de arriba, para las notas más agudas */
@@ -58,7 +60,8 @@ export interface MedidasPentagrama {
 
 /** Los pasos a los que llega un pentagrama: sus notas más alta y más baja, y lo mismo contando las plicas */
 function extremos(compases: CompasEscrito[], izq: boolean) {
-  const r = { alto: 8, bajo: 0, techo: 8, suelo: 0 };
+  // (y hasta dónde llegan los treses, si los hay)
+  const r = { alto: 8, bajo: 0, techo: 8, suelo: 0, tresAlto: -Infinity, tresBajo: Infinity };
   for (const c of compases)
     for (const e of c.eventos) {
       if (e.izq !== izq || !e.cabezas.length) continue;
@@ -72,20 +75,25 @@ function extremos(compases: CompasEscrito[], izq: boolean) {
       const otro = e.ligada || e.viene ? 4 : 1;
       r.techo = Math.max(r.techo, a + (e.sube ? plica : otro));
       r.suelo = Math.min(r.suelo, b - (e.sube ? otro : plica));
+      if (!e.tres) continue;
+      if (e.sube) r.tresAlto = Math.max(r.tresAlto, 8 + 2 * ALTO_TRES, a + plica + 2 * ALTO_TRES);
+      else r.tresBajo = Math.min(r.tresBajo, -2 * ALTO_TRES, b - plica - 2 * ALTO_TRES);
     }
+  r.techo = Math.max(r.techo, r.tresAlto);
+  r.suelo = Math.min(r.suelo, r.tresBajo);
   return r;
 }
 
 /** Lo que ocupan de alto esos compases, según lo agudas y lo graves que sean sus notas, los pentagramas y las cuerdas de la tablatura */
 export function medirPentagrama(compases: CompasEscrito[], cuerdas: number, dosManos = false): MedidasPentagrama {
   const m = extremos(compases, false);
-  const arriba = Math.max(4.5, (m.alto - 8) / 2 + 4.2);
+  const arriba = Math.max(4.5, (m.alto - 8) / 2 + 4.2, (m.tresAlto - 8) / 2 + 0.2);
   if (dosManos) {
     const i = extremos(compases, true);
     const izq = arriba + 4 + Math.max(HUECO_MANOS, -m.suelo / 2 + (i.techo - 8) / 2 + 0.6);
-    return { arriba, izq, tab: 0, cuerdas: 0, alto: izq + 4 + Math.max(4, -i.bajo / 2 + 4.2) };
+    return { arriba, izq, tab: 0, cuerdas: 0, alto: izq + 4 + Math.max(4, -i.bajo / 2 + 4.2, -i.tresBajo / 2 + 0.2) };
   }
-  const abajo = Math.max(4, -m.bajo / 2 + 4.2);
+  const abajo = Math.max(4, -m.bajo / 2 + 4.2, -m.tresBajo / 2 + 0.2);
   const tab = cuerdas ? arriba + 4 + abajo + HUECO_TAB : 0;
   return { arriba, izq: 0, tab, cuerdas, alto: cuerdas ? tab + (cuerdas - 1) * CUERDA + 2 : arriba + 4 + abajo };
 }
@@ -229,6 +237,37 @@ export function dibujarCompas(
     });
   }
   const suelta = (e: Evento) => (e.sube ? Math.min(punta(e) - 3.5, medio(e)) : Math.max(punta(e) + 3.5, medio(e)));
+
+  // Los tresillos: un 3 fuera del pentagrama, del lado de las plicas; si no van todas unidas por su barra, con un corchete que las abarca
+  for (const g of c.tresillos) {
+    const es = g.map((j) => c.eventos[j]);
+    const { sube, izq } = es[0];
+    const lado = sube ? -1 : 1;
+    const borde = yDe(techoDe(medidas, izq), sube ? 8 : 0);
+    const n = es.length - 1;
+    const unidas = c.grupos.some((k) => k.length === g.length && k.every((j, i) => j === g[i]));
+    const fines = es.flatMap((e, i) => (e.cabezas.length ? [plica.get(g[i]) ?? suelta(e)] : []));
+    const lejos = sube ? Math.min(borde, ...fines) : Math.max(borde, ...fines);
+    // (el alto de la cifra: dos tercios de su letra)
+    const cifra = LETRA.tresillo * 0.66;
+    if (unidas) {
+      const xm = (es[0].x + es[n].x) / 2 + (sube ? 0.58 : -0.58);
+      resto.push({ t: "texto", clase: "tresillo", x: xm, y: lejos + lado * 0.45 + (sube ? 0 : cifra), texto: "3" });
+      continue;
+    }
+    const y = lejos + lado * (0.55 + cifra / 2);
+    const [x1, x2] = [es[0].x - 0.75, es[n].x + 0.95];
+    const xm = (x1 + x2) / 2;
+    const hueco = 0.62;
+    const pata = (x: number): Pieza => ({ t: "raya", x: x - LINEA / 2, y: sube ? y - LINEA / 2 : y + LINEA / 2 - 0.6, w: LINEA, h: 0.6 });
+    resto.push(
+      { t: "raya", x: x1, y: y - LINEA / 2, w: xm - hueco - x1, h: LINEA },
+      { t: "raya", x: xm + hueco, y: y - LINEA / 2, w: x2 - xm - hueco, h: LINEA },
+      pata(x1),
+      pata(x2),
+      { t: "texto", clase: "tresillo", x: xm, y: y + cifra / 2, texto: "3" },
+    );
+  }
 
   /** El primero de una mano en un compás */
   const primero = (k: CompasEscrito | null, izq: boolean) => k?.eventos.find((e) => e.izq === izq);

@@ -13,6 +13,7 @@ import { useEffect, useRef, useState, type PointerEvent as PE } from "react";
 import type { InstrumentoPartitura, NotaEscrita } from "@/lib/pistas/partitura";
 import type { Tonalidad } from "@/lib/pistas/afinarVoz";
 import { midiDePaso, qDeX, xDeQ, type CompasEscrito, type Dedo, type Evento, type Maqueta } from "@/lib/pistas/pentagrama";
+import { DIVISIONES, SEMI, TERCIO } from "@/lib/pistas/rejilla";
 import { anchoCabecera, ayudas, CUERDA, dibujarCabecera, dibujarCompas, lineas, margenLlave, SIGNOS, techoDe, yDe, type MedidasPentagrama, type Pieza } from "@/lib/pistas/dibujoPartitura";
 import { CABEZA, CABEZA_HUECA, CABEZA_REDONDA, CORCHETE } from "@/lib/pistas/glifos";
 
@@ -105,7 +106,7 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
     return () => el.removeEventListener("touchmove", alMover);
   }, []);
 
-  /** Qué semicorchea y qué línea de qué pentagrama hay en un punto de la pantalla (null: fuera del pentagrama) */
+  /** Qué parte (lib/pistas/rejilla) y qué línea de qué pentagrama hay en un punto de la pantalla (null: fuera del pentagrama) */
   const donde = (e: PE): { q: number; paso: number; izq: boolean } | null => {
     const r = svg.current?.getBoundingClientRect();
     if (!r || !lapiz) return null;
@@ -115,15 +116,15 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
     const izq = medidas.izq > 0 && y > (medidas.arriba + 4 + medidas.izq) / 2;
     const paso = Math.round((techoDe(medidas, izq) + 4 - y) * 2);
     if (paso < -9 || paso > 18 || (medidas.tab && y > medidas.tab - 1)) return null;
-    // Las figuras cortas van a su rejilla; de la negra en adelante, a los tiempos
+    // Las figuras cortas van a su rejilla; de la negra en adelante, a los tiempos; en un tresillo, a los tercios
     const c = m.compases.find((k) => x >= k.x && x < k.x + k.ancho) ?? m.compases[m.compases.length - 1];
     if (!c) return null;
     const cerca = c.eventos.filter((k) => k.izq === izq).reduce((a, b) => (Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a));
     // (encima o debajo de una nota: en su sitio; en un silencio, sin salirse de él)
     if (cerca.cabezas.length) return { q: notas[cerca.cabezas[0].nota].q, paso, izq };
-    const rejilla = Math.min(4, lapiz);
+    const rejilla = cerca.tres ? TERCIO : Math.min(DIVISIONES, lapiz * SEMI);
     const q = c.q + Math.round((qDeX(m, x) - c.q) / rejilla) * rejilla;
-    return { q: Math.max(cerca.q, Math.min(q, cerca.q + cerca.d - 1)), paso, izq };
+    return { q: Math.max(cerca.q, Math.min(q, cerca.q + cerca.d - (cerca.tres ? TERCIO : SEMI))), paso, izq };
   };
 
   return (
@@ -280,6 +281,16 @@ function Compas({ c, sig, final, medidas, trastes, sel }: { c: CompasEscrito; si
     </g>
   );
 }
+
+/** El 3 de los tresillos con su corchete (para su botón) */
+export const SignoTresillo = () => (
+  <svg className="pg-boton-tres" viewBox="-1.75 -1.35 3.5 2.7" aria-hidden="true">
+    <path d="M-1.6 0.75V-0.05H-0.62M0.62 -0.05H1.6V0.75" fill="none" stroke="currentColor" strokeWidth={0.17} />
+    <text className="pg-tresillo" x={0} y={0.55} textAnchor="middle">
+      3
+    </text>
+  </svg>
+);
 
 /** Una figura suelta (para los botones): su cabeza, su plica, sus corchetes y su puntillo */
 export function Figura({ v, puntillo = false }: { v: number; puntillo?: boolean }) {

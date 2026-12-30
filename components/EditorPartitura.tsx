@@ -7,7 +7,7 @@
 //
 // Se corrige a mano: tocando una nota se elige y se sube, se baja, se le cambia la figura, se mueve o se
 // borra; con el lápiz se añaden. En un acorde (guitarra y piano), la altura y borrar son de la nota elegida; la
-// figura y moverla de sitio, del acorde entero. ↶ ↷ dentro, y cada cambio se guarda solo en este aparato (lo guarda la
+// figura y moverla de sitio, del acorde entero. El botón del 3 pasa un tiempo a tresillo, o lo devuelve. ↶ ↷ dentro, y cada cambio se guarda solo en este aparato (lo guarda la
 // canción). «PDF» la reparte en hojas A4 (lib/pistas/partituraPdf) para guardarla, imprimirla o mandarla al
 // equipo, con las demás partituras. Solo cambia lo escrito: el sonido de la pista no se toca. «Oír lo escrito» lo toca con el piano
 // de cola (una versión ligera, lib/piano/cola) desde la línea, para comparar con lo que suena.
@@ -22,17 +22,18 @@ import {
   DIVISIONES,
   figura,
   inicioCompas,
+  partesCompas,
   qDeSegundo,
   REGISTROS,
   segundoDeQ,
-  semisCompas,
   type InstrumentoPartitura,
   type NotaEscrita,
   type Partitura,
 } from "@/lib/pistas/partitura";
 import { acordeDe, AFINACION, finDe, maquetar, nombreDe, ordenar, trastes as ponerTrastes, xDeQ } from "@/lib/pistas/pentagrama";
+import { cambiarTresillo, SEMI, TERCIO, tiempoDe, vaEnTres } from "@/lib/pistas/rejilla";
 import { anchoCabecera, medirPentagrama } from "@/lib/pistas/dibujoPartitura";
-import Pentagrama, { CabeceraPentagrama, Figura } from "./Pentagrama";
+import Pentagrama, { CabeceraPentagrama, Figura, SignoTresillo } from "./Pentagrama";
 import { PianoCola } from "@/lib/piano/cola";
 import { BateriaSintetica, nombreGolpe, otraPieza } from "@/lib/pistas/bateria";
 import { guardarArchivo } from "@/lib/pistas/exportar";
@@ -49,6 +50,7 @@ const ESPACIO = 9;
 /** Lo más pequeño que se pone solo para que quepan las dos manos del piano */
 const ESPACIO_MIN = 6;
 const INSTRUMENTOS: InstrumentoPartitura[] = ["voz", "bajo", "guitarra", "piano"];
+/** Las figuras y lo que duran (semicorcheas) */
 const FIGURAS = [
   { v: 16, nombre: "Redonda" },
   { v: 8, nombre: "Blanca" },
@@ -63,7 +65,7 @@ type Vista = "pentagrama" | "notas";
 export function esTeclaDePartitura(e: KeyboardEvent): boolean {
   if (e.altKey) return false;
   if (e.ctrlKey || e.metaKey) return ["z", "y"].includes(e.key.toLowerCase());
-  return /^(Arrow(Up|Down|Left|Right)|Delete|Backspace|Escape|[1-5]|\.)$/.test(e.key);
+  return /^(Arrow(Up|Down|Left|Right)|Delete|Backspace|Escape|[1-5tT]|\.)$/.test(e.key);
 }
 
 interface Estado {
@@ -225,7 +227,22 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     while (cogidas.has(midi)) midi += semitonos;
     cambiarNota(sel, { midi });
   };
-  const mover = (pasos: number) => sel !== null && cambiarNota(sel, { q: (estado.notas[sel]?.q ?? 0) + pasos });
+  /** Si el tiempo en que cae ese sitio va en tresillo (en el piano, cada mano por su lado) */
+  const enTresEn = (q: number, izq?: boolean) => vaEnTres(estado.notas, tiempoDe(q), !!izq);
+  /** Lo que dura una figura puesta en ese sitio (partes): en un tresillo, la corchea es un tercio de tiempo, y la negra, dos */
+  const duraEn = (v: number, puntillo: boolean, q: number, izq?: boolean) => {
+    const normal = Math.round(v * SEMI * (puntillo ? 1.5 : 1));
+    if (!enTresEn(q, izq)) return normal;
+    if (v <= 2) return TERCIO;
+    if (v === 4) return puntillo ? DIVISIONES : 2 * TERCIO;
+    return normal - (q - tiempoDe(q) * DIVISIONES);
+  };
+  /** Una semicorchea antes o después (en un tresillo, un tercio de tiempo) */
+  const mover = (lado: 1 | -1) => {
+    const n = sel !== null ? estado.notas[sel] : null;
+    if (sel === null || !n) return;
+    cambiarNota(sel, { q: n.q + lado * (enTresEn(lado > 0 ? n.q : n.q - 1, n.izq) ? TERCIO : SEMI) });
+  };
   const borrar = () => {
     if (sel === null) return;
     const quedan = estado.notas.filter((_, i) => i !== sel);
@@ -248,7 +265,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     // (esa tecla ya está tocada, con una mano o con la otra)
     const ya = conAcordes ? estado.notas.findIndex((n) => n.q === q && n.midi === midi) : -1;
     if (ya >= 0) setSel(ya);
-    else meter(estado.notas, { midi, q, d: Math.round(fig.v * (fig.puntillo ? 1.5 : 1)), ...(izq ? { izq } : {}) });
+    else meter(estado.notas, { midi, q, d: duraEn(fig.v, fig.puntillo, q, izq), ...(izq ? { izq } : {}) });
   };
   /** En el piano, pasa la nota elegida a la otra mano (al otro pentagrama) */
   const cambiarMano = () => {
@@ -261,17 +278,27 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   };
   const elegida = sel !== null ? (estado.notas[sel] ?? null) : null;
   // (la figura de la nota elegida; las largas raras, la más cercana por debajo)
-  const figSel = elegida ? (FIGURAS.find((f) => f.v <= elegida.d) ?? FIGURAS[4]).v : fig.v;
-  const puntilloSel = elegida ? elegida.d === figSel * 1.5 : fig.puntillo;
+  const figSel = elegida ? (elegida.d === TERCIO ? 2 : elegida.d === 2 * TERCIO ? 4 : (FIGURAS.find((f) => f.v * SEMI <= elegida.d) ?? FIGURAS[4]).v) : fig.v;
+  const puntilloSel = elegida ? elegida.d === figSel * SEMI * 1.5 : fig.puntillo;
+  /** Si la nota elegida va en un tresillo, y cómo quedaría todo cambiándolo (null: hay cuatro notas en su tiempo) */
+  const enTres = !!elegida && enTresEn(elegida.q, elegida.izq);
+  const conOtraRejilla = elegida ? cambiarTresillo(estado.notas, tiempoDe(elegida.q), !!elegida.izq, !enTres) : null;
+  const cambiarTres = () => {
+    if (sel === null || !conOtraRejilla) return;
+    const r = ordenar(conOtraRejilla, sel, suAcorde(sel));
+    hacer({ notas: r.notas });
+    setSel(r.pref);
+  };
+  const unPaso = enTres ? "un tercio de tiempo" : "una semicorchea";
   const ponerFigura = (v: number) => {
     setFig({ v, puntillo: false });
-    if (sel !== null) cambiarNota(sel, { d: v });
+    if (elegida && sel !== null) cambiarNota(sel, { d: duraEn(v, false, elegida.q, elegida.izq) });
   };
   const ponerPuntillo = () => {
     if (figSel === 1 || figSel === 16) return;
     const puntillo = !puntilloSel;
     setFig({ v: figSel, puntillo });
-    if (sel !== null) cambiarNota(sel, { d: Math.round(figSel * (puntillo ? 1.5 : 1)) });
+    if (elegida && sel !== null) cambiarNota(sel, { d: duraEn(figSel, puntillo, elegida.q, elegida.izq) });
   };
   const deNuevo = async () => {
     if (!base) return;
@@ -321,7 +348,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const cPrimero = p && notas.length ? compasDe(p, notas[0].q) : 1;
   const cUltimo = p && notas.length ? compasDe(p, finDe(notas) - 1) : 1;
   const compases = cUltimo - cPrimero + 1;
-  const semis = p ? semisCompas(p) : 16;
+  const partes = p ? partesCompas(p) : 4 * DIVISIONES;
   // (el pentagrama)
   const m = p ? maquetar(notas, p.compas, p.uno, instr, t) : null;
   // (en el piano, del tamaño en que se ven las dos manos; según la de partida, para que no cambie al arrastrar una nota)
@@ -333,6 +360,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const cabecera = anchoCabecera(instr, t) * esp;
   // (las notas a su altura)
   const semi = 12 * zoom;
+  const pxParte = semi / SEMI;
   const min = notas.length ? Math.min(...notas.map((n) => n.midi)) : 60;
   const max = notas.length ? Math.max(...notas.map((n) => n.midi)) : 72;
   const alto = Math.max(max + 2, min + 13);
@@ -341,11 +369,11 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   // (la batería, siempre en el pentagrama: en «Notas» cada fila sería una nota, no una pieza)
   const penta = vista === "pentagrama" || esBateria;
   const izq = penta ? cabecera : TECLAS;
-  const ancho = penta ? (m?.ancho ?? 0) * esp : compases * semis * semi;
+  const ancho = penta ? (m?.ancho ?? 0) * esp : compases * partes * pxParte;
   const altoLienzo = penta ? (medidas?.alto ?? 0) * esp : filas.length * FILA;
-  /** Dónde cae una semicorchea, contando lo de la izquierda (px) */
-  const xDe = (q: number) => izq + (penta && m ? xDeQ(m, q) * esp : (q - qIni) * semi);
-  const inicios = penta && m ? m.compases.map((c) => ({ c: c.c, x: c.x * esp })) : Array.from({ length: compases }, (_, k) => ({ c: cPrimero + k, x: k * semis * semi }));
+  /** Dónde cae una parte de la canción, contando lo de la izquierda (px) */
+  const xDe = (q: number) => izq + (penta && m ? xDeQ(m, q) * esp : (q - qIni) * pxParte);
+  const inicios = penta && m ? m.compases.map((c) => ({ c: c.c, x: c.x * esp })) : Array.from({ length: compases }, (_, k) => ({ c: cPrimero + k, x: k * partes * pxParte }));
 
   // ---- Oír lo escrito con el piano ----
   const sonando = useRef<{ ctx: AudioContext; piano: PianoCola | BateriaSintetica; timer: ReturnType<typeof setInterval> | null; raf: number } | null>(null);
@@ -441,6 +469,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
         else setSel(null);
       } else if (/^[1-5]$/.test(k)) ponerFigura(FIGURAS[Number(k) - 1].v);
       else if (k === ".") ponerPuntillo();
+      else if (k === "t" || k === "T") cambiarTres();
       else if (k === "Delete" || k === "Backspace") borrar();
       else if (k === "ArrowUp") subir(e.shiftKey ? 12 : 1);
       else if (k === "ArrowDown") subir(e.shiftKey ? -12 : -1);
@@ -496,7 +525,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     const dentro = n.q - inicioCompas(p, c);
     const tiempo = Math.floor(dentro / DIVISIONES) + 1;
     const resto = dentro % DIVISIONES;
-    const donde = resto ? `tiempo ${tiempo} y ${resto === 2 ? "medio" : resto === 1 ? "un cuarto" : "tres cuartos"}` : `tiempo ${tiempo}`;
+    const trozo: Record<number, string> = { 3: "un cuarto", 4: "un tercio", 6: "medio", 8: "dos tercios", 9: "tres cuartos" };
+    const donde = resto ? `tiempo ${tiempo} y ${trozo[resto] ?? "algo"}` : `tiempo ${tiempo}`;
     const cuantas = acordeDe(notas, i).length;
     if (esBateria) return `Compás ${c}, ${donde}: ${nombreGolpe(n.midi)}, ${figura(n.d)}${cuantas > 1 ? ` (con ${cuantas} golpes a la vez)` : ""}`;
     return `Compás ${c}, ${donde}: ${nombreDe(n.midi, t, notacion)}, ${figura(n.d)}${dosManos ? `, mano ${n.izq ? "izquierda" : "derecha"}` : ""}${cuantas > 1 ? ` (en un acorde de ${cuantas} notas)` : ""}`;
@@ -534,7 +564,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   return (
     <section
       className={`vp-notas vp-parti${dosManos ? " dos-manos" : ""}`}
-      style={{ "--color": color, "--fila": `${FILA}px`, "--semi": `${semi}px`, "--golpe": `${semi * DIVISIONES}px`, "--compas": `${semi * semis}px` } as CSSProperties}
+      style={{ "--color": color, "--fila": `${FILA}px`, "--semi": `${semi}px`, "--golpe": `${pxParte * DIVISIONES}px`, "--compas": `${pxParte * partes}px` } as CSSProperties}
       aria-label={`Partitura de ${nombre}`}
     >
       <header className="vp-notas-barra">
@@ -648,6 +678,25 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
             >
               <Figura v={4} puntillo />
             </button>
+            <button
+              type="button"
+              className={enTres ? "activo" : ""}
+              aria-pressed={enTres}
+              disabled={!conOtraRejilla}
+              onClick={cambiarTres}
+              aria-label="En tresillo (tecla T)"
+              title={
+                !elegida
+                  ? "Tresillo: elige una nota para pasar su tiempo a tres (tecla T)"
+                  : enTres
+                    ? "Quitar el tresillo: este tiempo, en corcheas y semicorcheas (tecla T)"
+                    : conOtraRejilla
+                      ? "Tresillo: este tiempo, en tres partes (tecla T)"
+                      : "En este tiempo hay cuatro notas y en un tresillo caben tres: borra una"
+              }
+            >
+              <SignoTresillo />
+            </button>
           </span>
           <span className="vp-parti-grupo" role="group" aria-label="La nota elegida">
             <button
@@ -668,10 +717,10 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
             >
               ▼
             </button>
-            <button type="button" disabled={!elegida} onClick={() => mover(-1)} aria-label="Antes: una semicorchea (Mayús + ←)" title="Antes: una semicorchea (Mayús + ←)">
+            <button type="button" disabled={!elegida} onClick={() => mover(-1)} aria-label={`Antes: ${unPaso} (Mayús + ←)`} title={`Antes: ${unPaso} (Mayús + ←)`}>
               ◀
             </button>
-            <button type="button" disabled={!elegida} onClick={() => mover(1)} aria-label="Después: una semicorchea (Mayús + →)" title="Después: una semicorchea (Mayús + →)">
+            <button type="button" disabled={!elegida} onClick={() => mover(1)} aria-label={`Después: ${unPaso} (Mayús + →)`} title={`Después: ${unPaso} (Mayús + →)`}>
               ▶
             </button>
             <button type="button" disabled={!elegida} onClick={borrar} title="Borrar la nota (Supr)">
@@ -767,13 +816,13 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
                     <span key={f} className={`vp-parti-fila${esNegra(f) ? " negra" : ""}`} style={{ top: k * FILA }} aria-hidden="true" />
                   ))}
                   {notas.map((n, i) => {
-                    const w = Math.max(3, n.d * semi - 2);
+                    const w = Math.max(3, n.d * pxParte - 2);
                     return (
                       <button
                         key={`${n.q}:${n.midi}:${n.izq ? "i" : "d"}`}
                         type="button"
                         className={`vp-parti-nota${n.izq ? " izq" : ""}${sel === i ? " elegida" : ""}`}
-                        style={{ left: (n.q - qIni) * semi + 1, top: (alto - n.midi) * FILA + 1, width: w }}
+                        style={{ left: (n.q - qIni) * pxParte + 1, top: (alto - n.midi) * FILA + 1, width: w }}
                         onClick={() => elegir(i)}
                         aria-label={textoNota(i)}
                         title={textoNota(i)}
@@ -796,7 +845,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
 
 /** La línea de la canción sobre los compases (solo esto se repinta mientras suena); la sigue con la vista */
 function Cabezal({ p, posicion, xDe, izq, alto }: { p: Partitura; posicion: Posicion; xDe: (q: number) => number; izq: number; alto: number }) {
-  const q = usePosicion(posicion, (s) => Math.round(qDeSegundo(p, s) * 4) / 4);
+  const q = usePosicion(posicion, (s) => Math.round(qDeSegundo(p, s)));
   const x = xDe(q);
   const yo = useRef<HTMLDivElement>(null);
   useEffect(() => {
