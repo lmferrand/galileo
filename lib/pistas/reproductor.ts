@@ -59,7 +59,7 @@ export class Reproductor {
   /** El trozo que se repite ha dado una vuelta (para el entrenador de velocidad) */
   alDarVuelta: () => void = () => undefined;
 
-  /** `conMusicos`: una canción de equipo, con una salida más para la pista de cada músico (lib/pistas/tipos: salidaDeMusico) */
+  /** `conMusicos`: con una salida más para cada voz (la pista de un músico de un equipo o una voz tuya con sus efectos; lib/pistas/tipos: salidaDeMusico) */
   constructor(private conMusicos = false) {}
 
   private preparar(): Promise<void> {

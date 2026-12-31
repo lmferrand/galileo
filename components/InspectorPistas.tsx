@@ -421,7 +421,7 @@ export default function InspectorPistas({ canal, general, onGeneral, nivelSalida
 
 // ——— La ventana de un efecto: su cara de aparato antiguo, su dibujo y sus perillas ———
 
-function VentanaEfecto({ id, canal, ajustes, tocando, onCerrar }: { id: Efecto; canal: CanalInspector; ajustes: AjustesCanal; tocando: boolean; onCerrar: () => void }) {
+export function VentanaEfecto({ id, canal, ajustes, tocando, onCerrar }: { id: Efecto; canal: CanalInspector; ajustes: AjustesCanal; tocando: boolean; onCerrar: () => void }) {
   usePasoAtras(true, 8, onCerrar);
   const e = EFECTOS.find((x) => x.id === id)!;
   const valores = ajustes[id] as unknown as Record<string, number> & { activo: boolean };

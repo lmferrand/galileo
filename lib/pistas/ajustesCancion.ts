@@ -37,6 +37,8 @@ export interface VozCancion {
   musico?: MusicoToma;
   /** Fuera de un equipo: el instrumento con que se creó («＋ Instrumento»), para su dibujo */
   instrumento?: InstrumentoPista;
+  /** Fuera de un equipo: el número de su canal de efectos (claveCanalVoz). Va con la voz aunque cambie de puesto */
+  canal?: number;
   /** Borrada siendo la única (vacía): no sale en la vista hasta que vuelva a tener tomas o se reuse */
   oculta?: boolean;
   /** De 0 a 1,5 (1 = como se grabó) */
@@ -44,6 +46,17 @@ export interface VozCancion {
   /** De −1 (izquierda) a 1 (derecha) */
   pan: number;
   silencio: boolean;
+}
+
+/** La clave de los efectos de una voz tuya entre los canales de la canción (MusicosMesa): «propia:voz:3» */
+export const claveCanalVoz = (canal: number) => `propia:voz:${canal}`;
+export const esCanalPropio = (clave: string) => clave.startsWith("propia:");
+
+/** Las voces, todas con su canal de efectos: a las que no lo tienen, el siguiente que no haya usado nadie (`claves`: los guardados) */
+export function conCanales(voces: VozCancion[], claves: string[]): VozCancion[] {
+  if (voces.every((v) => v.canal)) return voces;
+  let n = Math.max(0, ...voces.map((v) => v.canal ?? 0), ...claves.filter(esCanalPropio).map((k) => Number(k.split(":")[2]) || 0));
+  return voces.map((v) => (v.canal ? v : { ...v, canal: ++n }));
 }
 
 export const vozNueva = (i: number): VozCancion => ({ nombre: `Voz ${i + 1}`, volumen: 1, pan: 0, silencio: false });
@@ -142,6 +155,7 @@ function leerVoces(v: unknown, rec: unknown): { voces: VozCancion[]; vozRec: num
       silencio: o.silencio === true,
       ...(m ? { musico: m } : {}),
       ...(inst && !m ? { instrumento: inst } : {}),
+      ...(typeof o.canal === "number" && Number.isInteger(o.canal) && o.canal > 0 && o.canal < 1000 ? { canal: o.canal } : {}),
       ...(o.oculta === true ? { oculta: true } : {}),
     };
   });

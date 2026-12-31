@@ -187,6 +187,8 @@ export interface PistasMesa {
   volumenGeneral: (v: number) => void;
   /** En una canción de equipo: la pista de cada músico, con su propio canal (la Mesa las enseña con la tecla MÚSICOS) */
   musicos?: CanalDeMusico[];
+  /** Los canales por los que va una voz tuya con sus propios efectos (son de la canción, no del canal); null: los del canal */
+  deVoces?: ({ ajustes: AjustesCanal; onAjustes: (f: (c: AjustesCanal) => AjustesCanal) => void } | null)[];
   /** Se han movido REV o DELAY MASTER (ya guardados): también tocan los canales de los músicos */
   alMoverMaestros?: () => void;
   /**
@@ -550,7 +552,8 @@ export default function ConsolaMesa({
   const cinta = useRef<HTMLDivElement>(null);
   const ultimasPistas = useRef(pistas);
   const ajustes = cambiados ?? (hidratado ? leerAjustesMesa() : AJUSTES_INICIALES);
-  const ajustesPistas = pistasCambiadas ?? (hidratado ? leerAjustesPistas(n) : Array.from({ length: n }, () => AJUSTES_PISTA));
+  const guardadosPistas = pistasCambiadas ?? (hidratado ? leerAjustesPistas(n) : Array.from({ length: n }, () => AJUSTES_PISTA));
+  const ajustesPistas = guardadosPistas.map((c, i) => pistas?.deVoces?.[i]?.ajustes ?? c);
   const encendida = estado === "encendida";
   const conPistas = n > 0;
   // Los seis canales de la canción enseñan sus pistas (banco 0) o, en un equipo, las de sus músicos (de
@@ -620,7 +623,9 @@ export default function ConsolaMesa({
   const [verPiano, setVerPiano] = useState<0 | 1 | null>(null);
   const cerrarPiano = useCallback(() => setVerPiano(null), []);
   const cambiarPista = (i: number, f: (c: AjustesCanal) => AjustesCanal) => {
-    const lista = [...ajustesPistas];
+    const suya = pistas?.deVoces?.[i];
+    if (suya) return suya.onAjustes(f);
+    const lista = [...guardadosPistas];
     lista[i] = f(lista[i]);
     setAjustesPistas(lista);
     guardarAjustesPistas(lista);
@@ -2699,7 +2704,7 @@ export default function ConsolaMesa({
                     <span>
                       {n === 0 ? "Sin tomas" : n === 1 ? "1 toma" : `${n} tomas`}
                       {/* (la de un músico de un equipo tiene el suyo, con la tecla MÚSICOS) */}
-                      {(pistas.tomas.canales[i] ?? -1) >= PISTAS.length ? " · su canal, en MÚSICOS" : (pistas.tomas.canales[i] ?? -1) >= 0 ? ` · canal ${canalDePista(pistas.tomas.canales[i])}` : ""}
+                      {(pistas.tomas.canales[i] ?? -1) >= PISTAS.length ? (musicos ? " · su canal, en MÚSICOS" : "") : (pistas.tomas.canales[i] ?? -1) >= 0 ? ` · canal ${canalDePista(pistas.tomas.canales[i])}` : ""}
                       {i === pistas.tomas.vozRec ? " · REC graba aquí" : ""}
                     </span>
                   </button>
@@ -2721,9 +2726,9 @@ export default function ConsolaMesa({
               )}
               <p className="toma-ayuda">
                 Cada voz tiene sus tomas, sus carpetas y su «Lo mejor». Grabar en una voz no calla a las demás: suenan juntas, como un coro.
-                {pistas.tomas.canales.some((c) => c >= 0)
+                {pistas.tomas.canales.some((c) => c >= 0 && (musicos || c < PISTAS.length))
                   ? " Cada voz va por su canal de la Mesa (con su nombre escrito encima): ahí le pones su volumen, su lado y sus efectos (SELECT)."
-                  : " Su volumen y su lado se ponen en la vista de pistas, tocando su nombre."}
+                  : " Su volumen, su lado y sus efectos se ponen en la vista de pistas, tocando su nombre."}
               </p>
             </div>
           </div>

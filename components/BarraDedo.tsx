@@ -33,9 +33,17 @@ const DIBUJOS = {
   quitar: "M6 6l12 12M18 6 6 18",
   ritmo: "M8 20h8l-2-15h-4ZM12 14l5-7",
   piano: "M4 5h16v14H4ZM9 5v9M15 5v9M9 14v5M15 14v5",
+  efectos: "M6 4v5M6 13v7M12 4v9M12 17v3M18 4v2M18 10v10M3.8 11h4.4M9.8 15h4.4M15.8 8h4.4",
+  antes: "M9 5.5 4.5 10 9 14.5M4.5 10H15a4.5 4.5 0 0 1 0 9h-3",
 } as const;
 
 export type DibujoDedo = keyof typeof DIBUJOS;
+
+export const Dibujo = ({ d }: { d: DibujoDedo }) => (
+  <svg viewBox="0 0 24 24" aria-hidden="true" className={`d-${d}`}>
+    <path d={DIBUJOS[d]} />
+  </svg>
+);
 
 export interface AccionDedo {
   id: string;
@@ -78,9 +86,7 @@ export default function BarraDedo({ titulo, detalle, esAviso, acciones, abierta,
             {...(a.abre ? { "aria-expanded": abierta === a.id } : a.puesta === undefined ? {} : { "aria-pressed": a.puesta })}
             onClick={() => (a.abre ? onAbrir(abierta === a.id ? null : a.id) : onHacer(a.id))}
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true" className={`d-${a.dibujo}`}>
-              <path d={DIBUJOS[a.dibujo]} />
-            </svg>
+            <Dibujo d={a.dibujo} />
             <span>{a.nombre}</span>
           </button>
         ))}

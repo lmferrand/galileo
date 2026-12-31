@@ -122,6 +122,8 @@ export async function mezclarCancion(
   volumen: VolumenFinal = leerVolumenFinal(),
   /** Los canales de los músicos, detrás de los de las pistas (sus volúmenes van en `ganancias`, en el mismo orden) */
   musicos: AjustesCanal[] = [],
+  /** Los efectos de las voces que van por el canal de una pista libre, en vez de los de la pista (en el orden de PISTAS) */
+  deVoces: (AjustesCanal | null)[] = [],
 ): Promise<Archivo> {
   const pistas = await leerPistasDeCancion(cancion);
   if (!pistas) throw new Error("No se han podido leer las pistas de la canción.");
@@ -144,7 +146,7 @@ export async function mezclarCancion(
     sonidos[PISTAS.length + i] = blob ? await leerWav(blob) : null;
   }
   const mesaGuardada = leerAjustesMesa();
-  const ajustes = [...leerAjustesPistas(PISTAS.length), ...musicos].map((a) => paraPista(conMaestros(a, mesaGuardada.maestros)));
+  const ajustes = [...leerAjustesPistas(PISTAS.length).map((a, i) => deVoces[i] ?? a), ...musicos].map((a) => paraPista(conMaestros(a, mesaGuardada.maestros)));
   const canalDe = (v: number) => {
     const c = canalesVoces?.[v] ?? -1;
     return c >= 0 && c < ajustes.length ? c : -1;

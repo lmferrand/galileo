@@ -10337,3 +10337,401 @@ body:has(.reacciones-barra) .app-pistas {
     width: 36px;
   }
 }
+
+/* ---- Efectos fáciles (v239): el botón de cada pista y su panel, en el pie ---- */
+.vp-ms.fx {
+  display: inline-grid;
+  place-items: center;
+}
+.vp-ms.fx svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.vp-ms.fx span {
+  display: none;
+}
+/* (con efectos puestos, su luz; con el panel abierto, la tecla pulsada) */
+.vp-ms.fx.lleva {
+  color: var(--vp-ambar);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 181, 74, 0.55),
+    0 0 7px rgba(255, 171, 58, 0.35);
+}
+.vp-ms.fx[aria-expanded="true"] {
+  background: linear-gradient(#e1c07a, #b48a42);
+  color: #21170c;
+}
+.vp-fx {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  color: var(--texto);
+}
+.vp-fx-cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.vp-fx-cabeza h3 {
+  flex: 1 1 140px;
+  min-width: 0;
+  margin: 0;
+  font: 800 16px/1.25 var(--f-ui);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vp-fx-cabeza h3 span {
+  margin-left: 4px;
+  padding-left: 9px;
+  border-left: 3px solid var(--color);
+  color: var(--texto-2);
+}
+.vp-fx-boton,
+.vp-fx-listo {
+  min-height: 40px;
+  border-radius: 10px;
+  border: 1px solid #0b0705;
+  background: linear-gradient(#43352a, #2c2119);
+  box-shadow: inset 0 1px 0 rgba(255, 236, 205, 0.14);
+  color: var(--texto);
+  font: 700 13.5px/1.1 var(--f-ui);
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.vp-fx-boton {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 13px 0 10px;
+}
+.vp-fx-boton svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.vp-fx-boton svg.d-escuchar,
+.vp-fx-boton svg.d-parar {
+  fill: currentColor;
+}
+.vp-fx-boton:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.vp-fx-boton[aria-pressed="true"] {
+  background: linear-gradient(#f1cd63, #cf9f2c);
+  color: #2a1d05;
+}
+.vp-fx-listo {
+  padding: 0 20px;
+  background: linear-gradient(#e1c07a, #b48a42);
+  color: #21170c;
+}
+.vp-fx-fondo {
+  padding: 0 14px;
+}
+.vp-fx button:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 2px;
+}
+.vp-fx button:not(:disabled):active {
+  transform: translateY(1px);
+}
+.vp-fx-cuerpo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 10px 22px;
+}
+/* Los sonidos: teclas con su luz, como las de un aparato; se enciende la del que suena */
+.vp-fx-sonidos {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.vp-fx-sonidos button {
+  position: relative;
+  min-height: 52px;
+  padding: 12px 4px 4px;
+  border-radius: 10px;
+  border: 1px solid #0b0705;
+  background: linear-gradient(#43352a, #2c2119);
+  box-shadow: inset 0 1px 0 rgba(255, 236, 205, 0.14);
+  color: var(--texto);
+  font: 700 14px/1.1 var(--f-ui);
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.vp-fx-sonidos button::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 20px;
+  height: 4px;
+  margin-left: -10px;
+  border-radius: 2px;
+  background: #140d08;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.6);
+}
+.vp-fx-sonidos button[aria-pressed="true"] {
+  background: linear-gradient(#2c2119, #3a2d23);
+  border-color: rgba(255, 181, 74, 0.6);
+  color: var(--laton-claro);
+}
+.vp-fx-sonidos button[aria-pressed="true"]::before {
+  background: #ffc266;
+  box-shadow: 0 0 9px 1px rgba(255, 171, 58, 0.75);
+}
+.vp-fx-barras {
+  display: grid;
+  padding: 2px 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.24);
+}
+.vp-fx .vp-ancha {
+  grid-template-columns: 6.2em minmax(0, 1fr) 4.2em;
+}
+/* A fondo: los aparatos, cada uno con su luz (encender) y su nombre (abrirlo) */
+.vp-fx-aparatos {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+@media (min-width: 1300px) {
+  .vp-fx-aparatos {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+.vp-fx-aparato {
+  display: flex;
+  min-height: 54px;
+  border-radius: 10px;
+  border: 1px solid #0b0705;
+  background: linear-gradient(#2a1f17, #1d1510);
+  overflow: hidden;
+}
+.vp-fx-luz {
+  flex: none;
+  width: 54px;
+  border: 0;
+  border-right: 1px solid #0b0705;
+  background: radial-gradient(circle, #4a2a17 0 7px, #140d08 7.5px 9px, transparent 9.5px);
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.vp-fx-aparato.on .vp-fx-luz {
+  background: radial-gradient(circle, #ffe0a0 0 3px, #ffab3a 7px, #140d08 7.5px 9px, rgba(255, 150, 40, 0.22) 9.5px, transparent 20px);
+}
+.vp-fx-abre {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  padding: 6px 12px;
+  border: 0;
+  background: none;
+  color: var(--texto-2);
+  font: 600 12.5px/1.2 var(--f-ui);
+  text-align: left;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.vp-fx-abre b {
+  font-size: 14.5px;
+  color: var(--texto);
+}
+.vp-fx-abre span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vp-fx-luz:focus-visible,
+.vp-fx-abre:focus-visible {
+  outline-offset: -3px;
+}
+/* Con ratón: el botón va arriba a la derecha de su fila, junto al nombre (M, S, el candado y el volumen, como estaban) */
+@media (pointer: fine) {
+  .vp-cab .vp-ms.fx {
+    position: absolute;
+    right: 8px;
+    top: calc(50% - 20px);
+  }
+  .vp-cab:not(.vp-cab-letra) .vp-cab-nombre {
+    padding-right: 26px;
+  }
+  /* (las voces, en dos líneas como las pistas: así cabe su nombre) */
+  .vp-cab-voz {
+    grid-template-columns: 14px 28px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+  .vp-cab-voz .vp-cab-num,
+  .vp-cab-voz .vp-cab-icono {
+    grid-row: 1 / 3;
+  }
+  .vp-cab-voz .vp-cab-botones {
+    grid-column: 3;
+  }
+  .vp-cab-voz .vp-cab-boton {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .vp-cab-voz .vp-cab-boton small {
+    flex: none;
+  }
+}
+@media (max-width: 760px) {
+  .vp-fx-cuerpo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (pointer: coarse) {
+  .vp {
+    --vp-nombres: 242px;
+  }
+  .vp-cab:not(.vp-cab-letra) {
+    grid-template-columns: 42px 42px minmax(0, 1fr) 58px 36px;
+  }
+  .vp-cab .vp-ms.candado {
+    grid-area: 1 / 5;
+  }
+  .vp-cab .vp-ms.fx {
+    grid-area: 1 / 4;
+    height: 32px;
+    font-size: 12.5px;
+    letter-spacing: 0;
+  }
+  .vp-cab .vp-ms.fx svg {
+    display: none;
+  }
+  .vp-cab .vp-ms.fx span {
+    display: block;
+  }
+  .vp-cab .vp-cab-vol {
+    grid-area: 2 / 3 / 3 / 6;
+  }
+  .vp-fx-boton,
+  .vp-fx-listo {
+    min-height: 46px;
+    font-size: 14.5px;
+  }
+  /* Los aparatos: ruedas, luces y puntos del ecualizador del tamaño de un dedo */
+  .vp-perilla-cuerpo {
+    width: 58px;
+    height: 58px;
+  }
+  .vp-perilla.grande .vp-perilla-cuerpo {
+    width: 84px;
+    height: 84px;
+  }
+  .vp-plugin-luz,
+  .vp-plugin-cerrar {
+    position: relative;
+  }
+  .vp-plugin-luz::after,
+  .vp-plugin-cerrar::after {
+    content: "";
+    position: absolute;
+    inset: -12px;
+  }
+  .vp-plugin-tipos button {
+    min-height: 44px;
+    padding: 0 18px;
+    font-size: 14px;
+  }
+  .vp-eq-grande .punto {
+    r: 17px;
+  }
+}
+@media (max-width: 600px) and (pointer: coarse) {
+  .vp {
+    --vp-nombres: 132px;
+  }
+  .vp-cab:not(.vp-cab-letra) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  /* (sin sitio para los dos: el candado, solo si está puesto; ponerlo, tocando el nombre) */
+  .vp-cab .vp-ms.fx {
+    grid-area: 2 / 3;
+    height: 36px;
+  }
+  .vp-cab .vp-ms.fx svg {
+    display: block;
+    width: 18px;
+    height: 18px;
+  }
+  .vp-cab .vp-ms.fx span,
+  .vp-cab .vp-ms.candado[aria-pressed="false"],
+  .vp-cab .vp-ms.candado[aria-pressed="true"] + .vp-ms.fx {
+    display: none;
+  }
+  .vp-cab .vp-ms.candado {
+    grid-area: 2 / 3;
+  }
+  .vp-fx {
+    gap: 8px;
+  }
+  .vp-fx-cabeza {
+    display: grid;
+    grid-template-columns: repeat(3, auto) minmax(0, 1fr);
+    gap: 6px;
+  }
+  .vp-fx-cabeza h3 {
+    grid-column: 1 / 3;
+  }
+  .vp-fx-cabeza .vp-fx-fondo {
+    grid-column: 3 / -1;
+    justify-self: end;
+    padding: 0 12px;
+  }
+  .vp-fx-boton {
+    padding: 0 10px 0 7px;
+    font-size: 13px;
+  }
+  .vp-fx-listo {
+    padding: 0 8px;
+  }
+  .vp-fx-sonidos button {
+    min-height: 48px;
+    font-size: 13px;
+  }
+  .vp-fx-aparatos {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .vp-fx-luz {
+    width: 46px;
+  }
+  .vp-fx-abre {
+    padding: 6px 8px;
+  }
+  .vp-fx-barras {
+    padding: 0 10px;
+  }
+  .vp-pie:has(.vp-fx) {
+    max-height: 64vh;
+  }
+}
+@media (max-height: 500px) and (pointer: coarse) {
+  .vp-cab .vp-ms.fx {
+    height: 26px;
+  }
+  .vp-fx {
+    gap: 6px;
+  }
+  .vp-fx-boton,
+  .vp-fx-listo,
+  .vp-fx-sonidos button {
+    min-height: 42px;
+  }
+}

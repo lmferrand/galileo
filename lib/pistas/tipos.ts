@@ -20,7 +20,8 @@ export const PISTA_DE_CANAL = [0, 3, 2, 1, 4, 5];
 export const canalDePista = (i: number) => 3 + PISTA_DE_CANAL.indexOf(i);
 /**
  * En una canción de equipo, la pista de cada músico (una voz con dueño: lib/pistas/musicos) tiene su
- * propia salida en el reproductor, detrás de las seis de la canción, con su canal de la Mesa: la de la voz `v`
+ * propia salida en el reproductor, detrás de las seis de la canción, con su canal de la Mesa: la de la voz `v`.
+ * En una canción tuya, la usan las voces a las que no les queda un canal libre: así cada una lleva sus efectos
  */
 export const salidaDeMusico = (v: number) => PISTAS.length + v;
 

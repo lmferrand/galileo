@@ -16,7 +16,7 @@
 // «Afinar la voz» (lib/pistas/afinarVoz) y el afinador nota a nota (EditorNotas) afinan la misma toma, en
 // su sitio; la voz que grabaste se guarda aparte y «Como estaba» vuelve a ella.
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type ReactNode } from "react";
 import {
   canalDePista,
   formatoTiempo,
@@ -46,7 +46,7 @@ import { INSTRUMENTOS_PISTA } from "@/lib/pistas/musicos";
 import { colorDe, iniciales } from "@/lib/proyectos/sala";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { paraDedo, useTactil } from "@/lib/tactil";
-import BarraDedo, { BarraAncha, type AccionDedo, type DibujoDedo } from "./BarraDedo";
+import BarraDedo, { BarraAncha, Dibujo, type AccionDedo, type DibujoDedo } from "./BarraDedo";
 import { conMomentos, finDe, lineaEn, type LineaLetra } from "@/lib/pistas/letra";
 import { usePasoAtras } from "@/lib/atras";
 import type { AjustesPiano } from "@/lib/piano/ajustes";
@@ -60,6 +60,7 @@ import { esCopiaAlRitmo, puntosRejilla, REJILLAS, type Rejilla } from "@/lib/pis
 import { leerPreferencias } from "@/lib/preferencias";
 import type { Notacion } from "@/lib/notas";
 import { IconoMarca } from "./TransporteMesa";
+import EfectosFaciles from "./EfectosFaciles";
 import InspectorPistas, { type CanalInspector } from "./InspectorPistas";
 import EditorNotas, { type DatosNotas } from "./EditorNotas";
 import EditorTeclas, { type DatosTeclas } from "./EditorTeclas";
@@ -70,6 +71,7 @@ import type { ConCuerdas, Cuerdas } from "@/lib/pistas/cuerdas";
 import type { LectorTrozos } from "@/lib/pistas/oirPartitura";
 import { instrumentoDe, type FuentePartitura, type InstrumentoPartitura, type Partitura } from "@/lib/pistas/partitura";
 import { EVENTO_AJUSTES, leerAjustesMesa, leerAjustesPistas, type AjustesCanal } from "@/lib/mesa/ajustes";
+import { llevaEfectos, type Familia } from "@/lib/mesa/faciles";
 import { atajosDeFabrica, choques, guardarAtajos, leerAtajos, MENU_HERRAMIENTAS, ORDENES, ordenDe, RESERVADAS, teclasDe, textoTeclas, type IdOrden, type MapaAtajos } from "@/lib/pistas/atajos";
 import { guardarArchivo } from "@/lib/pistas/exportar";
 import { OPCIONES_VOLUMEN, ponerVolumenFinal, useVolumenFinal, type VolumenFinal } from "@/lib/pistas/volumenFinal";
@@ -267,6 +269,13 @@ export interface MezclaVista {
   niveles: () => { pistas: number[]; general: number; izq: number; der: number } | null;
   reducciones: () => number[];
   espectro: (i: number) => AnalyserNode | null;
+  /** En una canción tuya: los efectos de la voz `v`, que son suyos (null: aún los del canal por el que va), y su solo; null: no es tuya */
+  deVoz: (v: number) => {
+    efectos: AjustesCanal | null;
+    onEfectos: (f: (a: AjustesCanal) => AjustesCanal) => void;
+    solo: boolean;
+    onSolo: () => void;
+  } | null;
   /** En un equipo: el canal propio de la pista de un músico (la voz `v`), con su volumen (multiplicador) dentro; null: no es de nadie */
   deMusico: (v: number) => {
     ajustes: AjustesCanal;
@@ -1610,26 +1619,32 @@ export default function VistaPistas({
     const v = selInsp.k === "voz" ? selInsp.v : -1;
     /** La pista de un músico de un equipo: su canal es suyo (no el de una pista libre de la canción) */
     const mu = v >= 0 ? mezcla.deMusico(v) : null;
+    /** Una voz tuya: sus efectos son suyos, vaya por el canal de una pista libre o por uno propio */
+    const vz = v >= 0 && !mu ? mezcla.deVoz(v) : null;
+    /** El canal de la canción por el que va (sus mandos son los de la Mesa) */
+    const cp = ci >= 0 && ci < PISTAS.length ? ci : -1;
     const nombreCanal = selInsp.k === "pista" ? (pistas.find((p) => p.id === selInsp.id)?.nombre ?? "") : nombreVoz(v);
     canalInsp = {
       nombre: nombreCanal,
       color: selInsp.k === "pista" ? COLOR_TIPO[tipoDePista(selInsp.id, nombreCanal)] : colorVoz(v),
-      ajustes: mu ? mu.ajustes : ci >= 0 ? (canales[ci] ?? null) : null,
+      ajustes: mu ? mu.ajustes : (vz?.efectos ?? canales[cp] ?? null),
       onAjustes: (f) => {
         if (mu) return mu.onAjustes(f);
+        if (vz) return vz.onEfectos(f);
         if (ci < 0 || !canales[ci]) return;
         const a = f(canales[ci]);
         setCanales((cs) => cs.map((x, j) => (j === ci ? a : x)));
         mezcla.onAjustes(ci, a);
       },
-      volumen: mu ? mu.ajustes.volumen : ci >= 0 ? (mezcla.volumen[ci] ?? 1) ** 2 : (voces[v]?.volumen ?? 1),
-      onVolumen: (x) => (mu ? mu.onAjustes((a) => ({ ...a, volumen: x })) : ci >= 0 ? mezcla.onVolumen(ci, Math.sqrt(x)) : onVoz(v, { volumen: Math.min(1.5, x) })),
-      silencio: mu ? mu.silencio : ci >= 0 ? !!mezcla.silencio[ci] : !!voces[v]?.silencio,
-      onSilencio: () => (mu ? mu.onSilencio() : ci >= 0 ? mezcla.onSilencio(ci) : onVoz(v, { silencio: !voces[v]?.silencio })),
-      solo: mu ? mu.solo : ci >= 0 ? !!mezcla.solo[ci] : false,
+      volumen: mu ? mu.ajustes.volumen : cp >= 0 ? (mezcla.volumen[cp] ?? 1) ** 2 : (voces[v]?.volumen ?? 1),
+      onVolumen: (x) => (mu ? mu.onAjustes((a) => ({ ...a, volumen: x })) : cp >= 0 ? mezcla.onVolumen(cp, Math.sqrt(x)) : onVoz(v, { volumen: Math.min(1.5, x) })),
+      silencio: mu ? mu.silencio : cp >= 0 ? !!mezcla.silencio[cp] : !!voces[v]?.silencio,
+      onSilencio: () => (mu ? mu.onSilencio() : cp >= 0 ? mezcla.onSilencio(cp) : onVoz(v, { silencio: !voces[v]?.silencio })),
+      solo: mu ? mu.solo : vz ? vz.solo : cp >= 0 ? !!mezcla.solo[cp] : false,
       onSolo: () => {
         if (mu) mu.onSolo();
-        else if (ci >= 0) mezcla.onSolo(ci);
+        else if (vz) vz.onSolo();
+        else if (cp >= 0) mezcla.onSolo(cp);
         else setNota("Esta voz no tiene canal propio: su solo no se puede poner aquí.");
       },
       nivel: () => (ci >= 0 ? (mezcla.niveles()?.pistas[ci] ?? 0) : 0),
@@ -1639,6 +1654,43 @@ export default function VistaPistas({
     };
   }
   const elegirCanal = (x: SelCanal) => setSelCanal(x);
+  // ——— Los efectos fáciles de la pista elegida (EfectosFaciles), en el pie ———
+  const [verFx, setVerFx] = useState(false);
+  /** Los ajustes del canal de una pista o de una voz (null: no tiene canal propio) */
+  const ajustesDe = (x: SelCanal): AjustesCanal | null =>
+    x.k === "pista" ? (canales[PISTAS.findIndex((p) => p.id === x.id)] ?? null) : (mezcla.deMusico(x.v)?.ajustes ?? mezcla.deVoz(x.v)?.efectos ?? canales[canalesVoces[x.v] ?? -1] ?? null);
+  const abrirFx = (x: SelCanal) => {
+    if (verFx && !abajo && esSel(x)) return setVerFx(false);
+    if (x.k === "pista") elegirPista(x.id);
+    else elegirVoz(x.v);
+    elegirCanal(x);
+    setAbajo(null);
+    setVerFx(true);
+  };
+  const cerrarFx = useCallback(() => setVerFx(false), []);
+  /** Qué clase de pista es, para sus sonidos ya hechos */
+  const familiaFx: Familia = (() => {
+    if (!selInsp) return "resto";
+    const t = selInsp.k === "pista" ? tipoDePista(selInsp.id, canalInsp?.nombre ?? "") : iconoDeVoz(voces[selInsp.v], tomas.some((x) => vozDe(x) === selInsp.v && !!ondas[claveOnda(x)]?.notas));
+    return t === "cinta" ? "resto" : t;
+  })();
+  /** El botón «Efectos» de cada fila: encendido si la pista lleva alguno */
+  const botonFx = (x: SelCanal, nombre: string) => {
+    const lleva = llevaEfectos(ajustesDe(x));
+    return (
+      <button
+        type="button"
+        className={`vp-ms fx${lleva ? " lleva" : ""}`}
+        aria-expanded={verFx && !abajo && esSel(x)}
+        onClick={() => abrirFx(x)}
+        aria-label={`Efectos de ${nombre}${lleva ? " (lleva puestos)" : ""}`}
+        title="Efectos: sonidos ya hechos, reverb, eco…"
+      >
+        <Dibujo d="efectos" />
+        <span>Efectos</span>
+      </button>
+    );
+  };
   const piezaSel = pieza && tomaSel && !elegida?.carpeta && pieza.id === tomaSel.id && piezasDe(tomaSel).some((x) => x.ini === pieza.ini && x.fin === pieza.fin) ? pieza : null;
   /** La elegida se puede editar (no una carpeta entera ni «Lo mejor», que se hace con trozos de las demás) */
   const editable = !!tomaSel && !elegida?.carpeta && !tomaSel.trozos;
@@ -4216,6 +4268,7 @@ export default function VistaPistas({
       return [
         { id: "m", texto: p.silencio ? "Volver a oírla" : "Callarla", hacer: p.onSilencio },
         { id: "s", texto: p.solo ? "Quitar el solo" : "Solo (callar las demás)", hacer: p.onSolo },
+        { id: "fx", texto: "Efectos…", hacer: () => abrirFx({ k: "pista", id }) },
         opcionCandado,
         {
           id: "borrar",
@@ -4233,6 +4286,7 @@ export default function VistaPistas({
     return [
       ...(mia && vozRec !== n ? [{ id: "rec", texto: "● Grabar aquí", hacer: () => onVozRec(n) }] : []),
       { id: "m", texto: voces[n]?.silencio ? "Volver a oírla" : "Callarla", hacer: () => onVoz(n, { silencio: !voces[n]?.silencio }) },
+      { id: "fx", texto: "Efectos…", hacer: () => abrirFx({ k: "voz", v: n }) },
       opcionCandado,
       ...(mia
         ? [
@@ -4979,6 +5033,7 @@ export default function VistaPistas({
           ...(piezaSel ? [boton("ritmo", "ritmo", "Al ritmo", abre)] : []),
           ...(editable ? [boton("volumen", "volumen", "Volumen", abre), boton("fundidos", "fundidos", "Fundidos", abre)] : []),
           ...(piano ? [boton("notas", "afinar", "Notas", quieto), boton("piano", "piano", "Piano", quieto)] : [boton("afinar", "afinar", "Afinar", abre)]),
+          boton("efectos", "efectos", "Efectos"),
           partitura,
           duplica,
           ...pega,
@@ -4998,6 +5053,7 @@ export default function VistaPistas({
         acciones: [
           ...(!vozMia || vozMia(vozSel) ? [boton("grabar", "grabar", vozRec === vozSel ? "Graba aquí" : "Grabar aquí", { puesta: vozRec === vozSel })] : []),
           boton("callar", "callar", voz.silencio ? "Callada" : "Callar", { puesta: voz.silencio }),
+          boton("efectos", "efectos", "Efectos"),
           boton("volumen", "volumen", "Volumen", abre),
           boton("lado", "lado", "Lado", abre),
           boton("nombre", "nombre", "Nombre", abre),
@@ -5016,6 +5072,7 @@ export default function VistaPistas({
         acciones: [
           boton("callar", "callar", pistaSel.silencio ? "Callada" : "Callar", { puesta: pistaSel.silencio }),
           boton("solo", "solo", "Solo", { puesta: pistaSel.solo }),
+          boton("efectos", "efectos", "Efectos"),
           boton("volumen", "volumen", "Volumen", abre),
           ...(clipDePista ? [partitura] : []),
           candado,
@@ -5050,6 +5107,12 @@ export default function VistaPistas({
       elegirHerramienta("cortar");
       setNota("Toca justo donde quieras cortar. Al acabar, pulsa «Listo».");
       return;
+    }
+    // (los de su pista: una toma suena con los de su voz)
+    if (id === "efectos") {
+      if (dedoEn === "toma" && tomaSel) return abrirFx({ k: "voz", v: vozDe(tomaSel) });
+      if (vozSel !== null) return abrirFx({ k: "voz", v: vozSel });
+      return pistaSel ? abrirFx({ k: "pista", id: pistaSel.id }) : undefined;
     }
     if (id === "bordes") return partirEnRango();
     if (id === "duplicar") return duplicar();
@@ -5789,6 +5852,7 @@ export default function VistaPistas({
                       S
                     </button>
                     {botonCandado(`p:${PISTAS.findIndex((x) => x.id === p.id)}`)}
+                    {botonFx({ k: "pista", id: p.id }, p.nombre)}
                     <input
                       type="range"
                       className="vp-cab-vol"
@@ -5863,6 +5927,7 @@ export default function VistaPistas({
                       R
                     </button>
                     {botonCandado(`v:${f.voz}`)}
+                    {botonFx({ k: "voz", v: f.voz }, nombreVoz(f.voz))}
                     {tactil && (
                       <input
                         type="range"
@@ -6274,7 +6339,17 @@ export default function VistaPistas({
 
       <footer className="vp-pie" aria-live="polite">
         {verAuto && pieAuto()}
-        {lodelDedo ? (
+        {verFx && !abajo && selInsp && canalInsp ? (
+          <EfectosFaciles
+            key={selInsp.k === "pista" ? `p:${selInsp.id}` : `v:${selInsp.v}`}
+            canal={canalInsp}
+            familia={familiaFx}
+            bpm={pulso?.bpm ?? null}
+            tocando={tocando}
+            onTocar={onAlternar}
+            onCerrar={cerrarFx}
+          />
+        ) : lodelDedo ? (
           <BarraDedo
             titulo={lodelDedo.titulo}
             detalle={(aviso ?? nota) ? dedo(aviso ?? nota ?? "") : lodelDedo.detalle}
@@ -6637,6 +6712,8 @@ export default function VistaPistas({
             <p className="vp-ayuda">
               {mezcla.deMusico(vozSel)
                 ? "En la Mesa tiene su propio canal (tecla MÚSICOS): ahí están su fader, su PAN y sus efectos (COMP, REV, DELAY…). "
+                : (canalesVoces[vozSel] ?? -1) >= PISTAS.length
+                ? "Sus efectos se ponen aquí, con «Efectos», y son solo suyos. "
                 : (canalesVoces[vozSel] ?? -1) >= 0
                 ? `En la Mesa va por el canal ${canalDePista(canalesVoces[vozSel])}, con su nombre escrito encima: ahí tiene su fader, su PAN y sus efectos (COMP, REV, DELAY…). `
                 : "En la Mesa va junto a las demás tomas (no quedan canales libres). "}
@@ -6666,7 +6743,7 @@ export default function VistaPistas({
                 </button>
               </div>
             )}
-            {aviso ? <p className="vp-aviso">{dedo(aviso)}</p> : <p className="vp-ayuda">Su volumen, M y S están en su fila; sus efectos, en el inspector.</p>}
+            {aviso ? <p className="vp-aviso">{dedo(aviso)}</p> : <p className="vp-ayuda">Su volumen, M y S están en su fila; sus efectos, en «Efectos».</p>}
           </>
         ) : (
           <>
