@@ -76,6 +76,7 @@ function errorDeGradio(texto: string, titulo = ""): ErrorNube {
     recordarSinCupo(texto);
     return new ErrorNube("cupo", "Se han acabado tus minutos gratis de hoy en la gráfica.");
   }
+  if (/invalid file type/i.test(texto)) return new ErrorNube("error", "ese archivo no parece una canción que se pueda leer");
   return new ErrorNube("error", texto || titulo || "La gráfica ha fallado.");
 }
 

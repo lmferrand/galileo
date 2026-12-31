@@ -16,6 +16,7 @@ import { ErrorNube, nubeDisponible, separarEnLaNube, type FaseNube } from "@/lib
 import { borrarCancion, espacio, listarCanciones, pedirPersistencia } from "@/lib/pistas/almacen";
 import { contenidoZip, esPaquete, importarSeparada, type CancionEnZip } from "@/lib/pistas/importar";
 import { nombreBonito, olvidarAviso, olvidarTerminada, pararSeparacion, separacionCortada, separarCanciones, suscribirSeparacion, type EstadoSeparacion, type Trabajo } from "@/lib/pistas/separar";
+import { conSuExtension } from "@/lib/pistas/tipoDeAudio";
 import { esMovil as esAparatoMovil } from "@/lib/pistas/aparato";
 import { formatoMB, formatoTiempo, PISTAS, type Cancion } from "@/lib/pistas/tipos";
 import { mantenerPantalla, type BloqueoPantalla } from "@/lib/pantalla";
@@ -256,7 +257,9 @@ export default function Pistas() {
       tienes.add(nombre);
       return true;
     };
-    const aSeparar = archivos.filter((a) => nuevo(nombreBonito(a.name)));
+    // (cada una con la extensión que le toca por dentro: «Canción.mp3.mpga» la rechazaban la gráfica y el PC)
+    const musica = await Promise.all(archivos.map(conSuExtension));
+    const aSeparar = musica.filter((a) => nuevo(nombreBonito(a.name)));
     // Las que ya vienen separadas sí entran aunque ya la tengas: sustituyen a la vieja
     // (así se cambian por una separación mejor). Solo no se repiten dentro de lo elegido.
     const enEsta = new Set<string>();
@@ -264,7 +267,7 @@ export default function Pistas() {
     // Antes de separar, dónde: aquí o en el estudio (más calidad). O sin separar: tal cual o son tus
     // pistas. Si ya la tenías separada, no se vuelve a separar, pero sí se puede subir tal cual (una
     // base para cantar encima que ya estaba en tu lista separada).
-    setParaJuntar(archivos.length ? archivos : null);
+    setParaJuntar(musica.length ? musica : null);
     setJuntando(false);
     if (aSeparar.length) setConNube(nubeDisponible());
     if (archivos.length) {
