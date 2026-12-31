@@ -46,6 +46,7 @@ import { INSTRUMENTOS_PISTA } from "@/lib/pistas/musicos";
 import { colorDe, iniciales } from "@/lib/proyectos/sala";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
 import { paraDedo, useTactil } from "@/lib/tactil";
+import BarraDedo, { BarraAncha, type AccionDedo, type DibujoDedo } from "./BarraDedo";
 import { conMomentos, finDe, lineaEn, type LineaLetra } from "@/lib/pistas/letra";
 import { usePasoAtras } from "@/lib/atras";
 import type { AjustesPiano } from "@/lib/piano/ajustes";
@@ -876,6 +877,7 @@ const HERRAMIENTAS: { h: Herramienta; orden: IdOrden | null; icono: string; nomb
   { h: "estirar", orden: "herrEstirar", icono: "⇔", nombre: "Estirar", ayuda: "Arrastra un trozo de pista o una toma suelta para que dure más o menos: el sonido se estira de verdad" },
   { h: "mejor", orden: null, icono: "★", nombre: "Lo mejor", ayuda: "En una carpeta abierta, pasa el dedo por los trozos buenos de cada toma" },
 ];
+const enDb = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1).replace(".", ",")} dB`;
 /** La ayuda del ratón: gesto y lo que hace (con la mano ✋) */
 const AYUDA_RATON: [string, string][] = [
   ["Clic en un trozo o una toma", "Elegirlo. Con Mayús, añadirlo o quitarlo de lo elegido."],
@@ -1042,6 +1044,8 @@ export default function VistaPistas({
   // Con el dedo, las ayudas sin teclas ni ratón (ver paraDedo)
   const tactil = useTactil();
   const dedo = (texto: string) => (tactil ? paraDedo(texto) : texto);
+  /** El ajuste abierto en la barra de botones del dedo (de lo elegido entonces: al elegir otra cosa, se cierra) */
+  const [panelDedo, setPanelDedo] = useState<{ con: string; id: string | null } | null>(null);
 
   // ---- El candado: en una fila con candado no cambia nada (ni sus trozos, ni sus tomas, ni su automatización) ----
   // (con el equipo terminado, todas: las pistas, las voces y lo que tenga automatización)
@@ -1177,8 +1181,8 @@ export default function VistaPistas({
     const lienzo = carriles.current;
     if (!el || !lienzo) return;
     const medir = () => {
-      // (el alto de siempre de una fila: el de los estilos, .vp y su «max-width: 600px» en pistas.css)
-      const base = window.matchMedia("(max-width: 600px)").matches ? 52 : 56;
+      // (el alto de siempre de una fila: --vp-fila-base, en pistas.css; con el dedo, más alta)
+      const base = parseFloat(getComputedStyle(el).getPropertyValue("--vp-fila-base")) || 56;
       const filas = [...lienzo.querySelectorAll<HTMLElement>(".vp-carril[data-fila]")];
       if (!filas.length || !el.clientHeight) return;
       const ahora = filas[0].offsetHeight;
@@ -1457,6 +1461,7 @@ export default function VistaPistas({
     setAviso(null);
     setNota(null);
     setConfirmar(null);
+    if (tactil) setSel([]);
     setPistaElegida(null);
     setVozElegida({ v, con: null });
   };
@@ -1468,6 +1473,7 @@ export default function VistaPistas({
     setAviso(null);
     setNota(null);
     setConfirmar(null);
+    if (tactil) setSel([]);
     setVozElegida(null);
     setPistaElegida({ id, con: null });
   };
@@ -1687,6 +1693,12 @@ export default function VistaPistas({
     setAfinar(null);
     setAbajo({ fila, clave, pestana: "cortar" });
   };
+  /** Tu voz tal como la grabaste, sin afinar */
+  const comoGrabada = (t: TomaCancion) =>
+    void onAfinarNotas(t.id, `como:${horaDeAhora()}`, null).then((m) => {
+      if (m) setAviso(m);
+      else setNota(`«${t.nombre}» suena como la grabaste.`);
+    });
   const abrirAfinar = (t: TomaCancion) => {
     setAviso(null);
     setNota(null);
@@ -2415,39 +2427,45 @@ export default function VistaPistas({
       const ids = new Set(cs.map((c) => c.id));
       const poner = (f: (c: ClipPista) => ClipPista, nota: string) =>
         void onCambiar({ clips: clips.map((c) => (ids.has(c.id) ? f(c) : c)) }).then((m) => (m ? setAviso(m) : setNota(`${nota} Ctrl + Z lo deshace.`)));
+      const ponerGanancia = (db: number) => {
+        const v = Math.round(Math.max(GANANCIA_MIN, Math.min(GANANCIA_MAX, db)) * 10) / 10;
+        if (iguales && v === g0) return;
+        poner(
+          (c) => {
+            const { ganancia: _g, ...resto } = c;
+            void _g;
+            return v ? { ...resto, ganancia: v } : resto;
+          },
+          `Ganancia ${textoDb(gananciaDeClip({ ganancia: v }))}${cs.length > 1 ? ` en los ${cs.length} trozos` : ""}.`,
+        );
+      };
       return (
         <div className="vp-pie-botones vp-ganancia">
-          <label className="vp-fundido-campo">
-            <span>Ganancia</span>
-            <input
-              key={`g-${[...ids].join()}-${g0}-${iguales}`}
-              type="number"
-              inputMode="decimal"
-              min={GANANCIA_MIN}
-              max={GANANCIA_MAX}
-              step={0.5}
-              defaultValue={iguales ? g0 : ""}
-              placeholder="varias"
-              aria-label="Ganancia del trozo, en dB"
-              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-              onBlur={(e) => {
-                if (e.currentTarget.value === "") return;
-                const db = Number(e.currentTarget.value.replace(",", "."));
-                if (!Number.isFinite(db)) return;
-                const v = Math.round(Math.max(GANANCIA_MIN, Math.min(GANANCIA_MAX, db)) * 10) / 10;
-                if (iguales && v === g0) return;
-                poner(
-                  (c) => {
-                    const { ganancia: _g, ...resto } = c;
-                    void _g;
-                    return v ? { ...resto, ganancia: v } : resto;
-                  },
-                  `Ganancia ${textoDb(gananciaDeClip({ ganancia: v }))}${cs.length > 1 ? ` en los ${cs.length} trozos` : ""}.`,
-                );
-              }}
-            />
-            <span>dB</span>
-          </label>
+          {tactil ? (
+            <BarraAncha nombre="Volumen" valor={iguales ? g0 : 0} min={-30} max={GANANCIA_MAX} paso={0.5} ver={enDb} onListo={ponerGanancia} />
+          ) : (
+            <label className="vp-fundido-campo">
+              <span>Ganancia</span>
+              <input
+                key={`g-${[...ids].join()}-${g0}-${iguales}`}
+                type="number"
+                inputMode="decimal"
+                min={GANANCIA_MIN}
+                max={GANANCIA_MAX}
+                step={0.5}
+                defaultValue={iguales ? g0 : ""}
+                placeholder="varias"
+                aria-label="Ganancia del trozo, en dB"
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                onBlur={(e) => {
+                  if (e.currentTarget.value === "") return;
+                  const db = Number(e.currentTarget.value.replace(",", "."));
+                  if (Number.isFinite(db)) ponerGanancia(db);
+                }}
+              />
+              <span>dB</span>
+            </label>
+          )}
           <button
             type="button"
             className="boton-secundario"
@@ -2479,30 +2497,35 @@ export default function VistaPistas({
     const db0 = Math.round(aDb(t.volumen) * 10) / 10;
     const ponerT = (f: (x: TomaCancion) => TomaCancion, nota: string) =>
       void onCambiar({ tomas: tomas.map((x) => (x.id === t.id ? f(x) : x)), volumenes: true }).then((m) => (m ? setAviso(m) : setNota(`${nota} Ctrl + Z lo deshace.`)));
+    const ponerDb = (db: number) => {
+      const v = Math.max(0, Math.min(1.5, deDb(Math.max(-60, Math.min(maxDb, db)))));
+      if (Math.abs(v - t.volumen) >= 0.0005) ponerT((x) => ({ ...x, volumen: v }), `Volumen de «${t.nombre}»: ${textoDb(v)}.`);
+    };
     return (
       <div className="vp-pie-botones vp-ganancia">
-        <label className="vp-fundido-campo">
-          <span>Volumen</span>
-          <input
-            key={`v-${t.id}-${t.volumen}`}
-            type="number"
-            inputMode="decimal"
-            min={-60}
-            max={maxDb}
-            step={0.5}
-            defaultValue={Number.isFinite(db0) ? db0 : -60}
-            aria-label="Volumen de la toma, en dB"
-            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-            onBlur={(e) => {
-              const db = Number(e.currentTarget.value.replace(",", "."));
-              if (!Number.isFinite(db)) return;
-              const v = Math.max(0, Math.min(1.5, deDb(Math.max(-60, Math.min(maxDb, db)))));
-              if (Math.abs(v - t.volumen) < 0.0005) return;
-              ponerT((x) => ({ ...x, volumen: v }), `Volumen de «${t.nombre}»: ${textoDb(v)}.`);
-            }}
-          />
-          <span>dB</span>
-        </label>
+        {tactil ? (
+          <BarraAncha nombre="Volumen" valor={Number.isFinite(db0) ? db0 : -40} min={-40} max={maxDb} paso={0.5} ver={enDb} onListo={ponerDb} />
+        ) : (
+          <label className="vp-fundido-campo">
+            <span>Volumen</span>
+            <input
+              key={`v-${t.id}-${t.volumen}`}
+              type="number"
+              inputMode="decimal"
+              min={-60}
+              max={maxDb}
+              step={0.5}
+              defaultValue={Number.isFinite(db0) ? db0 : -60}
+              aria-label="Volumen de la toma, en dB"
+              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+              onBlur={(e) => {
+                const db = Number(e.currentTarget.value.replace(",", "."));
+                if (Number.isFinite(db)) ponerDb(db);
+              }}
+            />
+            <span>dB</span>
+          </label>
+        )}
         <button type="button" className="boton-secundario" aria-pressed={t.silencio} onClick={() => ponerT((x) => ({ ...x, silencio: !x.silencio }), t.silencio ? "Vuelve a sonar." : "Toma callada.")}>
           {t.silencio ? "Que suene" : "Callar la toma"}
         </button>
@@ -2517,27 +2540,43 @@ export default function VistaPistas({
       const c = l === "fe" ? p.f.ce : p.f.cs;
       const otro = (l === "fe" ? p.f.fs : p.f.fe) ?? 0;
       const nombre = l === "fe" ? "Fundido de entrada" : "Fundido de salida";
+      const ponerSegundos = (s: number) => {
+        const n = Math.max(0, Math.min(p.largo - otro, Math.round(s * FRECUENCIA)));
+        if (n !== v) ponerFundido(clave, l === "fe" ? { fe: n } : { fs: n }, `${nombre}: ${tiempoMs(n / FRECUENCIA)}. Ctrl + Z lo deshace.`);
+      };
       return (
-        <label className="vp-fundido-campo">
-          <span>{l === "fe" ? "Entrada" : "Salida"}</span>
-          <input
-            key={`${clave}-${l}-${v}`}
-            type="number"
-            inputMode="numeric"
-            min={0}
-            max={Math.round(((p.largo - otro) / FRECUENCIA) * 1000)}
-            step={10}
-            defaultValue={Math.round((v / FRECUENCIA) * 1000)}
-            aria-label={`${nombre}, en milisegundos`}
-            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-            onBlur={(e) => {
-              const ms = Number(e.currentTarget.value);
-              if (!Number.isFinite(ms)) return;
-              const n = Math.max(0, Math.min(p.largo - otro, Math.round((ms / 1000) * FRECUENCIA)));
-              if (n !== v) ponerFundido(clave, l === "fe" ? { fe: n } : { fs: n }, `${nombre}: ${tiempoMs(n / FRECUENCIA)}. Ctrl + Z lo deshace.`);
-            }}
-          />
-          <span>ms</span>
+        <div key={l} className="vp-fundido-campo">
+          {tactil ? (
+            <BarraAncha
+              nombre={l === "fe" ? "Entrada" : "Salida"}
+              valor={Math.round((v / FRECUENCIA) * 100) / 100}
+              min={0}
+              max={Math.max(0.05, Math.floor((Math.min(p.largo - otro, 8 * FRECUENCIA) / FRECUENCIA) * 20) / 20)}
+              paso={0.05}
+              ver={(s) => `${s.toFixed(2).replace(".", ",")} s`}
+              onListo={(s) => ponerSegundos(s)}
+            />
+          ) : (
+            <>
+              <span>{l === "fe" ? "Entrada" : "Salida"}</span>
+              <input
+                key={`${clave}-${l}-${v}`}
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={Math.round(((p.largo - otro) / FRECUENCIA) * 1000)}
+                step={10}
+                defaultValue={Math.round((v / FRECUENCIA) * 1000)}
+                aria-label={`${nombre}, en milisegundos`}
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                onBlur={(e) => {
+                  const ms = Number(e.currentTarget.value);
+                  if (Number.isFinite(ms)) ponerSegundos(ms / 1000);
+                }}
+              />
+              <span>ms</span>
+            </>
+          )}
           <select
             value={c ?? "lineal"}
             disabled={!v}
@@ -2550,7 +2589,7 @@ export default function VistaPistas({
             <option value="lineal">Lineal</option>
             <option value="potencia">Igual potencia</option>
           </select>
-        </label>
+        </div>
       );
     };
     return (
@@ -4749,10 +4788,434 @@ export default function VistaPistas({
       )
         .filter((id) => (id !== "partirRango" && id !== "quitarCerrando") || !!rango)
         .filter((id) => id !== "editorNotas" || !!tomaSel);
-  const altoMenu = listaMenu.reduce((n, id) => n + (id === "-" ? 9 : 34), 12);
+  const altoMenu = listaMenu.reduce((n, id) => n + (id === "-" ? 9 : tactil ? 44 : 34), 12);
   const izqMenu = Math.max(6, Math.min(menuCtx?.x ?? 0, window.innerWidth - 270));
   const arribaMenu = Math.max(6, Math.min(menuCtx?.y ?? 0, window.innerHeight - altoMenu - 6));
   const verSeleccion = elegidas.length > 1 || (elegidas.length === 1 && !!elegidas[0].clip);
+
+  /** El ritmo de la base y mover el trozo elegido de la toma: en el pie, debajo de sus botones */
+  const panelTrozo = () =>
+    tomaSel && piezaSel ? (
+      <div className="vp-afinar vp-trozo">
+        <div className="vp-ritmo-base">
+          {pulso ? (
+            <>
+              <span>
+                Ritmo de la base: <b>{Math.round(pulso.bpm)} por minuto</b>
+              </span>
+              <button type="button" className="boton-texto" disabled={!onMitad || editando} onClick={onMitad} title="Si lo ha cogido al doble de rápido">
+                ÷2
+              </button>
+              <button type="button" className="boton-texto" disabled={!onDoble || editando} onClick={onDoble} title="Si lo ha cogido a la mitad de rápido">
+                ×2
+              </button>
+            </>
+          ) : buscandoPulso === "sin" ? (
+            <>
+              <span>No encuentro el ritmo de la base.</span>
+              <button type="button" className="boton-texto" onClick={onBuscarPulso}>
+                Buscar otra vez
+              </button>
+            </>
+          ) : (
+            <span>Buscando el ritmo de la base…</span>
+          )}
+        </div>
+        <div className="vp-pie-botones vp-empujar">
+          <span>Mover el trozo</span>
+          <button
+            type="button"
+            className="boton-secundario"
+            disabled={editando}
+            onClick={() => moverPieza(tomaSel, piezaSel, (-pasoMs * FRECUENCIA) / 1000)}
+            aria-label={`Mover el trozo ${pasoMs} ms antes`}
+          >
+            ◀ {pasoMs} ms
+          </button>
+          <button
+            type="button"
+            className="boton-secundario"
+            disabled={editando}
+            onClick={() => moverPieza(tomaSel, piezaSel, (pasoMs * FRECUENCIA) / 1000)}
+            aria-label={`Mover el trozo ${pasoMs} ms después`}
+          >
+            {pasoMs} ms ▶
+          </button>
+        </div>
+        <div className="vp-pie-botones">
+          <button type="button" className="boton-principal" disabled={editando || (!pulso && !rejilla.length)} onClick={() => alGolpe(tomaSel, piezaSel)}>
+            {iman
+              ? `A la ${REJILLAS.find((r) => r.div === iman)
+                  ?.nombre.toLowerCase()
+                  .replace(/s$/, "")} más cercana`
+              : "Al golpe más cercano"}
+          </button>
+        </div>
+      </div>
+    ) : null;
+  /** Afinar la voz sola: la tonalidad y la fuerza */
+  const panelAfinar = () =>
+    afinar ? (
+      <div className="vp-afinar">
+        <label className="vp-voz-mando">
+          <span>Tonalidad</span>
+          <select className="vp-voz-texto" value={afinar.elegida} disabled={afinando !== null} onChange={(e) => setAfinar({ ...afinar, elegida: e.target.value })}>
+            <option value="sola">{afinar.sola ? `La que se oye: ${nombreTonalidad(afinar.sola, notacion)}` : "Escuchando tu voz…"}</option>
+            <option value="cromatica">{nombreTonalidad({ tonica: 0, modo: "cromatica" }, notacion)}</option>
+            {(["mayor", "menor"] as const).map((modo) =>
+              Array.from({ length: 12 }, (_, tonica) => (
+                <option key={`${tonica}:${modo}`} value={`${tonica}:${modo}`}>
+                  {nombreTonalidad({ tonica, modo }, notacion)}
+                </option>
+              )),
+            )}
+          </select>
+        </label>
+        <label className="vp-voz-mando">
+          <span>Fuerza</span>
+          <input
+            type="range"
+            className="metro-barra"
+            min={0}
+            max={1}
+            step={0.05}
+            value={afinar.fuerza}
+            disabled={afinando !== null}
+            onChange={(e) => setAfinar({ ...afinar, fuerza: Number(e.target.value) })}
+            aria-valuetext={textoFuerza(afinar.fuerza)}
+          />
+          <output>{textoFuerza(afinar.fuerza)}</output>
+        </label>
+        <div className="vp-pie-botones">
+          <button type="button" className="boton-principal" disabled={afinando !== null || !tonalidadElegida(afinar)} onClick={() => void hacerAfinar()}>
+            {afinando !== null ? `Afinando… ${Math.round(afinando * 100)} %` : "Afinar"}
+          </button>
+          <button type="button" className="boton-texto" disabled={afinando !== null} onClick={() => setAfinar(null)}>
+            Cancelar
+          </button>
+        </div>
+        <p className="vp-ayuda">Natural corrige despacio y deja tu vibrato; Robot salta de nota al instante. Se afina la misma toma; «Como estaba» la deja como la grabaste.</p>
+      </div>
+    ) : null;
+
+  // ---- Con el dedo: lo que se puede hacer con lo elegido, en botones grandes (BarraDedo) ----
+  // `lodelDedo`, qué botones hay; `hacerDedo`, lo que hace cada uno; `panelDelDedo`, el ajuste que abren algunos.
+  /** Lo que se ve abajo: el rango, lo elegido, una toma, una voz o una pista */
+  const dedoEn = !tactil ? null : rango && !marcando ? "rango" : verSeleccion ? "sel" : tomaSel ? "toma" : vozSel !== null ? "voz" : pistaSel ? "pista" : null;
+  const clipSel = verSeleccion && elegidas.length === 1 ? elegidas[0].clip : null;
+  /** La fila de la voz o de la pista elegida ("v:1", "p:3") */
+  const filaDedo = vozSel !== null ? `v:${vozSel}` : pistaSel ? `p:${PISTAS.findIndex((x) => x.id === pistaSel.id)}` : null;
+  /** El trozo de la pista elegida, para su partitura */
+  const clipDePista = pistaSel ? clips.find((x) => `p:${x.pista}` === filaDedo && x.fuente < PISTAS.length) : undefined;
+  const boton = (id: string, dibujo: DibujoDedo, nombreBoton: string, mas: Partial<AccionDedo> = {}): AccionDedo => ({ id, dibujo, nombre: nombreBoton, ...mas });
+  interface LoDelDedo {
+    /** Qué es (para recordar el ajuste abierto mientras siga elegido) */
+    con: string;
+    titulo: string;
+    detalle: string;
+    acciones: AccionDedo[];
+    /** El ajuste que sale abierto */
+    deSerie?: string;
+  }
+  const deLoElegido = (): LoDelDedo | null => {
+    const abre = { abre: true };
+    const quieto = { apagada: editando };
+    const quita = { apagada: editando, peligro: true };
+    const escuchar = tocando ? boton("escuchar", "parar", "Parar") : boton("escuchar", "escuchar", "Escuchar");
+    const cortar = boton("cortar", "cortar", herramienta === "cortar" ? "Listo" : "Cortar", { puesta: herramienta === "cortar", apagada: editando });
+    const duplica = boton("duplicar", "duplicar", "Duplicar", quieto);
+    const copia = boton("copiar", "copiar", "Copiar");
+    const pega = hayCopiado ? [boton("pegar", "pegar", "Pegar", quieto)] : [];
+    const partitura = boton("partitura", "partitura", "Partitura");
+    const conCandadoFila = conCandado(filaDedo);
+    const candado = boton("candado", "candado", conCandadoFila ? "Con candado" : "Candado", { puesta: conCandadoFila, apagada: terminado });
+    if (dedoEn === "rango" && rango)
+      return {
+        con: "rango",
+        titulo: "Rango",
+        detalle: `${[...rango.pistas.map((i) => nombreFuente(i)), ...rango.voces.map((v) => nombreVoz(v))].join(", ")} · dura ${tiempoMs((rango.fin - rango.ini) / FRECUENCIA)}`,
+        acciones: [
+          escuchar,
+          boton("bordes", "cortar", "Cortar", quieto),
+          duplica,
+          copia,
+          ...pega,
+          boton("filas", "tomas", "Pistas", abre),
+          boton("quitar", "quitar", "Quitar rango"),
+          boton("hueco", "hueco", "Cerrar hueco", quita),
+          boton("borrar", "borrar", "Borrar", quita),
+        ],
+      };
+    if (dedoEn === "sel")
+      return {
+        con: elegidas.map((u) => u.clave).join(),
+        titulo: elegidas.length > 1 ? `${elegidas.length} elegidos` : elegidas[0].nombre,
+        detalle: `desde ${tiempoFino(selIni / FRECUENCIA)} · dura ${tiempoFino((selFin - selIni) / FRECUENCIA)}`,
+        acciones: [
+          escuchar,
+          cortar,
+          ...(inspectorGanancia() ? [boton("volumen", "volumen", "Volumen", abre)] : []),
+          ...(clipSel ? [boton("fundidos", "fundidos", "Fundidos", abre)] : []),
+          ...(clipSel && (clipSel.semilla || clipSel.estiro) ? [boton("bucle", "bucle", clipSel.semilla ? "Bucle" : "Estirado", abre)] : []),
+          ...(clipSel && clipSel.fuente < PISTAS.length ? [partitura] : []),
+          ...(elegidas.length > 1 ? [boton("unir", "unir", "Unir", quieto)] : []),
+          duplica,
+          copia,
+          ...pega,
+          clipSel ? boton("mas", "mas", "Más", abre) : boton("soltar", "quitar", "Soltar"),
+          boton("borrar", "borrar", "Borrar", quita),
+        ],
+      };
+    if (dedoEn === "toma" && tomaSel) {
+      const piano = tocada(tomaSel);
+      return {
+        con: `t:${tomaSel.id}`,
+        titulo: tomaSel.nombre,
+        detalle: `${carpetaSel.length > 1 ? `suena, de ${carpetaSel.length} tomas · ` : ""}desde ${tiempoFino(desdeSel / FRECUENCIA)}${tomaSel.movida ? ` · movida ${textoMovida(tomaSel.movida)}` : ""}${tomaSel.aparte ? " · aparte, no suena" : ""}`,
+        acciones: [
+          tomaSel.aparte ? boton("suena", "suena", "Que suene") : escuchar,
+          ...(elegida?.carpeta ? [boton("tomas", "tomas", carpetaAbierta ? "Cerrar" : `${carpetaSel.length} tomas`)] : []),
+          ...(editable ? [cortar] : []),
+          ...(piezaSel ? [boton("ritmo", "ritmo", "Al ritmo", abre)] : []),
+          ...(editable ? [boton("volumen", "volumen", "Volumen", abre), boton("fundidos", "fundidos", "Fundidos", abre)] : []),
+          ...(piano ? [boton("notas", "afinar", "Notas", quieto), boton("piano", "piano", "Piano", quieto)] : [boton("afinar", "afinar", "Afinar", abre)]),
+          partitura,
+          duplica,
+          ...pega,
+          boton("mas", "mas", "Más", abre),
+          boton("borrar", "borrar", piezaSel ? "Borrar trozo" : "Borrar", quita),
+        ],
+      };
+    }
+    if (dedoEn === "voz" && vozSel !== null) {
+      const voz = voces[vozSel];
+      const n = tomasDeVoz(vozSel);
+      return {
+        con: `v:${vozSel}`,
+        titulo: nombreVoz(vozSel),
+        detalle: `${n === 1 ? "1 toma" : `${n} tomas`}${vozRec === vozSel ? " · al grabar, entra aquí" : ""}`,
+        deSerie: "volumen",
+        acciones: [
+          ...(!vozMia || vozMia(vozSel) ? [boton("grabar", "grabar", vozRec === vozSel ? "Graba aquí" : "Grabar aquí", { puesta: vozRec === vozSel })] : []),
+          boton("callar", "callar", voz.silencio ? "Callada" : "Callar", { puesta: voz.silencio }),
+          boton("volumen", "volumen", "Volumen", abre),
+          boton("lado", "lado", "Lado", abre),
+          boton("nombre", "nombre", "Nombre", abre),
+          ...(tomas.some((t) => vozDe(t) === vozSel) ? [boton("mover", "ritmo", "Mover", abre)] : []),
+          candado,
+          boton("borrarFila", "borrar", "Borrar pista", quita),
+        ],
+      };
+    }
+    if (dedoEn === "pista" && pistaSel)
+      return {
+        con: `pista:${pistaSel.id}`,
+        titulo: pistaSel.nombre,
+        detalle: "pista de la canción",
+        deSerie: "volumen",
+        acciones: [
+          boton("callar", "callar", pistaSel.silencio ? "Callada" : "Callar", { puesta: pistaSel.silencio }),
+          boton("solo", "solo", "Solo", { puesta: pistaSel.solo }),
+          boton("volumen", "volumen", "Volumen", abre),
+          ...(clipDePista ? [partitura] : []),
+          candado,
+          boton("borrarFila", "borrar", "Borrar pista", quita),
+        ],
+      };
+    return null;
+  };
+  const lodelDedo = deLoElegido();
+  /** Lo que hace cada botón de la barra del dedo (los que abren un ajuste, aparte) */
+  const hacerDedo = (id: string) => {
+    const abrirPartitura = (fila: string, clave: string) => {
+      setAviso(null);
+      setNota(null);
+      setAfinar(null);
+      setAbajo({ fila, clave, pestana: "partitura" });
+    };
+    if (id === "escuchar") {
+      if (tocando) return onAlternar();
+      if (dedoEn === "rango" && rango) return onTocarTramo(rango.ini / FRECUENCIA, rango.fin / FRECUENCIA);
+      if (dedoEn === "sel") return onTocarTramo(selIni / FRECUENCIA, selFin / FRECUENCIA);
+      if (tomaSel) onIr(Math.max(0, tomaSel.desde / FRECUENCIA - 1));
+      return onAlternar();
+    }
+    // En la línea si pasa por lo elegido; si no, con la tijera, donde se toque
+    if (id === "cortar") {
+      if (herramienta === "cortar") return elegirHerramienta("mover");
+      const p = lineaAhora();
+      const toma = dedoEn === "toma" ? tomaSel : null;
+      const [ini, fin] = toma ? [toma.desde, toma.desde + toma.frames] : [selIni, selFin];
+      if (p > ini && p < fin) return toma ? void editar(toma.id, { tipo: "cortar", en: p - toma.desde }) : partirEnLinea();
+      elegirHerramienta("cortar");
+      setNota("Toca justo donde quieras cortar. Al acabar, pulsa «Listo».");
+      return;
+    }
+    if (id === "bordes") return partirEnRango();
+    if (id === "duplicar") return duplicar();
+    if (id === "pegar") return pegar();
+    if (id === "unir") return unir();
+    if (id === "copiar") {
+      if (copiar()) setNota("Copiado. Pon la línea donde quieras y pulsa «Pegar».");
+      return;
+    }
+    if (id === "quitar") return setRango(null);
+    if (id === "hueco") return borrarRango(true);
+    if (id === "soltar") return setSel([]);
+    if (id === "suena") return tomaSel ? void elegirToma(tomaSel) : undefined;
+    if (id === "tomas") return elegida?.carpeta ? abrirCarpeta(elegida.carpeta) : undefined;
+    if (id === "notas") return tomaSel ? abrirNotas(tomaSel) : undefined;
+    if (id === "piano") {
+      if (!tomaSel) return;
+      setAviso(null);
+      setNota(null);
+      if (tocando) onAlternar();
+      return setPianoDe({ id: tomaSel.id, nombre: tomaSel.nombre });
+    }
+    if (id === "partitura") {
+      if (dedoEn === "toma" && tomaSel) return abrirPartitura(`v:${vozDe(tomaSel)}`, `t:${tomaSel.id}`);
+      const c = clipSel ?? clipDePista;
+      return c ? abrirPartitura(`p:${c.pista}`, `p:${c.id}`) : undefined;
+    }
+    if (id === "grabar") return vozSel !== null ? onVozRec(vozSel) : undefined;
+    if (id === "callar") return vozSel !== null ? onVoz(vozSel, { silencio: !voces[vozSel].silencio }) : pistaSel?.onSilencio();
+    if (id === "solo") return pistaSel?.onSolo();
+    if (id === "candado") {
+      if (!filaDedo) return;
+      const si = conCandado(filaDedo);
+      onBloquear(filaDedo, !si);
+      setAviso(null);
+      return setNota(si ? "Sin candado: se puede cambiar." : "Con candado: nada de esta pista se mueve ni se cambia.");
+    }
+    if (id === "borrarFila") {
+      setAviso(null);
+      setNota(null);
+      return setConfirmar(vozSel !== null ? `v:${vozSel}` : pistaSel ? `p:${pistaSel.id}` : null);
+    }
+    if (id === "borrar") {
+      if (dedoEn === "rango") return borrarRango(false);
+      if (dedoEn === "sel") return borrarElegido();
+      if (tomaSel) return void (piezaSel ? editar(tomaSel.id, { tipo: "borrar", ini: piezaSel.ini, fin: piezaSel.fin }) : borrarToma(tomaSel));
+    }
+  };
+  /** Borrar la pista entera de lo elegido: abajo pasa a ella, con su pregunta */
+  const borrarSuPista = () => {
+    setSel([]);
+    if (dedoEn === "toma" && tomaSel) {
+      const v = vozDe(tomaSel);
+      elegirVoz(v);
+      return setConfirmar(`v:${v}`);
+    }
+    const pista = clipSel && PISTAS[clipSel.pista]?.id;
+    if (!pista) return;
+    elegirPista(pista);
+    setConfirmar(`p:${pista}`);
+  };
+  /** El ajuste que abre un botón de la barra del dedo */
+  const panelDelDedo = (id: string | null) => {
+    if (id === "filas")
+      return (
+        <div className="vp-dedo-fila">
+          <span>«Cerrar hueco», en</span>
+          <button type="button" className="boton-secundario" aria-pressed={ambito === "filas"} onClick={() => setAmbito("filas")}>
+            Estas pistas
+          </button>
+          <button type="button" className="boton-secundario" aria-pressed={ambito === "todo"} onClick={() => setAmbito("todo")}>
+            Todas las pistas
+          </button>
+        </div>
+      );
+    if (dedoEn === "sel") {
+      if (id === "volumen") return inspectorGanancia();
+      if (id === "fundidos") return inspectorFundidos(elegidas[0].clave);
+      if (id === "bucle") return clipSel && inspectorBucle(clipSel);
+      if (id === "mas")
+        return (
+          <div className="vp-dedo-fila">
+            <button type="button" className="boton-secundario" onClick={() => setSel([])}>
+              Dejar de elegir
+            </button>
+            <button type="button" className="boton-secundario vp-borrar" disabled={editando} onClick={borrarSuPista}>
+              Borrar la pista entera
+            </button>
+          </div>
+        );
+    }
+    if (dedoEn === "toma" && tomaSel) {
+      if (id === "ritmo") return panelTrozo();
+      if (id === "volumen") return volumenToma(tomaSel);
+      if (id === "fundidos") return inspectorFundidos(`t:${tomaSel.id}`);
+      if (id === "afinar")
+        return (
+          <div className="vp-dedo-fila">
+            <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirAfinar(tomaSel)}>
+              Que se afine sola
+            </button>
+            <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirNotas(tomaSel)}>
+              Nota a nota
+            </button>
+            {tomaSel.afinado && (
+              <button type="button" className="boton-secundario" disabled={editando} onClick={() => comoGrabada(tomaSel)}>
+                Como la grabaste
+              </button>
+            )}
+          </div>
+        );
+      if (id === "mas")
+        return (
+          <>
+            {empujar(unidadSel, unidadSel.length > 1 ? "Mover la carpeta" : "Mover un poco")}
+            <div className="vp-dedo-fila">
+              {movidas.length > 0 && (
+                <button type="button" className="boton-secundario" onClick={() => onSitio(movidas.map((t) => ({ id: t.id, desde: origenDe(t) })))}>
+                  A su sitio
+                </button>
+              )}
+              <button type="button" className="boton-secundario" onClick={() => hacerDedo("copiar")}>
+                Copiar
+              </button>
+              {(!vozMia || vozMia(vozDe(tomaSel))) && (
+                <button type="button" className="boton-secundario vp-borrar" disabled={editando} onClick={borrarSuPista}>
+                  Borrar la pista entera
+                </button>
+              )}
+            </div>
+          </>
+        );
+    }
+    if (dedoEn === "voz" && vozSel !== null) {
+      const voz = voces[vozSel];
+      if (id === "volumen")
+        return <BarraAncha nombre="Volumen" valor={voz.volumen} min={0} max={1.5} paso={0.01} ver={(x) => `${Math.round(x * 100)} %`} onCambio={(x) => onVoz(vozSel, { volumen: x })} />;
+      if (id === "lado")
+        return <BarraAncha nombre="Lado" valor={voz.pan} min={-1} max={1} paso={0.05} ver={ladoDe} onCambio={(x) => onVoz(vozSel, { pan: Math.abs(x) < 0.03 ? 0 : x })} />;
+      if (id === "nombre")
+        return (
+          <label className="vp-dedo-fila">
+            <span>Nombre</span>
+            <input type="text" className="vp-voz-texto" value={voz.nombre} maxLength={20} placeholder={`Voz ${vozSel + 1}`} onChange={(e) => onVoz(vozSel, { nombre: e.target.value })} />
+          </label>
+        );
+      if (id === "mover")
+        return empujar(
+          tomas.filter((t) => vozDe(t) === vozSel),
+          "Todas sus tomas",
+        );
+    }
+    if (dedoEn === "pista" && pistaSel && id === "volumen")
+      return <BarraAncha nombre="Volumen" valor={Math.min(1, pistaSel.volumen)} min={0} max={1} paso={0.01} ver={(x) => `${Math.round(x * 100)} %`} onCambio={pistaSel.onVolumen} />;
+    return null;
+  };
+  /** Lo que va encima de la barra: una pregunta o algo a medias, que mandan; si no, el ajuste abierto */
+  const abiertaDedo = lodelDedo ? (panelDedo?.con === lodelDedo.con ? panelDedo.id : (lodelDedo.deSerie ?? null)) : null;
+  const encimaDedo =
+    dedoEn === "toma" && tomaSel && afinar?.id === tomaSel.id
+      ? panelAfinar()
+      : dedoEn === "voz" && confirmar === `v:${vozSel}`
+        ? preguntaBorrar(confirmar)
+        : dedoEn === "pista" && pistaSel && confirmar === `p:${pistaSel.id}`
+          ? preguntaBorrar(confirmar)
+          : null;
 
   // ---- El editor de abajo: sus pestañas y, en «Cortar», la fila de lo tocado en grande ----
   const pestanasAbajo = abajo ? (
@@ -5400,6 +5863,20 @@ export default function VistaPistas({
                       R
                     </button>
                     {botonCandado(`v:${f.voz}`)}
+                    {tactil && (
+                      <input
+                        type="range"
+                        className="vp-cab-vol"
+                        min={0}
+                        max={1.5}
+                        step={0.01}
+                        value={voces[f.voz].volumen}
+                        onChange={(e) => onVoz(f.voz, { volumen: Number(e.target.value) })}
+                        aria-label={`Volumen de ${nombreVoz(f.voz)}`}
+                        aria-valuetext={`${Math.round(voces[f.voz].volumen * 100)} %`}
+                        style={{ "--hecho": `${Math.min(100, (voces[f.voz].volumen / 1.5) * 100)}%` } as CSSProperties}
+                      />
+                    )}
                   </span>
                 </div>
               ) : (
@@ -5797,7 +6274,18 @@ export default function VistaPistas({
 
       <footer className="vp-pie" aria-live="polite">
         {verAuto && pieAuto()}
-        {rango && !marcando ? (
+        {lodelDedo ? (
+          <BarraDedo
+            titulo={lodelDedo.titulo}
+            detalle={(aviso ?? nota) ? dedo(aviso ?? nota ?? "") : lodelDedo.detalle}
+            esAviso={!!aviso}
+            acciones={lodelDedo.acciones}
+            abierta={encimaDedo ? null : abiertaDedo}
+            panel={encimaDedo ?? panelDelDedo(abiertaDedo)}
+            onAbrir={(id) => setPanelDedo({ con: lodelDedo.con, id })}
+            onHacer={hacerDedo}
+          />
+        ) : rango && !marcando ? (
           <>
             <p>
               <b>Rango</b> · {[...rango.pistas.map((i) => nombreFuente(i)), ...rango.voces.map((v) => nombreVoz(v))].join(", ")} · de {tiempoMs(rango.ini / FRECUENCIA)} a{" "}
@@ -6000,104 +6488,10 @@ export default function VistaPistas({
               </div>
             )}
             {piezaSel && (
-              <div className="vp-afinar vp-trozo">
-                <div className="vp-ritmo-base">
-                  {pulso ? (
-                    <>
-                      <span>
-                        Ritmo de la base: <b>{Math.round(pulso.bpm)} por minuto</b>
-                      </span>
-                      <button type="button" className="boton-texto" disabled={!onMitad || editando} onClick={onMitad} title="Si lo ha cogido al doble de rápido">
-                        ÷2
-                      </button>
-                      <button type="button" className="boton-texto" disabled={!onDoble || editando} onClick={onDoble} title="Si lo ha cogido a la mitad de rápido">
-                        ×2
-                      </button>
-                    </>
-                  ) : buscandoPulso === "sin" ? (
-                    <>
-                      <span>No encuentro el ritmo de la base.</span>
-                      <button type="button" className="boton-texto" onClick={onBuscarPulso}>
-                        Buscar otra vez
-                      </button>
-                    </>
-                  ) : (
-                    <span>Buscando el ritmo de la base…</span>
-                  )}
-                </div>
-                <div className="vp-pie-botones vp-empujar">
-                  <span>Mover el trozo</span>
-                  <button
-                    type="button"
-                    className="boton-secundario"
-                    disabled={editando}
-                    onClick={() => moverPieza(tomaSel, piezaSel, (-pasoMs * FRECUENCIA) / 1000)}
-                    aria-label={`Mover el trozo ${pasoMs} ms antes`}
-                  >
-                    ◀ {pasoMs} ms
-                  </button>
-                  <button
-                    type="button"
-                    className="boton-secundario"
-                    disabled={editando}
-                    onClick={() => moverPieza(tomaSel, piezaSel, (pasoMs * FRECUENCIA) / 1000)}
-                    aria-label={`Mover el trozo ${pasoMs} ms después`}
-                  >
-                    {pasoMs} ms ▶
-                  </button>
-                </div>
-                <div className="vp-pie-botones">
-                  <button type="button" className="boton-principal" disabled={editando || (!pulso && !rejilla.length)} onClick={() => alGolpe(tomaSel, piezaSel)}>
-                    {iman
-                      ? `A la ${REJILLAS.find((r) => r.div === iman)
-                          ?.nombre.toLowerCase()
-                          .replace(/s$/, "")} más cercana`
-                      : "Al golpe más cercano"}
-                  </button>
-                </div>
-              </div>
+              panelTrozo()
             )}
             {afinar?.id === tomaSel.id ? (
-              <div className="vp-afinar">
-                <label className="vp-voz-mando">
-                  <span>Tonalidad</span>
-                  <select className="vp-voz-texto" value={afinar.elegida} disabled={afinando !== null} onChange={(e) => setAfinar({ ...afinar, elegida: e.target.value })}>
-                    <option value="sola">{afinar.sola ? `La que se oye: ${nombreTonalidad(afinar.sola, notacion)}` : "Escuchando tu voz…"}</option>
-                    <option value="cromatica">{nombreTonalidad({ tonica: 0, modo: "cromatica" }, notacion)}</option>
-                    {(["mayor", "menor"] as const).map((modo) =>
-                      Array.from({ length: 12 }, (_, tonica) => (
-                        <option key={`${tonica}:${modo}`} value={`${tonica}:${modo}`}>
-                          {nombreTonalidad({ tonica, modo }, notacion)}
-                        </option>
-                      )),
-                    )}
-                  </select>
-                </label>
-                <label className="vp-voz-mando">
-                  <span>Fuerza</span>
-                  <input
-                    type="range"
-                    className="metro-barra"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={afinar.fuerza}
-                    disabled={afinando !== null}
-                    onChange={(e) => setAfinar({ ...afinar, fuerza: Number(e.target.value) })}
-                    aria-valuetext={textoFuerza(afinar.fuerza)}
-                  />
-                  <output>{textoFuerza(afinar.fuerza)}</output>
-                </label>
-                <div className="vp-pie-botones">
-                  <button type="button" className="boton-principal" disabled={afinando !== null || !tonalidadElegida(afinar)} onClick={() => void hacerAfinar()}>
-                    {afinando !== null ? `Afinando… ${Math.round(afinando * 100)} %` : "Afinar"}
-                  </button>
-                  <button type="button" className="boton-texto" disabled={afinando !== null} onClick={() => setAfinar(null)}>
-                    Cancelar
-                  </button>
-                </div>
-                <p className="vp-ayuda">Natural corrige despacio y deja tu vibrato; Robot salta de nota al instante. Se afina la misma toma; «Como estaba» la deja como la grabaste.</p>
-              </div>
+              panelAfinar()
             ) : (
               <div className="vp-pie-botones vp-editar">
                 <button type="button" className="boton-secundario" disabled={editando} onClick={() => abrirNotas(tomaSel)}>
@@ -6140,12 +6534,7 @@ export default function VistaPistas({
                     className="boton-texto"
                     disabled={editando}
                     title="Tu voz tal como la grabaste (↶ lo deshace)"
-                    onClick={() =>
-                      void onAfinarNotas(tomaSel.id, `como:${Date.now()}`, null).then((m) => {
-                        if (m) setAviso(m);
-                        else setNota(`«${tomaSel.nombre}» suena como la grabaste.`);
-                      })
-                    }
+                    onClick={() => comoGrabada(tomaSel)}
                   >
                     Como estaba
                   </button>

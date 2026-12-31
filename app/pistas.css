@@ -3954,7 +3954,9 @@ button.sala-fila:focus-visible {
   --vp-madera:
     repeating-linear-gradient(91deg, rgba(0, 0, 0, 0.2) 0 1px, transparent 1px 5px), repeating-linear-gradient(89deg, rgba(255, 220, 170, 0.05) 0 2px, transparent 2px 9px),
     linear-gradient(90deg, #4a2a17, #73452a 45%, #5a341f 70%, #3d2213);
-  --vp-fila: 56px;
+  /* (el alto de siempre de una fila; si sobra sitio, VistaPistas pone uno mayor en --vp-fila) */
+  --vp-fila-base: 56px;
+  --vp-fila: var(--vp-fila-base);
   --vp-regla: 28px;
   --vp-nombres: 188px;
   background: #1b140f;
@@ -4588,7 +4590,7 @@ button.vp-lcd-celda:focus-visible {
 @media (max-width: 600px) {
   .vp {
     --vp-nombres: 128px;
-    --vp-fila: 52px;
+    --vp-fila-base: 52px;
   }
   .vp-control {
     gap: 6px 8px;
@@ -9695,4 +9697,643 @@ body:has(.reacciones-barra) .app-pistas {
 }
 .vp-cab {
   -webkit-touch-callout: none;
+}
+
+/* ---- Cómodo con los dedos (v237): en el iPad y el móvil, todo lo que se toca del tamaño de un dedo ---- */
+
+/* Lo de la toma, el trozo, la voz o la pista elegidos: el ajuste abierto y, debajo, los botones (BarraDedo) */
+.vp-dedo {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.vp-pie .vp-dedo-titulo {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: var(--texto-2);
+}
+.vp-dedo-titulo b {
+  margin-right: 6px;
+  font-size: 15px;
+  color: var(--texto);
+}
+.vp-dedo-titulo .aviso {
+  color: var(--fuera);
+}
+.vp-dedo-barra {
+  display: flex;
+  gap: 6px;
+}
+.vp-dedo-barra button {
+  flex: 1 1 0;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 4px;
+  min-width: 62px;
+  max-width: 116px;
+  min-height: 58px;
+  padding: 5px 2px;
+  border-radius: 12px;
+  border: 1px solid #0b0705;
+  background: linear-gradient(#43352a, #2c2119);
+  box-shadow: inset 0 1px 0 rgba(255, 236, 205, 0.14);
+  color: var(--texto);
+  font: 700 12px/1.1 var(--f-ui);
+  text-align: center;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.vp-dedo-barra svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.vp-dedo-barra svg.d-escuchar,
+.vp-dedo-barra svg.d-parar {
+  fill: currentColor;
+}
+.vp-dedo-barra svg.d-grabar {
+  fill: #e5484d;
+  stroke: #e5484d;
+}
+.vp-dedo-barra svg.d-mas {
+  stroke-width: 3.4;
+}
+.vp-dedo-barra button:active {
+  transform: translateY(1px);
+  background: linear-gradient(#2c2119, #3a2d23);
+}
+.vp-dedo-barra button:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 1px;
+}
+.vp-dedo-barra button[aria-expanded="true"],
+.vp-dedo-barra button[aria-pressed="true"] {
+  background: linear-gradient(#e1c07a, #b48a42);
+  color: #21170c;
+}
+.vp-dedo-barra button.peligro {
+  color: #f0a08a;
+}
+/* (borrar, apartado de los demás) */
+.vp-dedo-barra button.peligro:last-child {
+  margin-left: auto;
+}
+.vp-dedo-barra button:disabled {
+  opacity: 0.45;
+}
+.vp-dedo-panel {
+  display: grid;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.24);
+}
+.vp-dedo-fila {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.vp-dedo-fila .vp-voz-texto {
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 420px;
+}
+/* La barra ancha: una ranura gorda y un botón que se coge bien */
+.vp-ancha {
+  flex: 1 1 280px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 4.9em;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--texto-2);
+}
+.vp-ancha output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--texto);
+}
+.vp-pie .vp-ancha input {
+  width: 100%;
+  height: 44px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+.vp-ancha input::-webkit-slider-runnable-track {
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--laton) var(--hecho), #0f0a07 var(--hecho));
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+.vp-ancha input::-moz-range-track {
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--laton) var(--hecho), #0f0a07 var(--hecho));
+}
+.vp-ancha input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 32px;
+  height: 32px;
+  margin-top: -10px;
+  border-radius: 50%;
+  border: 1px solid #0b0705;
+  background: radial-gradient(circle at 35% 30%, #f5e8c8, #c9b284 70%);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.5);
+}
+.vp-ancha input::-moz-range-thumb {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid #0b0705;
+  background: radial-gradient(circle at 35% 30%, #f5e8c8, #c9b284 70%);
+}
+.vp-ancha input:focus-visible {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
+@media (pointer: coarse) {
+  .vp {
+    --vp-fila-base: 80px;
+    --vp-nombres: 236px;
+  }
+  /* Cada pista: arriba, su dibujo, su nombre y el candado; debajo, M, S (o R) y el volumen */
+  .vp-cab:not(.vp-cab-letra) {
+    grid-template-columns: 42px 42px minmax(0, 1fr) 40px;
+    grid-template-rows: 32px 36px;
+    gap: 4px 6px;
+    height: var(--vp-fila);
+    padding: 0 8px 0 12px;
+  }
+  .vp-carril-voz {
+    height: var(--vp-fila);
+  }
+  .vp-cab:not(.vp-cab-letra) .vp-cab-num {
+    display: none;
+  }
+  /* (en un equipo, las iniciales de quien grabó siguen a la vista, en la esquina de su dibujo) */
+  .vp-cab:not(.vp-cab-letra) .vp-cab-num:has(.vp-ini) {
+    display: block;
+    position: absolute;
+    z-index: 1;
+    left: 6px;
+    top: 2px;
+  }
+  .vp-cab:not(.vp-cab-letra) .vp-cab-icono {
+    grid-area: 1 / 1;
+    justify-self: center;
+    width: 30px;
+    height: 30px;
+  }
+  .vp-cab:not(.vp-cab-letra) .vp-cab-nombre {
+    grid-area: 1 / 2 / 2 / 4;
+    align-self: stretch;
+    font-size: 14px;
+  }
+  .vp-cab-voz .vp-cab-boton {
+    justify-content: center;
+  }
+  .vp-cab-boton small {
+    font-size: 11.5px;
+  }
+  .vp-cab:not(.vp-cab-letra) .vp-cab-botones {
+    display: contents;
+  }
+  .vp-cab .vp-ms,
+  .vp-cab-voz .vp-ms.m {
+    display: grid;
+    place-items: center;
+    grid-row: 2;
+    width: 100%;
+    height: 36px;
+    border-radius: 8px;
+    font-size: 15px;
+    touch-action: manipulation;
+  }
+  .vp-cab .vp-ms[hidden] {
+    display: none;
+  }
+  .vp-cab .vp-ms.m {
+    grid-column: 1;
+  }
+  .vp-cab .vp-ms.s,
+  .vp-cab .vp-ms.r {
+    grid-column: 2;
+  }
+  .vp-cab .vp-ms.candado {
+    grid-area: 1 / 4;
+    height: 32px;
+  }
+  .vp-cab .vp-ms.candado svg {
+    width: 17px;
+    height: 17px;
+  }
+  .vp-cab .vp-cab-vol {
+    grid-area: 2 / 3 / 3 / 5;
+    width: 100%;
+    height: 36px;
+    margin: 0;
+  }
+  .vp-cab-vol::-webkit-slider-runnable-track {
+    height: 8px;
+    border-radius: 4px;
+  }
+  .vp-cab-vol::-moz-range-track {
+    height: 8px;
+    border-radius: 4px;
+  }
+  .vp-cab-vol::-webkit-slider-thumb {
+    width: 20px;
+    height: 28px;
+    margin-top: -10px;
+    border-radius: 6px;
+  }
+  .vp-cab-vol::-moz-range-thumb {
+    width: 18px;
+    height: 26px;
+    border-radius: 6px;
+  }
+  .vp-anadir-hueco,
+  .vp-carril-anadir {
+    height: 48px;
+  }
+
+  /* Arriba: el transporte y las herramientas, cada una con su dibujo y su nombre debajo */
+  .vp-tecla {
+    width: 46px;
+    height: 42px;
+    border-radius: 9px;
+  }
+  .vp-tecla svg {
+    width: 18px;
+    height: 18px;
+  }
+  .vp-control .vp-tocar {
+    width: 56px;
+  }
+  .vp-control .vp-mandos > button {
+    min-width: 44px;
+    min-height: 42px;
+  }
+  .vp-herramientas {
+    gap: 6px;
+  }
+  .vp-herramientas .vp-rejilla {
+    flex: none;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .vp-herramientas .vp-rejilla button,
+  .vp-herramientas .vp-insp-boton,
+  .vp-herramientas .vp-auto-boton,
+  .vp-herramientas .vp-exp-boton {
+    flex: none;
+    display: grid;
+    place-items: center;
+    align-content: center;
+    gap: 3px;
+    min-width: 58px;
+    min-height: 50px;
+    padding: 2px 5px;
+    border-radius: 11px;
+    font-size: 11.5px;
+    line-height: 1.1;
+    touch-action: manipulation;
+  }
+  .vp-herramientas .vp-rejilla button span {
+    font-size: 18px;
+    line-height: 1.1;
+  }
+  .vp-herramientas .vp-insp-boton span,
+  .vp-herramientas .vp-exp-boton span,
+  .vp-herramientas button .vp-herr-nombre,
+  .vp-herramientas .vp-rejilla button .vp-herr-nombre {
+    display: inline;
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    font-size: 11.5px;
+  }
+  .vp-herramientas .vp-iman {
+    flex: none;
+  }
+  .vp-herramientas .vp-iman-boton,
+  .vp-herramientas .vp-ajustes-boton,
+  .vp-herramientas .vp-ayuda-boton,
+  .vp-herramientas select {
+    flex: none;
+    min-width: 44px;
+    min-height: 50px;
+    border-radius: 11px;
+  }
+  .vp-herramientas select {
+    width: 100px;
+    max-width: none;
+  }
+  .vp-soltar > span {
+    display: none;
+  }
+
+  /* Los tiradores de cada trozo: recortar, fundido y bucle */
+  .vp-esquina {
+    width: min(34px, 32%);
+    height: 34px;
+  }
+  .vp-asa-bucle {
+    --asa-f: 24px;
+  }
+  .vp-asa {
+    width: min(24px, 27%);
+  }
+  .vp-asa::before {
+    left: calc(50% - 5px);
+  }
+  /* (el del fundido se ve pequeño, para no tapar la onda, pero se coge en todo su sitio: solo la esquina de
+     arriba, que lo demás del borde es para recortar) */
+  .vp-asa-fundido {
+    --asa-f: 32px;
+    top: 0;
+    height: 25px;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .vp-asa-fundido::before {
+    content: "";
+    position: absolute;
+    inset: 3px 8px auto;
+    height: 16px;
+    border-radius: 3px;
+    border: 1px solid #21170c;
+    background: #f3dfb4;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  }
+  .vp-menu button {
+    min-height: 44px;
+    font-size: 15px;
+  }
+
+  /* El pie: que elegir algo no mueva las pistas de sitio */
+  .vp-pie {
+    align-content: center;
+    min-height: 112px;
+    box-sizing: border-box;
+  }
+  .vp-pie .boton-secundario,
+  .vp-pie .boton-principal,
+  .vp-pie .boton-texto,
+  .vp-pie-botones.compacto .boton-secundario,
+  .vp-fundido-campo select,
+  .vp-pie .vp-voz-texto {
+    min-height: 44px;
+    padding-block: 8px;
+    font-size: 15px;
+  }
+  .vp-dedo-panel .vp-fundido-campo {
+    flex: 1 1 340px;
+  }
+  .vp-dedo-panel .vp-pie-botones {
+    margin: 0;
+  }
+}
+/* El móvil de pie: sin volumen en cada fila (sale abajo, ancho, al tocar su nombre) y los botones en dos filas */
+@media (max-width: 600px) and (pointer: coarse) {
+  .vp {
+    --vp-fila-base: 76px;
+    --vp-nombres: 132px;
+  }
+  .vp-cab:not(.vp-cab-letra) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: 28px 36px;
+    gap: 4px;
+    padding: 0 6px 0 9px;
+  }
+  .vp-cab:not(.vp-cab-letra) .vp-cab-icono {
+    width: 26px;
+    height: 26px;
+  }
+  .vp-cab:not(.vp-cab-letra) .vp-cab-nombre {
+    grid-area: 1 / 2 / 2 / 4;
+    font-size: 13px;
+  }
+  .vp-cab-voz .vp-cab-boton {
+    line-height: 1.05;
+  }
+  .vp-cab-voz .vp-cab-boton small {
+    font-size: 10.5px;
+  }
+  .vp-cab .vp-ms.candado {
+    grid-area: 2 / 3;
+    height: 36px;
+  }
+  .vp-cab .vp-cab-vol {
+    display: none;
+  }
+  .vp-tecla {
+    width: 33px;
+    height: 40px;
+  }
+  .vp-control .vp-tocar {
+    width: 40px;
+  }
+  .vp-control .vp-mandos > button {
+    min-width: 38px;
+    width: 38px;
+    height: 40px;
+    min-height: 40px;
+  }
+  .vp-dedo-barra {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
+    gap: 5px;
+  }
+  .vp-dedo-barra button {
+    min-width: 0;
+    max-width: none;
+    min-height: 54px;
+    font-size: 11.5px;
+  }
+  .vp-dedo-barra button.peligro:last-child {
+    margin-left: 0;
+  }
+  .vp-ancha {
+    grid-template-columns: auto minmax(0, 1fr) 4.4em;
+    gap: 8px;
+  }
+  .vp-pie {
+    max-height: 46vh;
+  }
+}
+/* El móvil tumbado: hay poco alto, así que las herramientas van sin nombre y las filas, más bajas */
+@media (max-height: 500px) and (pointer: coarse) {
+  .vp {
+    --vp-fila-base: 66px;
+  }
+  .vp-cab:not(.vp-cab-letra) {
+    grid-template-rows: 26px 32px;
+    row-gap: 2px;
+  }
+  .vp-cab:not(.vp-cab-letra) .vp-cab-icono {
+    width: 26px;
+    height: 26px;
+  }
+  .vp-cab .vp-ms,
+  .vp-cab-voz .vp-ms.m,
+  .vp-cab .vp-cab-vol {
+    height: 32px;
+  }
+  .vp-cab .vp-ms.candado {
+    height: 26px;
+  }
+  /* (todo arriba en una fila: el nombre de la canción no hace falta, y se acerca con dos dedos) */
+  .vp-control {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "listo transporte pantalla mandos";
+    gap: 8px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .vp-control h2,
+  .vp-control .vp-mandos > [aria-label="Alejar"],
+  .vp-control .vp-mandos > [aria-label="Acercar"] {
+    display: none;
+  }
+  .vp-tecla {
+    width: 38px;
+    height: 36px;
+  }
+  .vp-control .vp-tocar {
+    width: 46px;
+  }
+  .vp-herramientas {
+    padding-block: 3px;
+  }
+  .vp-herramientas .vp-rejilla button,
+  .vp-herramientas .vp-insp-boton,
+  .vp-herramientas .vp-auto-boton,
+  .vp-herramientas .vp-exp-boton {
+    min-width: 44px;
+  }
+  .vp-herramientas .vp-rejilla button,
+  .vp-herramientas .vp-insp-boton,
+  .vp-herramientas .vp-auto-boton,
+  .vp-herramientas .vp-exp-boton,
+  .vp-herramientas .vp-iman-boton,
+  .vp-herramientas .vp-ajustes-boton,
+  .vp-herramientas .vp-ayuda-boton,
+  .vp-herramientas select {
+    min-height: 40px;
+  }
+  .vp-herramientas .vp-insp-boton span,
+  .vp-herramientas .vp-exp-boton span,
+  .vp-herramientas button .vp-herr-nombre,
+  .vp-herramientas .vp-rejilla button .vp-herr-nombre {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  .vp-pie {
+    min-height: 74px;
+    padding-top: 5px;
+    padding-bottom: calc(5px + env(safe-area-inset-bottom, 0px));
+  }
+  .vp-dedo {
+    gap: 4px;
+  }
+  .vp-pie .vp-dedo-titulo {
+    -webkit-line-clamp: 1;
+    font-size: 12.5px;
+  }
+  .vp-dedo-barra {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .vp-dedo-barra button {
+    min-height: 44px;
+    gap: 1px;
+    padding: 2px;
+    font-size: 11px;
+  }
+  .vp-dedo-barra svg {
+    width: 19px;
+    height: 19px;
+  }
+  .vp-dedo-panel {
+    padding-block: 2px;
+  }
+}
+/* En el móvil, de pie o tumbado, la barra de herramientas es una sola fila que se desliza con el dedo; lo que abre
+   ⚙ sale abajo (dentro de la fila quedaría cortado) */
+@media (max-width: 600px) and (pointer: coarse), (max-height: 500px) and (pointer: coarse) {
+  .vp-herramientas {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .vp-herramientas::-webkit-scrollbar,
+  .vp-dedo-barra::-webkit-scrollbar {
+    display: none;
+  }
+  .vp-ajustes-caja {
+    position: fixed;
+    top: auto;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
+    width: auto;
+    max-height: 72vh;
+    overflow-y: auto;
+  }
+}
+/* El iPad pequeño tumbado: que la barra quepa en una fila, sin el nombre de la canción a medias */
+@media (min-width: 901px) and (max-width: 1100px) and (pointer: coarse) {
+  .vp-control h2 {
+    display: none;
+  }
+  .vp-herramientas select {
+    width: 88px;
+  }
+}
+@media (max-width: 440px) and (pointer: coarse) {
+  .vp-lcd-celda b,
+  .vp-lcd-pos b {
+    font-size: 14px;
+  }
+  .vp-lcd-pos b {
+    min-width: 5.6em;
+  }
+  .vp-lcd-celda small {
+    font-size: 9px;
+  }
+}
+@media (max-width: 400px) and (pointer: coarse) {
+  .vp-tecla {
+    width: 30px;
+  }
+  .vp-control .vp-tocar {
+    width: 36px;
+  }
 }
