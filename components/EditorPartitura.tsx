@@ -13,6 +13,9 @@
 // no lee pentagrama: los números, más grandes, y el ritmo debajo. «PDF» la reparte en hojas A4 (lib/pistas/partituraPdf) para guardarla, imprimirla o mandarla al
 // equipo, con las demás partituras. Solo cambia lo escrito: el sonido de la pista no se toca. «Oír lo escrito» lo toca con el piano
 // de cola (una versión ligera, lib/piano/cola) desde la línea, para comparar con lo que suena.
+//
+// Para corregirla de oído, al tocar una nota (o moverla) suenan su trozo de la grabación y lo escrito, o lo que se
+// elija en «Al tocar»; pulsada, se repite (lib/pistas/oirPartitura).
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { usePosicion, type Posicion } from "@/lib/pistas/posicion";
@@ -39,6 +42,9 @@ import { anchoCabecera, medirPentagrama } from "@/lib/pistas/dibujoPartitura";
 import Pentagrama, { CabeceraPentagrama, Figura, SignoTresillo } from "./Pentagrama";
 import { PianoCola } from "@/lib/piano/cola";
 import { BateriaSintetica, nombreGolpe, otraPieza } from "@/lib/pistas/bateria";
+import { usePulsar } from "@/components/usePulsar";
+import { OirPartitura, type LectorTrozos, type QueSuena } from "@/lib/pistas/oirPartitura";
+import { leerPreferencias } from "@/lib/preferencias";
 import { guardarArchivo } from "@/lib/pistas/exportar";
 import { hacerPdf, nombrePdf } from "@/lib/pistas/partituraPdf";
 
@@ -63,8 +69,18 @@ const FIGURAS = [
   { v: 2, nombre: "Corchea" },
   { v: 1, nombre: "Semicorchea" },
 ];
+const BAJANDO_PIANO = "Preparando el piano (solo la primera vez)…";
+const SIN_PIANO = "No se ha podido bajar el piano: comprueba la conexión y toca otra vez la nota.";
 const TRAS_AFINAR = "La tablatura ya va con esa afinación. Tus notas siguen igual: «Volver a escuchar» busca también las que solo caben en ella.";
 const CLAVE_VISTA = "galileo:partitura-vista";
+/** Lo que suena al tocar una nota */
+const CLAVE_AL_TOCAR = "galileo:partitura-al-tocar";
+const AL_TOCAR: { que: QueSuena; nombre: string }[] = [
+  { que: "las-dos", nombre: "Grabación y escrito" },
+  { que: "grabacion", nombre: "La grabación" },
+  { que: "escrito", nombre: "Lo escrito" },
+  { que: "nada", nombre: "Sin sonido" },
+];
 type Vista = "pentagrama" | "tablatura" | "notas";
 /** Lo que lleva el PDF de una guitarra o un bajo */
 const EN_PDF = [
@@ -114,6 +130,10 @@ interface Props {
   /** La afinación y la cejilla de esta pista o toma */
   leerCuerdas: (i: ConCuerdas) => Cuerdas;
   guardarCuerdas: (i: ConCuerdas, c: Cuerdas) => void;
+  /** Su grabación, para oírla a trozos */
+  abrirSonido: () => Promise<LectorTrozos>;
+  /** Suena la canción (entonces las notas no suenan al tocarlas) */
+  tocando: boolean;
   onIr: (s: number) => void;
   onCerrar: () => void;
 }
@@ -128,7 +148,16 @@ const leerVista = (): Vista => {
   }
 };
 
-export default function EditorPartitura({ pestanas, cancion, equipo, nombre, color, instrumento, tocada, notacion, posicion, cargar, guardar, leerCuerdas, guardarCuerdas, onIr, onCerrar }: Props) {
+const leerAlTocar = (): QueSuena => {
+  try {
+    const v = localStorage.getItem(CLAVE_AL_TOCAR);
+    return AL_TOCAR.find((x) => x.que === v)?.que ?? "las-dos";
+  } catch {
+    return "las-dos";
+  }
+};
+
+export default function EditorPartitura({ pestanas, cancion, equipo, nombre, color, instrumento, tocada, notacion, posicion, cargar, guardar, leerCuerdas, guardarCuerdas, abrirSonido, tocando, onIr, onCerrar }: Props) {
   const [instr, setInstr] = useState<InstrumentoPartitura>(instrumento ?? "voz");
   // (la batería, solo para las pistas de batería: las demás no se leen como golpes)
   const instrumentos: InstrumentoPartitura[] = instrumento === "bateria" ? [...INSTRUMENTOS, "bateria"] : INSTRUMENTOS;
@@ -150,6 +179,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const [fig, setFig] = useState({ v: 4, puntillo: false });
   const [oyendo, setOyendo] = useState<"no" | "cargando" | "si">("no");
   const [aviso, setAviso] = useState<string | null>(null);
+  const [alTocar, setAlTocar] = useState<QueSuena>(leerAlTocar);
   const [escuchando, setEscuchando] = useState(false);
   /** Lo cambiado a mano sobre la partitura `de`, con sus pasos atrás y adelante */
   const [cambios, setCambios] = useState<{ de: Partitura; ahora: Estado; atras: Estado[]; adelante: Estado[] } | null>(null);
@@ -264,6 +294,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     );
     hacer({ notas: r.notas });
     setSel(r.pref);
+    // (otra altura u otro sitio: que se oiga cómo queda)
+    if (nueva.midi !== n.midi || nueva.q !== n.q) oirNota(nueva);
   };
   const subir = (semitonos: number) => {
     const n = sel !== null ? estado.notas[sel] : null;
@@ -316,8 +348,14 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const anadir = (q: number, midi: number, izq: boolean, cuerda?: number) => {
     // (esa tecla ya está tocada, con una mano o con la otra; o, en la tablatura sola, esa cuerda)
     const ya = cuerda !== undefined ? estado.notas.findIndex((n, i) => n.q === q && trastes?.[i]?.cuerda === cuerda) : conAcordes ? estado.notas.findIndex((n) => n.q === q && n.midi === midi) : -1;
-    if (ya >= 0) setSel(ya);
-    else meter(estado.notas, { midi, q, d: duraEn(fig.v, fig.puntillo, q, izq), ...(izq ? { izq } : {}), ...(cuerda !== undefined ? { cuerda } : {}) });
+    if (ya >= 0) {
+      setSel(ya);
+      oirNota(estado.notas[ya]);
+      return;
+    }
+    const nueva = { midi, q, d: duraEn(fig.v, fig.puntillo, q, izq), ...(izq ? { izq } : {}), ...(cuerda !== undefined ? { cuerda } : {}) };
+    meter(estado.notas, nueva);
+    oirNota(nueva);
   };
   /**
    * En la tablatura sola, el traste en que entra una nota puesta en esa cuerda: donde tiene la mano el acorde al que se
@@ -470,6 +508,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
       parar();
       return;
     }
+    oido.current?.soltar(true);
     if (!p || !p.notas.length) return;
     const ctx = new AudioContext();
     // (con el piano elegido en la Mesa, sin sus efectos; la batería, con una sencilla hecha aquí)
@@ -516,6 +555,39 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     s.raf = requestAnimationFrame(seguir);
   };
 
+  // ---- Oír cada nota al tocarla o cambiarla (lib/pistas/oirPartitura) ----
+  const oido = useRef<OirPartitura | null>(null);
+  useEffect(
+    () => () => {
+      oido.current?.cerrar();
+      oido.current = null;
+    },
+    [esBateria],
+  );
+  /** Suena una nota: la grabación en su sitio y lo escrito. `repetir`: mientras siga pulsada */
+  const oirNota = (n: NotaEscrita | undefined, repetir = false) => {
+    // (con la canción o «Oír lo escrito» sonando, no: se taparían)
+    if (!p || !n || alTocar === "nada" || tocando || sonando.current) return;
+    const o = (oido.current ??= new OirPartitura(
+      () => abrirSonido(),
+      esBateria,
+      12 * Math.log2(leerPreferencias().la4 / 440),
+      (como) => setAviso(como === "bajando" ? BAJANDO_PIANO : como === "falla" ? SIN_PIANO : null),
+    ));
+    const [ini, fin] = [segundoDeQ(p, n.q), segundoDeQ(p, n.q + n.d)];
+    if (!repetir && o.suena(ini, fin)) o.cambiar(n.midi);
+    else o.tocar({ ini, fin, midi: n.midi }, alTocar, repetir);
+  };
+  const cambiarAlTocar = (que: QueSuena) => {
+    setAlTocar(que);
+    oido.current?.soltar(true);
+    try {
+      localStorage.setItem(CLAVE_AL_TOCAR, que);
+    } catch {
+      /* sin almacenamiento */
+    }
+  };
+
   const ir = (q: number) => {
     if (p) onIr(segundoDeQ(p, q));
   };
@@ -525,6 +597,10 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     const n = estado.notas[i];
     if (n) ir(n.q);
   };
+
+  const pulsarNota = (i: number) => oirNota(estado.notas[i], true);
+  const levantarNota = (no?: boolean) => oido.current?.soltar(no);
+  const enNota = usePulsar({ onElegir: elegir, onPulsar: pulsarNota, onLevantar: levantarNota });
 
   // ---- Las teclas (solo mientras está abierta: ver esTeclaDePartitura) ----
   const teclas = useRef<(e: KeyboardEvent) => void>(() => undefined);
@@ -549,7 +625,11 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
       else {
         const lado = k === "ArrowLeft" ? -1 : 1;
         if (e.shiftKey) mover(lado);
-        else if (estado.notas.length) elegir(sel === null ? (lado > 0 ? 0 : estado.notas.length - 1) : Math.max(0, Math.min(estado.notas.length - 1, sel + lado)));
+        else if (estado.notas.length) {
+          const cual = sel === null ? (lado > 0 ? 0 : estado.notas.length - 1) : Math.max(0, Math.min(estado.notas.length - 1, sel + lado));
+          elegir(cual);
+          oirNota(estado.notas[cual]);
+        }
       }
       e.preventDefault();
     };
@@ -638,7 +718,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
             ? `${textoNota(sel)}${dedo ? ` · ${dedo.cuerda + 1}.ª cuerda, ${dedo.traste ? `traste ${dedo.traste}` : "al aire"}` : mastil ? " · no cabe en esta afinación" : ""}. ${penta && !solaTab ? "Arrástrala arriba o abajo, o usa los botones." : "Cámbiala con los botones."}`
             : lapiz
               ? solaTab ? "Toca una cuerda donde quieras poner una nota; con ▲ y ▼ le cambias el traste." : `Toca el pentagrama donde quieras poner una nota${conAcordes ? " (encima de otra, se suma a su acorde)" : ""}.`
-              : `${Math.round(p.bpm)} por minuto · ${p.compas}/4 · ${notas.length} notas en ${compases} compases. Toca ${solaTab ? "un número para cambiarlo" : "una nota para cambiarla"}.${sinSitio ? ` ${sinSitio === 1 ? "Una no cabe en esta afinación y va" : `${sinSitio} no caben en esta afinación y van`} ${solaTab ? "con un «?»" : "sin número"}.` : ""}${p.lector ? ` ${p.lector}` : ""}${p.porQueAqui ? ` ${p.porQueAqui}` : ""}`;
+              : `${Math.round(p.bpm)} por minuto · ${p.compas}/4 · ${notas.length} notas en ${compases} compases. Toca ${solaTab ? "un número" : esBateria ? "un golpe" : "una nota"} para ${alTocar === "nada" ? "" : solaTab || esBateria ? "oírlo y " : "oírla y "}${solaTab || esBateria ? "cambiarlo" : "cambiarla"}.${sinSitio ? ` ${sinSitio === 1 ? "Una no cabe en esta afinación y va" : `${sinSitio} no caben en esta afinación y van`} ${solaTab ? "con un «?»" : "sin número"}.` : ""}${p.lector ? ` ${p.lector}` : ""}${p.porQueAqui ? ` ${p.porQueAqui}` : ""}`;
 
   return (
     <section
@@ -658,6 +738,19 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
             {instrumentos.map((i) => (
               <option key={i} value={i}>
                 {REGISTROS[i].nombre}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="vp-notas-mando vp-parti-altocar" title="Qué suena al tocar una nota de la partitura">
+          <span>Al tocar</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d={alTocar === "nada" ? "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5ZM16 9.5l5 5M21 9.5l-5 5" : "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5ZM15.5 9a4.5 4.5 0 0 1 0 6M18.2 6.5a8 8 0 0 1 0 11"} />
+          </svg>
+          <select value={alTocar} onChange={(e) => cambiarAlTocar(e.target.value as QueSuena)} aria-label="Qué suena al tocar una nota">
+            {AL_TOCAR.map((x) => (
+              <option key={x.que} value={x.que}>
+                {x.nombre}
               </option>
             ))}
           </select>
@@ -922,7 +1015,12 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
                   lapiz={lapiz ? fig.v : null}
                   texto={textoNota}
                   onElegir={elegir}
-                  onArrastrar={(i, midi) => setArrastre({ i, midi })}
+                  onPulsar={pulsarNota}
+                  onLevantar={levantarNota}
+                  onArrastrar={(i, midi) => {
+                    setArrastre({ i, midi });
+                    oido.current?.cambiar(midi);
+                  }}
                   onSoltar={(i, midi) => {
                     cambiarNota(i, { midi });
                     setArrastre(null);
@@ -953,7 +1051,13 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
                         type="button"
                         className={`vp-parti-nota${n.izq ? " izq" : ""}${sel === i ? " elegida" : ""}`}
                         style={{ left: (n.q - qIni) * pxParte + 1, top: (alto - n.midi) * FILA + 1, width: w }}
-                        onClick={() => elegir(i)}
+                        {...enNota(i)}
+                        onClick={(e) => {
+                          // (con el teclado: el ratón y el dedo ya la han elegido al pulsar)
+                          if (e.detail) return;
+                          elegir(i);
+                          oirNota(n);
+                        }}
                         aria-label={textoNota(i)}
                         title={textoNota(i)}
                       >

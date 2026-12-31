@@ -11,6 +11,7 @@
 // sola se tocan los números, y el lápiz pone la nota en la cuerda que se toca.
 
 import { useEffect, useRef, useState, type PointerEvent as PE } from "react";
+import { usePulsar } from "@/components/usePulsar";
 import type { InstrumentoPartitura, NotaEscrita } from "@/lib/pistas/partitura";
 import type { Tonalidad } from "@/lib/pistas/afinarVoz";
 import { midiDePaso, qDeX, xDeQ, type CompasEscrito, type Evento, type Maqueta, type Numero } from "@/lib/pistas/pentagrama";
@@ -75,6 +76,9 @@ interface Props {
   lapiz: number | null;
   texto: (i: number) => string;
   onElegir: (i: number) => void;
+  /** Al poner el dedo (o el ratón) en una nota y al levantarlo (`no`: era para desplazar el papel) */
+  onPulsar: (i: number) => void;
+  onLevantar: (no?: boolean) => void;
   /** Mientras se arrastra una nota: la altura nueva (como suena) */
   onArrastrar: (i: number, midi: number) => void;
   /** Al soltarla, con la altura en que ha quedado */
@@ -87,11 +91,12 @@ interface Props {
   onFondo: () => void;
 }
 
-export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medidas, trastes, desde, hasta, sel, lapiz, texto, onElegir, onArrastrar, onSoltar, onAnadir, enCuerda, onFondo }: Props) {
+export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medidas, trastes, desde, hasta, sel, lapiz, texto, onElegir, onPulsar, onLevantar, onArrastrar, onSoltar, onAnadir, enCuerda, onFondo }: Props) {
   const svg = useRef<SVGSVGElement>(null);
   /** Arrastrando una nota: de qué línea y altura salió, dónde se puso el dedo y por dónde va (null: aún no se ha movido) */
   const gesto = useRef<{ i: number; paso: number; izq: boolean; antes: number; x0: number; y0: number; midi: number | null } | null>(null);
   const toque = useRef<{ x: number; y: number } | null>(null);
+  const enNumero = usePulsar({ onElegir, onPulsar, onLevantar });
   const [fantasma, setFantasma] = useState<Sitio | null>(null);
   const vistos = m.compases.filter((c) => (c.x + c.ancho) * esp >= desde && c.x * esp <= hasta);
 
@@ -193,6 +198,7 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
               onPointerDown={(ev) => {
                 ev.stopPropagation();
                 onElegir(k.nota);
+                onPulsar(k.nota);
                 gesto.current = { i: k.nota, paso: k.paso, izq: e.izq, antes: notas[k.nota].midi, x0: ev.clientX, y0: ev.clientY, midi: null };
                 ev.currentTarget.setPointerCapture(ev.pointerId);
               }}
@@ -209,11 +215,13 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
                 const g = gesto.current;
                 gesto.current = null;
                 if (g && g.midi !== null) onSoltar(g.i, g.midi);
+                if (g) onLevantar();
               }}
               onPointerCancel={() => {
                 const g = gesto.current;
                 gesto.current = null;
                 if (g && g.midi !== null) onSoltar(g.i, g.midi);
+                if (g) onLevantar(true);
               }}
             >
               <title>{texto(k.nota)}</title>
@@ -240,13 +248,7 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
                         width={medidas.solo ? 2.6 : 2}
                         height={medidas.cuerda * alto}
                         {...(medidas.solo ? { role: "button", "aria-label": texto(k.nota), "aria-pressed": sel === k.nota } : { "aria-hidden": true })}
-                        onPointerUp={(ev) => {
-                          const d = toque.current;
-                          if (!d || Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 6) return;
-                          ev.stopPropagation();
-                          toque.current = null;
-                          onElegir(k.nota);
-                        }}
+                        {...enNumero(k.nota)}
                       />
                     )
                   );

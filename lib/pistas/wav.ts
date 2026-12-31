@@ -62,6 +62,14 @@ export async function leerWav(blob: Blob, frames?: number): Promise<Int16Array> 
   }
 }
 
+/** Solo un trozo de una pista guardada (de la muestra `a` a la `b`), sin leerla entera. null: no es un WAV de los que hace el aparato */
+export async function leerTrozoWav(blob: Blob, a: number, b: number): Promise<Int16Array | null> {
+  if (!esNuestroWav(await blob.slice(0, CABECERA_WAV).arrayBuffer())) return null;
+  const en = (m: number) => Math.min(blob.size, CABECERA_WAV + Math.max(0, m) * 4);
+  const datos = await blob.slice(en(a), en(b)).arrayBuffer();
+  return new Int16Array(datos, 0, datos.byteLength >> 1);
+}
+
 function esNuestroWav(buffer: ArrayBuffer): boolean {
   if (buffer.byteLength < CABECERA_WAV) return false;
   const v = new DataView(buffer);

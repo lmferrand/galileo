@@ -29,7 +29,8 @@ import {
 import { clipsDeCancion, clipsPorFila, idClip, largoConClips, MINIMO_CLIP, sonDeFabrica, tomaRecortada } from "@/lib/pistas/clips";
 import { ESTIRAR_MAX, ESTIRAR_MIN, estirarSonido, MARGEN_ESTIRAR } from "@/lib/pistas/estirar";
 import { encimaDe, normalizarBucle, sumarPieza, type Fundidos } from "@/lib/pistas/fundidos";
-import { crearWav, leerWav } from "@/lib/pistas/wav";
+import { crearWav, leerTrozoWav, leerWav } from "@/lib/pistas/wav";
+import { recorte, type LectorTrozos } from "@/lib/pistas/oirPartitura";
 import { afinarVoz, analizarVoz, tonalidadDe, type Analisis, type Tonalidad } from "@/lib/pistas/afinarVoz";
 import { alturas, cambiarNotas, destinosDeMovidas, formasDeMovidas, notasDeVoz, tonalidadDeEscala } from "@/lib/pistas/notasVoz";
 import { esCopiaAlRitmo } from "@/lib/pistas/alRitmo";
@@ -1176,6 +1177,27 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
     } catch (err) {
       return motivoDe(err, "No se ha podido escuchar esa pista.");
     }
+  };
+  /** La grabación de esa toma o pista, para oírla a trozos al corregir su partitura */
+  const sonidoDeFuente = async (fuente: FuentePartitura): Promise<LectorTrozos> => {
+    const m = (s: number) => Math.round(s * FRECUENCIA);
+    if ("toma" in fuente) {
+      const t = tomasAhora.current.find((x) => x.id === fuente.toma);
+      if (!t) throw new Error("Esa toma ya no está.");
+      const datos = await fuenteDe(t);
+      return async (desde, hasta) => recorte(datos, m(desde) - t.desde, m(hasta) - t.desde);
+    }
+    const id = PISTAS[fuente.pista]?.id;
+    const blob = id && (await leerAudios(cancion.id, [id]))[id];
+    if (!blob) throw new Error("No encuentro esa pista en este aparato.");
+    // (las que guarda el aparato se leen a trozos; las que llegan en MP3, enteras)
+    let entera: Int16Array | null = null;
+    if (!(await leerTrozoWav(blob, 0, 1))) entera = await leerWav(blob, cancion.frames);
+    return async (desde, hasta) => {
+      const [a, b] = [m(desde), m(hasta)];
+      const trozo = entera ? null : await leerTrozoWav(blob, a, b);
+      return trozo ? recorte(trozo, Math.min(0, a), Math.min(0, a) + b - a) : recorte(entera ?? new Int16Array(0), a, b);
+    };
   };
   const motivoDe = (e: unknown, si: string) => {
     const m = (e as Error)?.message || "";
@@ -3881,6 +3903,7 @@ export default function Reproduccion({ cancion, onVolver, onRenombrada, mesaAlEn
         onAfinar={afinarToma}
         onNotas={notasToma}
         onPartitura={partituraDeFuente}
+        onSonido={sonidoDeFuente}
         onGuardarPartitura={(fuente, p) => guardarPartitura(cancion.id, fuente, p)}
         cuerdasPartitura={{ leer: (fuente, i) => leerCuerdas(cancion.id, fuente, i), guardar: (fuente, i, c) => guardarCuerdas(cancion.id, fuente, i, c) }}
         partituraAlEquipo={cancion.proyecto && cosasProyecto && !terminado ? partituraAlEquipo : undefined}
