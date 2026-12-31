@@ -8707,6 +8707,12 @@ body:has(.reacciones-barra) .app-pistas {
     column-gap: 8px;
   }
 }
+/* (en un portátil, sin los rótulos de «Tonalidad» y «Afinación»: lo que dicen se entiende solo, y cabe en una fila) */
+@media (hover: hover) and (pointer: fine) and (max-width: 1439px) {
+  .vp-parti-mandos label.vp-notas-mando > span {
+    display: none;
+  }
+}
 .vp-parti-grupo {
   display: inline-flex;
   border: 1px solid #0b0705;
@@ -8837,6 +8843,9 @@ body:has(.reacciones-barra) .app-pistas {
 }
 .pg-traste {
   font: 700 1.45px var(--f-ui);
+}
+.pg-numero {
+  font: 700 2px var(--f-ui);
 }
 .pg-tresillo {
   font: italic 700 1.75px "Times New Roman", "Tinos", "Liberation Serif", serif;

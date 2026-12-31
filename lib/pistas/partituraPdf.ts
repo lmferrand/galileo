@@ -3,10 +3,10 @@
 // trazos (no es una foto): se ve nítida a cualquier tamaño. El PDF lo escribe Galileo, sin ninguna librería.
 
 import type { Tonalidad } from "./afinarVoz";
-import { anchoCabecera, CUERDA, dibujarCabecera, dibujarCompas, LETRA, LINEA, lineas, margenLlave, medirPentagrama, SIGNOS, type MedidasPentagrama, type Pieza } from "./dibujoPartitura";
+import { anchoCabecera, dibujarCabecera, dibujarCompas, LETRA, LINEA, lineas, margenLlave, medirPentagrama, SIGNOS, type MedidasPentagrama, type Pieza } from "./dibujoPartitura";
 import type { Mastil } from "./cuerdas";
 import { REGISTROS, type Partitura } from "./partitura";
-import { AFINACION, maquetar, trastes as ponerTrastes, type CompasEscrito } from "./pentagrama";
+import { AFINACION, conTodas, maquetar, trastes as ponerTrastes, type CompasEscrito } from "./pentagrama";
 
 // ——— La hoja (puntos: 72 por pulgada) ———
 const ANCHO = 595.28;
@@ -16,6 +16,10 @@ const ARRIBA = 40;
 const ABAJO = 46;
 /** Un espacio del pentagrama: el tamaño de las partituras de atril */
 const ESP = 4.7;
+/** Y en la tablatura sola, algo más: los números, de unos 10 puntos */
+const ESP_SOLA = 5;
+/** Más aire debajo de cada línea de la tablatura sola (espacios): que el ritmo quede cerca de sus números y no de la de abajo */
+const AIRE_SOLA = 2.2;
 
 export interface DatosPdf {
   /** La canción */
@@ -25,6 +29,8 @@ export interface DatosPdf {
   partitura: Partitura;
   /** Con la tablatura debajo (si el instrumento la tiene) */
   tablatura: boolean;
+  /** Solo la tablatura, sin pentagrama y con el ritmo debajo */
+  sola?: boolean;
   /** Las cuerdas con que se toca, y cómo decirlo en la hoja (sin esto, la afinación estándar) */
   cuerdas?: Mastil & { texto: string | null };
 }
@@ -35,9 +41,9 @@ interface LineaPdf {
 }
 
 /** Los compases en líneas: cuántos van en cada una para que todas queden igual de llenas, y estirados hasta el margen */
-export function repartirEnLineas(compases: CompasEscrito[], t: Tonalidad, instrumento: Partitura["instrumento"], cuerdas: number, ancho = (ANCHO - 2 * MARGEN_X) / ESP): LineaPdf[] {
+export function repartirEnLineas(compases: CompasEscrito[], t: Tonalidad, instrumento: Partitura["instrumento"], cuerdas: number, solo = false, ancho = (ANCHO - 2 * MARGEN_X) / (solo ? ESP_SOLA : ESP)): LineaPdf[] {
   const n = compases.length;
-  const sitio = (a: number) => ancho - anchoCabecera(instrumento, t, a === 0);
+  const sitio = (a: number) => ancho - anchoCabecera(instrumento, t, a === 0, solo);
   // El mejor reparto: lo que se estira cada línea, al cuadrado (la última puede quedar corta)
   const coste: number[] = [0];
   const desde: number[] = [0];
@@ -72,7 +78,8 @@ export function repartirEnLineas(compases: CompasEscrito[], t: Tonalidad, instru
       x += c.ancho * k;
       return { ...c, x: x0, ancho: c.ancho * k, eventos };
     });
-    return { compases: estirados, medidas: medirPentagrama(estirados, cuerdas, REGISTROS[instrumento].dosManos) };
+    const medidas = medirPentagrama(estirados, cuerdas, REGISTROS[instrumento].dosManos, solo);
+    return { compases: estirados, medidas: solo ? { ...medidas, alto: medidas.alto + AIRE_SOLA } : medidas };
   });
 }
 
@@ -152,8 +159,8 @@ export function trazoPdf(d: string): string {
 /** El nombre en el PDF de cada signo («a-1» no vale: los nombres, sin guiones) */
 const NOMBRE = new Map(Object.keys(SIGNOS).map((k, i) => [k, `S${i}`]));
 /** La letra de cada texto: las cifras del compás y el TAB, en Times negrita; los trastes, en Helvetica negrita; el 3 de los tresillos, en Times negrita cursiva */
-const FUENTE = { compas: "F3", tab: "F3", traste: "F4", tresillo: "F2" } as const;
-const ANCHO_LETRA: Record<string, number> = { T: 0.667, A: 0.722, B: 0.667 };
+const FUENTE = { compas: "F3", tab: "F3", traste: "F4", numero: "F4", tresillo: "F2" } as const;
+const ANCHO_LETRA: Record<string, number> = { T: 0.667, A: 0.722, B: 0.667, "?": 0.611 };
 
 function ordenes(piezas: Pieza[]): string {
   const r: string[] = [];
@@ -165,7 +172,7 @@ function ordenes(piezas: Pieza[]): string {
     else if (p.t === "punto") r.push(`${trazoPdf(`M${p.x + p.r} ${p.y}A${p.r} ${p.r} 0 1 0 ${p.x - p.r} ${p.y}A${p.r} ${p.r} 0 1 0 ${p.x + p.r} ${p.y}Z`)} f`);
     else {
       const tam = LETRA[p.clase];
-      const ancho = [...p.texto].reduce((a, c) => a + (ANCHO_LETRA[c] ?? (p.clase === "traste" ? 0.556 : 0.5)), 0) * tam;
+      const ancho = [...p.texto].reduce((a, c) => a + (ANCHO_LETRA[c] ?? (FUENTE[p.clase] === "F4" ? 0.556 : 0.5)), 0) * tam;
       r.push(`BT /${FUENTE[p.clase]} ${tam} Tf 1 0 0 -1 ${n3(p.x - ancho / 2)} ${n3(p.y)} Tm ${hex(p.texto)} Tj ET`);
     }
   }
@@ -178,12 +185,15 @@ const texto = (s: string, f: keyof typeof ANCHOS, tam: number, x: number, y: num
 };
 
 /** El PDF entero, en bytes, y cuántas hojas tiene */
-export function hacerPdf({ titulo, parte, partitura: p, tablatura, cuerdas }: DatosPdf): { bytes: Uint8Array<ArrayBuffer>; paginas: number } {
+export function hacerPdf({ titulo, parte, partitura: p, tablatura, sola, cuerdas }: DatosPdf): { bytes: Uint8Array<ArrayBuffer>; paginas: number } {
   const t = p.tonalidad;
   const afinacion = tablatura ? (cuerdas?.aire ?? AFINACION[p.instrumento]) : undefined;
-  const m = maquetar(p.notas, p.compas, p.uno, p.instrumento, t);
-  const trastes = afinacion ? ponerTrastes(p.notas, afinacion, cuerdas?.trastes) : null;
-  const filas = repartirEnLineas(m.compases, t, p.instrumento, afinacion?.length ?? 0);
+  const solo = !!sola && !!afinacion;
+  const esp = solo ? ESP_SOLA : ESP;
+  const m = maquetar(p.notas, p.compas, p.uno, p.instrumento, t, solo);
+  const dedos = afinacion ? ponerTrastes(p.notas, afinacion, cuerdas?.trastes) : null;
+  const trastes = solo && dedos ? conTodas(p.notas, dedos, afinacion) : dedos;
+  const filas = repartirEnLineas(m.compases, t, p.instrumento, afinacion?.length ?? 0, solo);
   const nombre = textoPdf(titulo) || "Partitura";
   const deQue = textoPdf(parte);
   const ancho = ANCHO - 2 * MARGEN_X;
@@ -193,7 +203,7 @@ export function hacerPdf({ titulo, parte, partitura: p, tablatura, cuerdas }: Da
   const hojas: LineaPdf[][] = [[]];
   let queda = ALTO - ARRIBA - ABAJO - CABECERA;
   for (const f of filas) {
-    const alto = f.medidas.alto * ESP;
+    const alto = f.medidas.alto * esp;
     if (alto > queda && hojas[hojas.length - 1].length) {
       hojas.push([]);
       queda = ALTO - ARRIBA - ABAJO;
@@ -220,7 +230,7 @@ export function hacerPdf({ titulo, parte, partitura: p, tablatura, cuerdas }: Da
       y += CABECERA;
     }
     // En las hojas llenas, el sitio que sobra se reparte entre las líneas
-    const alto = suyas.reduce((s, f) => s + f.medidas.alto * ESP, 0);
+    const alto = suyas.reduce((s, f) => s + f.medidas.alto * esp, 0);
     const sobra = ALTO - ABAJO - y - alto;
     const hueco = h < hojas.length - 1 || sobra < 90 ? Math.max(0, Math.min(18, sobra / Math.max(1, suyas.length - 1))) : 4;
     for (const f of suyas) {
@@ -229,16 +239,17 @@ export function hacerPdf({ titulo, parte, partitura: p, tablatura, cuerdas }: Da
       const primera = f === filas[0];
       const piezas: Pieza[] = [...lineas(medidas, fin.x + fin.ancho - margenLlave(p.instrumento), margenLlave(p.instrumento)), ...dibujarCabecera(p.instrumento, t, primera ? p.compas : null, medidas)];
       // (con tablatura, una raya a la izquierda une las dos cosas)
-      if (medidas.cuerdas) piezas.push({ t: "raya", x: -LINEA / 2, y: medidas.arriba, w: LINEA * 1.3, h: medidas.tab + (medidas.cuerdas - 1) * CUERDA - medidas.arriba });
+      const alza = solo ? medidas.tab : medidas.arriba;
+      if (medidas.cuerdas) piezas.push({ t: "raya", x: -LINEA / 2, y: alza, w: LINEA * 1.3, h: medidas.tab + (medidas.cuerdas - 1) * medidas.cuerda - alza });
       compases.forEach((c, i) => {
         const d = dibujarCompas(c, compases[i + 1] ?? null, c.c === ultimo.c, medidas, trastes, i === 0);
         for (const e of d.eventos) piezas.push(...e.piezas, ...e.cabezas.flatMap((k) => k.piezas));
         piezas.push(...d.resto);
       });
-      r.push(`q ${ESP} 0 0 ${-ESP} ${MARGEN_X} ${n3(ALTO - y)} cm\n${ordenes(piezas)}\nQ`);
+      r.push(`q ${esp} 0 0 ${-esp} ${MARGEN_X} ${n3(ALTO - y)} cm\n${ordenes(piezas)}\nQ`);
       // El número del primer compás de la línea (en la primera, solo si no es el 1)
-      if (compases[0].c > (primera ? 1 : 0)) r.push(texto(String(compases[0].c), "F1", 7.5, MARGEN_X, y + (medidas.arriba - (REGISTROS[p.instrumento].clave === "sol" ? 1.9 : 0.8)) * ESP, "izq", 0.35));
-      y += medidas.alto * ESP + hueco;
+      if (compases[0].c > (primera ? 1 : 0)) r.push(texto(String(compases[0].c), "F1", 7.5, MARGEN_X, y + (alza - (solo ? 0.6 : REGISTROS[p.instrumento].clave === "sol" ? 1.9 : 0.8)) * esp, "izq", 0.35));
+      y += medidas.alto * esp + hueco;
     }
     const pie = ALTO - 24;
     const derecha = hojas.length > 1 ? `${h + 1} / ${hojas.length}` : "";

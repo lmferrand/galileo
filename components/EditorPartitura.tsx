@@ -9,7 +9,8 @@
 // borra; con el lápiz se añaden. En un acorde (guitarra y piano), la altura y borrar son de la nota elegida; la
 // figura y moverla de sitio, del acorde entero. El botón del 3 pasa un tiempo a tresillo, o lo devuelve. ↶ ↷ dentro, y cada cambio se guarda solo en este aparato (lo guarda la
 // canción). En guitarra y bajo se elige con qué afinación y cejilla se toca (lib/pistas/cuerdas): de ellas salen los
-// números de la tablatura; «Otra cuerda» pasa la nota a otra cuerda y otro traste. «PDF» la reparte en hojas A4 (lib/pistas/partituraPdf) para guardarla, imprimirla o mandarla al
+// números de la tablatura; «Otra cuerda» pasa la nota a otra cuerda y otro traste. «Tablatura» la enseña sola, para quien
+// no lee pentagrama: los números, más grandes, y el ritmo debajo. «PDF» la reparte en hojas A4 (lib/pistas/partituraPdf) para guardarla, imprimirla o mandarla al
 // equipo, con las demás partituras. Solo cambia lo escrito: el sonido de la pista no se toca. «Oír lo escrito» lo toca con el piano
 // de cola (una versión ligera, lib/piano/cola) desde la línea, para comparar con lo que suena.
 
@@ -31,7 +32,7 @@ import {
   type NotaEscrita,
   type Partitura,
 } from "@/lib/pistas/partitura";
-import { acordeDe, enOtraCuerda, finDe, maquetar, nombreDe, ordenar, trastes as ponerTrastes, xDeQ } from "@/lib/pistas/pentagrama";
+import { acordeDe, conTodas, enOtraCuerda, finDe, maquetar, nombreDe, ordenar, trastes as ponerTrastes, xDeQ } from "@/lib/pistas/pentagrama";
 import { afinacionDe, afinacionesPara, CEJILLA_MAX, mastilDe, textoCuerdas, tieneCuerdas, type ConCuerdas, type Cuerdas } from "@/lib/pistas/cuerdas";
 import { cambiarTresillo, SEMI, TERCIO, tiempoDe, vaEnTres } from "@/lib/pistas/rejilla";
 import { anchoCabecera, medirPentagrama } from "@/lib/pistas/dibujoPartitura";
@@ -49,6 +50,8 @@ const TECLAS = 46;
 const REGLA = 22;
 /** Lo que mide el espacio entre líneas sin acercar (px) */
 const ESPACIO = 9;
+/** Y en la tablatura sola, que ocupa menos alto */
+const ESPACIO_SOLA = 11;
 /** Lo más pequeño que se pone solo para que quepan las dos manos del piano, o la tablatura */
 const ESPACIO_MIN = 6;
 const INSTRUMENTOS: InstrumentoPartitura[] = ["voz", "bajo", "guitarra", "piano"];
@@ -62,7 +65,13 @@ const FIGURAS = [
 ];
 const TRAS_AFINAR = "La tablatura ya va con esa afinación. Tus notas siguen igual: «Volver a escuchar» busca también las que solo caben en ella.";
 const CLAVE_VISTA = "galileo:partitura-vista";
-type Vista = "pentagrama" | "notas";
+type Vista = "pentagrama" | "tablatura" | "notas";
+/** Lo que lleva el PDF de una guitarra o un bajo */
+const EN_PDF = [
+  { que: "las-dos", nombre: "Pentagrama y tablatura" },
+  { que: "pentagrama", nombre: "Pentagrama" },
+  { que: "tablatura", nombre: "Tablatura" },
+] as const;
 
 /** Las teclas que son de la partitura mientras está abierta (la vista de pistas no las coge) */
 export function esTeclaDePartitura(e: KeyboardEvent): boolean {
@@ -112,7 +121,8 @@ interface Props {
 const esNegra = (m: number) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
 const leerVista = (): Vista => {
   try {
-    return localStorage.getItem(CLAVE_VISTA) === "notas" ? "notas" : "pentagrama";
+    const v = localStorage.getItem(CLAVE_VISTA);
+    return v === "notas" || v === "tablatura" ? v : "pentagrama";
   } catch {
     return "pentagrama";
   }
@@ -143,8 +153,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const [escuchando, setEscuchando] = useState(false);
   /** Lo cambiado a mano sobre la partitura `de`, con sus pasos atrás y adelante */
   const [cambios, setCambios] = useState<{ de: Partitura; ahora: Estado; atras: Estado[]; adelante: Estado[] } | null>(null);
-  /** El PDF: si están abiertos sus botones, si va con tablatura y cómo va (lo que se ha hecho con él) */
-  const [pdf, setPdf] = useState<{ abierto: boolean; tablatura: boolean; mandando: boolean; hecho: string | null }>({ abierto: false, tablatura: true, mandando: false, hecho: null });
+  /** El PDF: si están abiertos sus botones, qué lleva (en guitarra y bajo) y cómo va (lo que se ha hecho con él) */
+  const [pdf, setPdf] = useState<{ abierto: boolean; que: (typeof EN_PDF)[number]["que"]; mandando: boolean; hecho: string | null }>({ abierto: false, que: "las-dos", mandando: false, hecho: null });
   /** Arrastrando una nota: su altura de ahora (aún sin apuntar) */
   const [arrastre, setArrastre] = useState<{ i: number; midi: number } | null>(null);
   /** Lo que se ve de ancho (px), para dibujar solo esos compases */
@@ -197,6 +207,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   // ---- Las cuerdas (guitarra y bajo) ----
   const conCuerdas = tieneCuerdas(instr) ? instr : null;
   const mastil = conCuerdas ? mastilDe(conCuerdas, cuerdasDe[conCuerdas]) : null;
+  /** Se ve la tablatura sola, sin pentagrama */
+  const solaTab = vista === "tablatura" && !!mastil;
   const cambiarCuerdas = (cambio: Partial<Cuerdas>) => {
     if (!conCuerdas) return;
     const c = { ...cuerdasDe[conCuerdas], ...cambio };
@@ -262,7 +274,10 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     if (esBateria) return cambiarNota(sel, { midi: otraPieza(n.midi, semitonos > 0 ? 1 : -1, cogidas) });
     let midi = n.midi + semitonos;
     while (cogidas.has(midi)) midi += semitonos;
-    cambiarNota(sel, { midi });
+    // (en la tablatura sola, traste a traste por la misma cuerda mientras quepa; si no, por donde mejor le venga)
+    const traste = mastil && dedo && midi - mastil.aire[dedo.cuerda];
+    const cuerda = solaTab && mastil && dedo && Math.abs(semitonos) === 1 ? { cuerda: traste !== null && traste >= 0 && traste <= mastil.trastes ? dedo.cuerda : undefined } : {};
+    cambiarNota(sel, { midi, ...cuerda });
   };
   /** Si el tiempo en que cae ese sitio va en tresillo (en el piano, cada mano por su lado) */
   const enTresEn = (q: number, izq?: boolean) => vaEnTres(estado.notas, tiempoDe(q), !!izq);
@@ -298,11 +313,22 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     hacer({ notas: r.notas });
     setSel(r.pref);
   };
-  const anadir = (q: number, midi: number, izq: boolean) => {
-    // (esa tecla ya está tocada, con una mano o con la otra)
-    const ya = conAcordes ? estado.notas.findIndex((n) => n.q === q && n.midi === midi) : -1;
+  const anadir = (q: number, midi: number, izq: boolean, cuerda?: number) => {
+    // (esa tecla ya está tocada, con una mano o con la otra; o, en la tablatura sola, esa cuerda)
+    const ya = cuerda !== undefined ? estado.notas.findIndex((n, i) => n.q === q && trastes?.[i]?.cuerda === cuerda) : conAcordes ? estado.notas.findIndex((n) => n.q === q && n.midi === midi) : -1;
     if (ya >= 0) setSel(ya);
-    else meter(estado.notas, { midi, q, d: duraEn(fig.v, fig.puntillo, q, izq), ...(izq ? { izq } : {}) });
+    else meter(estado.notas, { midi, q, d: duraEn(fig.v, fig.puntillo, q, izq), ...(izq ? { izq } : {}), ...(cuerda !== undefined ? { cuerda } : {}) });
+  };
+  /**
+   * En la tablatura sola, el traste en que entra una nota puesta en esa cuerda: donde tiene la mano el acorde al que se
+   * suma o, si va suelta, el último de esa cuerda en el compás de al lado (si no lo hay, al aire). Luego se cambia con ▲ ▼
+   */
+  const enCuerda = (q: number, cuerda: number) => {
+    const puestas = estado.notas.flatMap((n, i) => (trastes?.[i] ? [{ lejos: Math.abs(n.q - q), ...trastes[i] }] : []));
+    const juntas = puestas.filter((x) => x.lejos === 0 && x.traste > 0).map((x) => x.traste);
+    const cerca = puestas.filter((x) => x.cuerda === cuerda && x.lejos <= partes).sort((a, b) => a.lejos - b.lejos)[0];
+    const traste = juntas.length ? Math.min(...juntas) : (cerca?.traste ?? 0);
+    return { traste, midi: (mastil?.aire[cuerda] ?? 0) + traste };
   };
   /** En el piano, pasa la nota elegida a la otra mano (al otro pentagrama) */
   const cambiarMano = () => {
@@ -365,7 +391,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   /** Qué parte es, en el título: «Bajo», «Voz (Toma 3)» */
   const parte = nombre.toLowerCase().includes(deInstrumento.toLowerCase()) ? nombre : `${deInstrumento} (${nombre})`;
   const archivoPdf = nombrePdf(cancion, parte);
-  const hoja = pdf.abierto && p && estado.notas.length ? hacerPdf({ titulo: cancion, parte, partitura: p, tablatura: pdf.tablatura, ...(conCuerdas && mastil ? { cuerdas: { ...mastil, texto: textoCuerdas(conCuerdas, cuerdasDe[conCuerdas], notacion) } } : {}) }) : null;
+  const hoja = pdf.abierto && p && estado.notas.length ? hacerPdf({ titulo: cancion, parte, partitura: p, tablatura: pdf.que !== "pentagrama", sola: pdf.que === "tablatura", ...(conCuerdas && mastil ? { cuerdas: { ...mastil, texto: textoCuerdas(conCuerdas, cuerdasDe[conCuerdas], notacion) } } : {}) }) : null;
   const movil = typeof navigator !== "undefined" && /iPhone|iPad|Android/i.test(navigator.userAgent);
   const guardarPdf = async () => {
     if (!hoja) return;
@@ -388,11 +414,12 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const compases = cUltimo - cPrimero + 1;
   const partes = p ? partesCompas(p) : 4 * DIVISIONES;
   // (el pentagrama)
-  const m = p ? maquetar(notas, p.compas, p.uno, instr, t) : null;
+  const m = p ? maquetar(notas, p.compas, p.uno, instr, t, solaTab) : null;
   // (en el piano, del tamaño en que se ven las dos manos, y en guitarra y bajo, el pentagrama y la tablatura; según la de partida, para que no cambie al arrastrar una nota)
-  const altoEntero = (dosManos || mastil) && base?.notas.length ? medirPentagrama(maquetar(base.notas, base.compas, base.uno, instr, base.tonalidad).compases, mastil?.aire.length ?? 0, dosManos).alto : 0;
-  const esp = zoom * (altoEntero && altoVisto ? Math.max(ESPACIO_MIN, Math.min(ESPACIO, (altoVisto - REGLA) / altoEntero)) : ESPACIO);
-  const medidas = m ? medirPentagrama(m.compases, mastil?.aire.length ?? 0, dosManos) : null;
+  const altoEntero = (dosManos || mastil) && base?.notas.length ? medirPentagrama(maquetar(base.notas, base.compas, base.uno, instr, base.tonalidad, solaTab).compases, mastil?.aire.length ?? 0, dosManos, solaTab).alto : 0;
+  const espMax = solaTab ? ESPACIO_SOLA : ESPACIO;
+  const esp = zoom * (altoEntero && altoVisto ? Math.max(ESPACIO_MIN, Math.min(espMax, (altoVisto - REGLA) / altoEntero)) : espMax);
+  const medidas = m ? medirPentagrama(m.compases, mastil?.aire.length ?? 0, dosManos, solaTab) : null;
   const trastes = mastil ? ponerTrastes(notas, mastil.aire, mastil.trastes) : null;
   /** Dónde se toca la elegida, y todo con ella en la cuerda siguiente (null: no hay otra) */
   const dedo = sel !== null ? (trastes?.[sel] ?? null) : null;
@@ -401,7 +428,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     if (conOtraCuerda) hacer({ notas: conOtraCuerda });
   };
   const sinSitio = trastes ? trastes.filter((x) => !x).length : 0;
-  const cabecera = anchoCabecera(instr, t) * esp;
+  const cabecera = anchoCabecera(instr, t, true, solaTab) * esp;
   // (las notas a su altura)
   const semi = 12 * zoom;
   const pxParte = semi / SEMI;
@@ -411,7 +438,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const filas = Array.from({ length: alto - (min - 2) + 1 }, (_, k) => alto - k);
   const qIni = p ? inicioCompas(p, cPrimero) : 0;
   // (la batería, siempre en el pentagrama: en «Notas» cada fila sería una nota, no una pieza)
-  const penta = vista === "pentagrama" || esBateria;
+  const penta = vista !== "notas" || esBateria;
   const izq = penta ? cabecera : TECLAS;
   const ancho = penta ? (m?.ancho ?? 0) * esp : compases * partes * pxParte;
   const altoLienzo = penta ? (medidas?.alto ?? 0) * esp : filas.length * FILA;
@@ -608,10 +635,10 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
               ? "La gráfica no ha encontrado ningún golpe de batería en esta pista."
               : `No se oye ninguna nota clara como ${REGISTROS[instr].nombre.toLowerCase()}: prueba con otro instrumento.`
           : sel !== null && notas[sel]
-            ? `${textoNota(sel)}${dedo ? ` · ${dedo.cuerda + 1}.ª cuerda, ${dedo.traste ? `traste ${dedo.traste}` : "al aire"}` : mastil ? " · no cabe en esta afinación" : ""}. ${penta ? "Arrástrala arriba o abajo, o usa los botones." : "Cámbiala con los botones."}`
+            ? `${textoNota(sel)}${dedo ? ` · ${dedo.cuerda + 1}.ª cuerda, ${dedo.traste ? `traste ${dedo.traste}` : "al aire"}` : mastil ? " · no cabe en esta afinación" : ""}. ${penta && !solaTab ? "Arrástrala arriba o abajo, o usa los botones." : "Cámbiala con los botones."}`
             : lapiz
-              ? `Toca el pentagrama donde quieras poner una nota${conAcordes ? " (encima de otra, se suma a su acorde)" : ""}.`
-              : `${Math.round(p.bpm)} por minuto · ${p.compas}/4 · ${notas.length} notas en ${compases} compases. Toca una nota para cambiarla.${sinSitio ? ` ${sinSitio === 1 ? "Una no cabe en esta afinación y va" : `${sinSitio} no caben en esta afinación y van`} sin número.` : ""}${p.lector ? ` ${p.lector}` : ""}${p.porQueAqui ? ` ${p.porQueAqui}` : ""}`;
+              ? solaTab ? "Toca una cuerda donde quieras poner una nota; con ▲ y ▼ le cambias el traste." : `Toca el pentagrama donde quieras poner una nota${conAcordes ? " (encima de otra, se suma a su acorde)" : ""}.`
+              : `${Math.round(p.bpm)} por minuto · ${p.compas}/4 · ${notas.length} notas en ${compases} compases. Toca ${solaTab ? "un número para cambiarlo" : "una nota para cambiarla"}.${sinSitio ? ` ${sinSitio === 1 ? "Una no cabe en esta afinación y va" : `${sinSitio} no caben en esta afinación y van`} ${solaTab ? "con un «?»" : "sin número"}.` : ""}${p.lector ? ` ${p.lector}` : ""}${p.porQueAqui ? ` ${p.porQueAqui}` : ""}`;
 
   return (
     <section
@@ -644,7 +671,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
           aria-expanded={pdf.abierto}
           onClick={() => {
             setLapiz(false);
-            setPdf((x) => ({ ...x, abierto: !x.abierto, hecho: null }));
+            // (la que se está viendo)
+            setPdf((x) => ({ ...x, abierto: !x.abierto, que: x.abierto ? x.que : solaTab ? "tablatura" : x.que === "tablatura" ? "las-dos" : x.que, hecho: null }));
           }}
           disabled={!notas.length}
           aria-label="La partitura en PDF"
@@ -667,9 +695,13 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
       {hoja && (
         <div className="vp-parti-mandos" role="toolbar" aria-label="La partitura en PDF">
           {mastil && (
-            <button type="button" role="switch" aria-checked={pdf.tablatura} className={`vp-notas-iman${pdf.tablatura ? " activo" : ""}`} onClick={() => setPdf((x) => ({ ...x, tablatura: !x.tablatura, hecho: null }))}>
-              Con tablatura
-            </button>
+            <span className="vp-parti-grupo" role="group" aria-label="Qué lleva el PDF">
+              {EN_PDF.map((k) => (
+                <button key={k.que} type="button" className={pdf.que === k.que ? "activo" : ""} aria-pressed={pdf.que === k.que} onClick={() => setPdf((x) => ({ ...x, que: k.que, hecho: null }))}>
+                  {k.nombre}
+                </button>
+              ))}
+            </span>
           )}
           <button type="button" className="vp-parti-pdf" onClick={() => void guardarPdf()}>
             {movil ? "Guardar o compartir" : "Guardar el PDF"}
@@ -688,9 +720,14 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
         <div className="vp-parti-mandos" role="toolbar" aria-label="Corregir la partitura">
           {!esBateria && (
             <span className="vp-parti-grupo" role="group" aria-label="Cómo verla">
-              <button type="button" className={penta ? "activo" : ""} aria-pressed={penta} onClick={() => cambiarVista("pentagrama")}>
+              <button type="button" className={penta && !solaTab ? "activo" : ""} aria-pressed={penta && !solaTab} onClick={() => cambiarVista("pentagrama")}>
                 Pentagrama
               </button>
+              {mastil && (
+                <button type="button" className={solaTab ? "activo" : ""} aria-pressed={solaTab} onClick={() => cambiarVista("tablatura")} title="Solo la tablatura: los números, más grandes, y el ritmo debajo">
+                  Tablatura
+                </button>
+              )}
               <button type="button" className={penta ? "" : "activo"} aria-pressed={!penta} onClick={() => cambiarVista("notas")}>
                 Notas
               </button>
@@ -709,7 +746,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
             </button>
           </span>
           {penta && (
-            <button type="button" role="switch" aria-checked={lapiz} className={`vp-notas-iman${lapiz ? " activo" : ""}`} onClick={() => setLapiz(!lapiz)} title="Pon notas nuevas tocando el pentagrama">
+            <button type="button" role="switch" aria-checked={lapiz} className={`vp-notas-iman${lapiz ? " activo" : ""}`} onClick={() => setLapiz(!lapiz)} title={solaTab ? "Pon notas nuevas tocando una cuerda" : "Pon notas nuevas tocando el pentagrama"}>
               Lápiz
             </button>
           )}
@@ -795,7 +832,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
               </button>
             )}
           </span>
-          {!esBateria && (
+          {/* (la tablatura sola no lleva armadura) */}
+          {!esBateria && !solaTab && (
             <label className="vp-notas-mando">
             <span>Tonalidad</span>
             <select
@@ -877,7 +915,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
                   tonalidad={t}
                   esp={esp}
                   medidas={medidas}
-                  trastes={trastes}
+                  trastes={solaTab && mastil && trastes ? conTodas(notas, trastes, mastil.aire) : trastes}
                   desde={ventana.desde - cabecera}
                   hasta={ventana.hasta}
                   sel={sel}
@@ -890,6 +928,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
                     setArrastre(null);
                   }}
                   onAnadir={anadir}
+                  enCuerda={enCuerda}
                   onFondo={() => setSel(null)}
                 />
               </div>

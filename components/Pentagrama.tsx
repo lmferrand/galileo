@@ -2,19 +2,20 @@
 
 // El pentagrama dibujado (lib/pistas/pentagrama dice qué va en cada sitio; lib/pistas/dibujoPartitura, qué hay
 // que pintar), sobre papel y en una sola línea larga que avanza con la canción, con la tablatura debajo si es
-// guitarra o bajo. El piano, en dos pentagramas: arriba la mano derecha y abajo la izquierda.
+// guitarra o bajo (o la tablatura sola, con el ritmo debajo). El piano, en dos pentagramas: arriba la mano derecha y abajo la izquierda.
 // Todo en «espacios» del pentagrama: la escala la pone el SVG. Solo se dibujan los compases que se ven.
 //
 // Con el ratón o con el dedo: tocar una nota la elige; arrastrarla arriba o abajo la cambia de línea (con la
 // alteración de la armadura); con el lápiz, tocar un sitio vacío pone una nota nueva allí. En un acorde, cada
-// nota se toca por su lado: en su cabeza o, más fácil con el dedo, en su número de la tablatura.
+// nota se toca por su lado: en su cabeza o, más fácil con el dedo, en su número de la tablatura. En la tablatura
+// sola se tocan los números, y el lápiz pone la nota en la cuerda que se toca.
 
 import { useEffect, useRef, useState, type PointerEvent as PE } from "react";
 import type { InstrumentoPartitura, NotaEscrita } from "@/lib/pistas/partitura";
 import type { Tonalidad } from "@/lib/pistas/afinarVoz";
-import { midiDePaso, qDeX, xDeQ, type CompasEscrito, type Dedo, type Evento, type Maqueta } from "@/lib/pistas/pentagrama";
+import { midiDePaso, qDeX, xDeQ, type CompasEscrito, type Evento, type Maqueta, type Numero } from "@/lib/pistas/pentagrama";
 import { DIVISIONES, SEMI, TERCIO } from "@/lib/pistas/rejilla";
-import { anchoCabecera, ayudas, CUERDA, dibujarCabecera, dibujarCompas, lineas, margenLlave, SIGNOS, techoDe, yDe, type MedidasPentagrama, type Pieza } from "@/lib/pistas/dibujoPartitura";
+import { anchoCabecera, ayudas, dibujarCabecera, dibujarCompas, lineas, margenLlave, SIGNOS, techoDe, yDe, type MedidasPentagrama, type Pieza } from "@/lib/pistas/dibujoPartitura";
 import { CABEZA, CABEZA_HUECA, CABEZA_REDONDA, CORCHETE } from "@/lib/pistas/glifos";
 
 /** Las piezas de la partitura (lib/pistas/dibujoPartitura), en SVG */
@@ -49,7 +50,7 @@ const Lineas = ({ medidas, ancho, x = 0 }: { medidas: MedidasPentagrama; ancho: 
 
 /** La clave, la armadura y el compás: se quedan a la izquierda mientras se desplaza lo demás */
 export function CabeceraPentagrama({ instrumento, tonalidad, compas, esp, medidas }: { instrumento: InstrumentoPartitura; tonalidad: Tonalidad; compas: number; esp: number; medidas: MedidasPentagrama }) {
-  const ancho = anchoCabecera(instrumento, tonalidad);
+  const ancho = anchoCabecera(instrumento, tonalidad, true, medidas.solo);
   return (
     <svg className="pg" width={ancho * esp} height={medidas.alto * esp} viewBox={`0 0 ${ancho} ${medidas.alto}`} aria-hidden="true">
       <Lineas medidas={medidas} ancho={ancho} x={margenLlave(instrumento)} />
@@ -65,7 +66,7 @@ interface Props {
   tonalidad: Tonalidad;
   esp: number;
   medidas: MedidasPentagrama;
-  trastes: (Dedo | null)[] | null;
+  trastes: (Numero | null)[] | null;
   /** Lo que se ve (px): solo se dibujan esos compases */
   desde: number;
   hasta: number;
@@ -78,18 +79,20 @@ interface Props {
   onArrastrar: (i: number, midi: number) => void;
   /** Al soltarla, con la altura en que ha quedado */
   onSoltar: (i: number, midi: number) => void;
-  /** `izq`: en el pentagrama de abajo (la mano izquierda del piano) */
-  onAnadir: (q: number, midi: number, izq: boolean) => void;
+  /** `izq`: en el pentagrama de abajo (la mano izquierda del piano); `cuerda`: en la tablatura sola, la que se ha tocado */
+  onAnadir: (q: number, midi: number, izq: boolean, cuerda?: number) => void;
+  /** En la tablatura sola: en qué traste entra una nota puesta ahí, y cuál es */
+  enCuerda: (q: number, cuerda: number) => { traste: number; midi: number };
   /** Tocar el papel sin lápiz */
   onFondo: () => void;
 }
 
-export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medidas, trastes, desde, hasta, sel, lapiz, texto, onElegir, onArrastrar, onSoltar, onAnadir, onFondo }: Props) {
+export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medidas, trastes, desde, hasta, sel, lapiz, texto, onElegir, onArrastrar, onSoltar, onAnadir, enCuerda, onFondo }: Props) {
   const svg = useRef<SVGSVGElement>(null);
   /** Arrastrando una nota: de qué línea y altura salió, dónde se puso el dedo y por dónde va (null: aún no se ha movido) */
   const gesto = useRef<{ i: number; paso: number; izq: boolean; antes: number; x0: number; y0: number; midi: number | null } | null>(null);
   const toque = useRef<{ x: number; y: number } | null>(null);
-  const [fantasma, setFantasma] = useState<{ q: number; paso: number; izq: boolean } | null>(null);
+  const [fantasma, setFantasma] = useState<Sitio | null>(null);
   const vistos = m.compases.filter((c) => (c.x + c.ancho) * esp >= desde && c.x * esp <= hasta);
 
   // Con el dedo en una nota: si va más arriba o abajo que de lado, mueve la nota (y el papel se queda quieto);
@@ -107,7 +110,7 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
   }, []);
 
   /** Qué parte (lib/pistas/rejilla) y qué línea de qué pentagrama hay en un punto de la pantalla (null: fuera del pentagrama) */
-  const donde = (e: PE): { q: number; paso: number; izq: boolean } | null => {
+  const donde = (e: PE): Sitio | null => {
     const r = svg.current?.getBoundingClientRect();
     if (!r || !lapiz) return null;
     const x = (e.clientX - r.left) / esp;
@@ -115,16 +118,17 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
     // (entre los dos del piano, el que esté más cerca)
     const izq = medidas.izq > 0 && y > (medidas.arriba + 4 + medidas.izq) / 2;
     const paso = Math.round((techoDe(medidas, izq) + 4 - y) * 2);
-    if (paso < -9 || paso > 18 || (medidas.tab && y > medidas.tab - 1)) return null;
+    const cuerda = medidas.solo ? Math.round((y - medidas.tab) / medidas.cuerda) : undefined;
+    if (cuerda !== undefined ? cuerda < 0 || cuerda >= medidas.cuerdas : paso < -9 || paso > 18 || (medidas.tab && y > medidas.tab - 1)) return null;
     // Las figuras cortas van a su rejilla; de la negra en adelante, a los tiempos; en un tresillo, a los tercios
     const c = m.compases.find((k) => x >= k.x && x < k.x + k.ancho) ?? m.compases[m.compases.length - 1];
     if (!c) return null;
     const cerca = c.eventos.filter((k) => k.izq === izq).reduce((a, b) => (Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a));
     // (encima o debajo de una nota: en su sitio; en un silencio, sin salirse de él)
-    if (cerca.cabezas.length) return { q: notas[cerca.cabezas[0].nota].q, paso, izq };
+    if (cerca.cabezas.length) return { q: notas[cerca.cabezas[0].nota].q, paso, izq, cuerda };
     const rejilla = cerca.tres ? TERCIO : Math.min(DIVISIONES, lapiz * SEMI);
     const q = c.q + Math.round((qDeX(m, x) - c.q) / rejilla) * rejilla;
-    return { q: Math.max(cerca.q, Math.min(q, cerca.q + cerca.d - (cerca.tres ? TERCIO : SEMI))), paso, izq };
+    return { q: Math.max(cerca.q, Math.min(q, cerca.q + cerca.d - (cerca.tres ? TERCIO : SEMI))), paso, izq, cuerda };
   };
 
   return (
@@ -135,7 +139,7 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
       height={medidas.alto * esp}
       viewBox={`0 0 ${m.ancho} ${medidas.alto}`}
       role="group"
-      aria-label="Pentagrama"
+      aria-label={medidas.solo ? "Tablatura" : "Pentagrama"}
       onPointerDown={(e) => {
         toque.current = { x: e.clientX, y: e.clientY };
       }}
@@ -149,7 +153,8 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
         if (!t || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 6) return;
         const d = donde(e);
         setFantasma(null);
-        if (d) onAnadir(d.q, midiDePaso(d.paso, instrumento, tonalidad, d.izq), d.izq);
+        if (d?.cuerda !== undefined) onAnadir(d.q, enCuerda(d.q, d.cuerda).midi, false, d.cuerda);
+        else if (d) onAnadir(d.q, midiDePaso(d.paso, instrumento, tonalidad, d.izq), d.izq);
         else if (!lapiz) onFondo();
       }}
       onPointerCancel={() => {
@@ -160,14 +165,19 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
       {vistos.map((c) => (
         <Compas key={c.c} c={c} sig={m.compases[m.compases.indexOf(c) + 1] ?? null} final={c === m.compases[m.compases.length - 1]} medidas={medidas} trastes={trastes} sel={sel} />
       ))}
-      {fantasma && lapiz && (
+      {fantasma?.cuerda !== undefined && lapiz && (
+        <text className="pg-numero pg-fantasma" x={xDeQ(m, fantasma.q)} y={medidas.tab + fantasma.cuerda * medidas.cuerda + 0.7} textAnchor="middle" aria-hidden="true">
+          {enCuerda(fantasma.q, fantasma.cuerda).traste}
+        </text>
+      )}
+      {fantasma && fantasma.cuerda === undefined && lapiz && (
         <g className="pg-fantasma" aria-hidden="true">
           <Piezas piezas={ayudas(xDeQ(m, fantasma.q), fantasma.paso, techoDe(medidas, fantasma.izq))} />
           <path d={lapiz >= 16 ? CABEZA_REDONDA : lapiz >= 8 ? CABEZA_HUECA : CABEZA} transform={`translate(${xDeQ(m, fantasma.q)} ${yDe(techoDe(medidas, fantasma.izq), fantasma.paso)})`} />
         </g>
       )}
       {/* Encima de todo, la zona de cada nota para tocarla y arrastrarla */}
-      {vistos.map((c) =>
+      {!medidas.solo && vistos.map((c) =>
         c.eventos.map((e) =>
           zonas(e, techoDe(medidas, e.izq)).map(({ k, y, alto }) => (
             <rect
@@ -211,7 +221,7 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
           )),
         ),
       )}
-      {/* Y los números de la tablatura: tocar uno elige su nota */}
+      {/* Y los números de la tablatura: tocar uno elige su nota (en la tablatura sola, si va suelto, también justo encima y debajo) */}
       {trastes &&
         vistos.map((c) =>
           c.eventos.map((e) =>
@@ -219,16 +229,17 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
               ? null
               : e.cabezas.map((k) => {
                   const t = trastes[k.nota];
+                  const alto = medidas.solo && e.cabezas.length === 1 && !lapiz ? 3 : 1;
                   return (
                     t && (
                       <rect
                         key={`t${e.q}:${k.nota}`}
                         className="pg-toque tab"
-                        x={e.x - 1}
-                        y={medidas.tab + (t.cuerda - 0.5) * CUERDA}
-                        width={2}
-                        height={CUERDA}
-                        aria-hidden="true"
+                        x={e.x - (medidas.solo ? 1.3 : 1)}
+                        y={medidas.tab + (t.cuerda - alto / 2) * medidas.cuerda}
+                        width={medidas.solo ? 2.6 : 2}
+                        height={medidas.cuerda * alto}
+                        {...(medidas.solo ? { role: "button", "aria-label": texto(k.nota), "aria-pressed": sel === k.nota } : { "aria-hidden": true })}
                         onPointerUp={(ev) => {
                           const d = toque.current;
                           if (!d || Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 6) return;
@@ -244,6 +255,14 @@ export default function Pentagrama({ m, notas, instrumento, tonalidad, esp, medi
         )}
     </svg>
   );
+}
+
+/** Un sitio del papel donde poner una nota: la parte y la línea del pentagrama, o la cuerda en la tablatura sola */
+interface Sitio {
+  q: number;
+  paso: number;
+  izq: boolean;
+  cuerda: number | undefined;
 }
 
 /** Hasta dónde llega, arriba y abajo, la zona de tocar de cada nota: en un acorde, hasta la mitad de la de al lado */
@@ -271,7 +290,8 @@ function Compas({ c, sig, final, medidas, trastes, sel }: { c: CompasEscrito; si
           </g>
           {e.cabezas.map((k) => (
             <g key={k.nota} className={sel === k.nota ? "pg-nota elegida" : "pg-nota"}>
-              {sel === k.nota && <ellipse className="pg-halo" cx={k.x} cy={k.y} rx={1.35} ry={e.cabezas.length === 1 ? 1.15 : 0.75} />}
+              {/* (en la tablatura sola, alrededor del número) */}
+              {sel === k.nota && (!medidas.solo || k.piezas.length > 0) && <ellipse className="pg-halo" cx={k.x} cy={k.y} rx={medidas.solo ? 1.9 : 1.35} ry={medidas.solo ? 1.05 : e.cabezas.length === 1 ? 1.15 : 0.75} />}
               <Piezas piezas={k.piezas} />
             </g>
           ))}

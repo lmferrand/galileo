@@ -285,6 +285,8 @@ export interface Maqueta {
 
 /** Lo que ocupa cada figura (espacios) */
 const anchoFigura = (d: number) => 1.9 + 1.5 * Math.log2(Math.max(1, d / SEMI));
+/** Lo que se abre todo en la tablatura sola, para que quepan sus números, que son más grandes */
+const NUMERO = 0.9;
 /** Sitio antes de la primera nota del compás, de una alteración y de un corchete suelto */
 const MARGEN = 1.5;
 const ALTERACION = 1.15;
@@ -420,8 +422,11 @@ function ponerTreses(eventos: Evento[]): number[][] {
   return [...por.values()];
 }
 
-/** Todo el pentagrama: los compases desde el de la primera nota hasta el de la última, con su sitio */
-export function maquetar(notas: NotaEscrita[], compas: number, uno: number, instrumento: InstrumentoPartitura, t: Tonalidad): Maqueta {
+/**
+ * Todo el pentagrama: los compases desde el de la primera nota hasta el de la última, con su sitio. Con `soloTab`
+ * (la tablatura sola), las figuras son solo el ritmo: todas a la misma altura, sin alteraciones y con más sitio para los números.
+ */
+export function maquetar(notas: NotaEscrita[], compas: number, uno: number, instrumento: InstrumentoPartitura, t: Tonalidad, soloTab = false): Maqueta {
   const L = compas * DIVISIONES;
   const q0 = uno * DIVISIONES;
   const deArmadura = alteraciones(armadura(t));
@@ -431,7 +436,7 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
   const perc = instrumento === "bateria";
   const nombres = notas.map((n) => deletrear(escrita(n.midi, instrumento), t));
   // (la batería: cada pieza en su sitio del pentagrama de percusión)
-  const pasos = perc ? notas.map((n) => pasoGolpe(n.midi)) : nombres.map((n, k) => n.octava * 7 + n.letra - LINEA_BAJA[claveDe(instrumento, abajo(notas[k], instrumento))]);
+  const pasos = soloTab ? notas.map(() => 4) : perc ? notas.map((n) => pasoGolpe(n.midi)) : nombres.map((n, k) => n.octava * 7 + n.letra - LINEA_BAJA[claveDe(instrumento, abajo(notas[k], instrumento))]);
   // Cada mano, con sus acordes y por cuál va
   const manos = (REGISTROS[instrumento].dosManos ? [false, true] : [false]).map((izq) => {
     const acordes: Acorde[] = [];
@@ -464,6 +469,7 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
       const estado = new Map<number, number>();
       for (const e of suyos)
         for (const c of e.cabezas) {
+          if (soloTab) continue;
           if (perc) {
             c.cruz = conCruz(notas[c.nota].midi);
             continue;
@@ -486,9 +492,9 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
         const sube = g.reduce((s, h) => s + (suyos[h].cabezas.length ? peso(suyos[h]) : 0), 0) < 0;
         for (const h of g) suyos[h].sube = sube;
       }
-      // (la batería, a una sola voz: todas las plicas arriba)
-      if (perc) for (const e of suyos) e.sube = true;
-      for (const e of suyos) colocarCabezas(e);
+      // (la batería, a una sola voz, y el ritmo de la tablatura: todas las plicas arriba)
+      if (perc || soloTab) for (const e of suyos) e.sube = true;
+      if (!soloTab) for (const e of suyos) colocarCabezas(e);
       grupos.push(...unidos.map((g) => g.map((h) => h + eventos.length)));
       tresillos.push(...treses.map((g) => g.map((h) => h + eventos.length)));
       eventos.push(...suyos);
@@ -504,7 +510,7 @@ export function maquetar(notas: NotaEscrita[], compas: number, uno: number, inst
       dentro += Math.max(...suyos.map(({ e }) => anchoAlteraciones(e) + (e.sube ? 0 : aparte(e))));
       for (const { e } of suyos) e.x = x + dentro;
       mapa.push({ q, x: x + dentro });
-      dentro += anchoFigura((principios[j + 1] ?? fin) - q) + Math.max(...suyos.map(({ e, h }) => (e.puntillo ? 0.4 : 0) + (e.sube ? aparte(e) : 0) + (e.cabezas.length && e.fig <= 2 && !unidas.has(h) ? CORCHETE : 0)));
+      dentro += (soloTab ? NUMERO : 0) + anchoFigura((principios[j + 1] ?? fin) - q) + Math.max(...suyos.map(({ e, h }) => (e.puntillo ? 0.4 : 0) + (e.sube ? aparte(e) : 0) + (e.cabezas.length && e.fig <= 2 && !unidas.has(h) ? CORCHETE : 0)));
     });
     const ancho = Math.max(dentro, 7);
     for (const e of eventos) if (e.entero) e.x = x + ancho / 2;
@@ -674,6 +680,28 @@ export function trastes(notas: NotaEscrita[], cuerdas: number[], tope = TRASTES)
     k = pasos[i].de[k];
   }
   return elegidas.reverse().flat();
+}
+
+/** Lo que se escribe de una nota en la tablatura: su cuerda y su traste (null: no cabe en esas cuerdas, va un «?») */
+export interface Numero {
+  cuerda: number;
+  traste: number | null;
+}
+/** Los números de la tablatura sola: como no hay pentagrama donde verlas, las que no caben también salen, con un «?» en la cuerda libre más cercana */
+export function conTodas(notas: NotaEscrita[], dedos: (Dedo | null)[], cuerdas: number[]): Numero[] {
+  const cogidas = new Map<number, Set<number>>();
+  dedos.forEach((d, i) => d && cogidas.set(notas[i].q, (cogidas.get(notas[i].q) ?? new Set()).add(d.cuerda)));
+  return dedos.map((d, i) => {
+    if (d) return d;
+    const { q, midi } = notas[i];
+    const suyas = cogidas.get(q) ?? new Set();
+    const cerca = cuerdas.findIndex((c) => c <= midi);
+    const ideal = cerca < 0 ? cuerdas.length - 1 : cerca;
+    const libres = cuerdas.flatMap((_, c) => (suyas.has(c) ? [] : [c])).sort((a, b) => Math.abs(a - ideal) - Math.abs(b - ideal));
+    const cuerda = libres[0] ?? ideal;
+    cogidas.set(q, suyas.add(cuerda));
+    return { cuerda, traste: null };
+  });
 }
 
 /**
