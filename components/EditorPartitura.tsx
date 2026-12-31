@@ -44,6 +44,7 @@ import { PianoCola } from "@/lib/piano/cola";
 import { BateriaSintetica, nombreGolpe, otraPieza } from "@/lib/pistas/bateria";
 import { usePulsar } from "@/components/usePulsar";
 import { OirPartitura, type LectorTrozos, type QueSuena } from "@/lib/pistas/oirPartitura";
+import { BucleCompas, VELOCIDADES, type QueBucle } from "@/lib/pistas/bucleCompas";
 import { leerPreferencias } from "@/lib/preferencias";
 import { guardarArchivo } from "@/lib/pistas/exportar";
 import { hacerPdf, nombrePdf } from "@/lib/pistas/partituraPdf";
@@ -80,6 +81,12 @@ const AL_TOCAR: { que: QueSuena; nombre: string }[] = [
   { que: "grabacion", nombre: "La grabación" },
   { que: "escrito", nombre: "Lo escrito" },
   { que: "nada", nombre: "Sin sonido" },
+];
+/** Lo que suena al repetir un compás */
+const EN_BUCLE: { que: QueBucle; nombre: string }[] = [
+  { que: "las-dos", nombre: "Las dos" },
+  { que: "grabacion", nombre: "Grabación" },
+  { que: "escrito", nombre: "Lo escrito" },
 ];
 type Vista = "pentagrama" | "tablatura" | "notas";
 /** Lo que lleva el PDF de una guitarra o un bajo */
@@ -134,6 +141,8 @@ interface Props {
   abrirSonido: () => Promise<LectorTrozos>;
   /** Suena la canción (entonces las notas no suenan al tocarlas) */
   tocando: boolean;
+  /** Tocar o parar la canción */
+  onAlternar: () => void;
   onIr: (s: number) => void;
   onCerrar: () => void;
 }
@@ -157,7 +166,7 @@ const leerAlTocar = (): QueSuena => {
   }
 };
 
-export default function EditorPartitura({ pestanas, cancion, equipo, nombre, color, instrumento, tocada, notacion, posicion, cargar, guardar, leerCuerdas, guardarCuerdas, abrirSonido, tocando, onIr, onCerrar }: Props) {
+export default function EditorPartitura({ pestanas, cancion, equipo, nombre, color, instrumento, tocada, notacion, posicion, cargar, guardar, leerCuerdas, guardarCuerdas, abrirSonido, tocando, onAlternar, onIr, onCerrar }: Props) {
   const [instr, setInstr] = useState<InstrumentoPartitura>(instrumento ?? "voz");
   // (la batería, solo para las pistas de batería: las demás no se leen como golpes)
   const instrumentos: InstrumentoPartitura[] = instrumento === "bateria" ? [...INSTRUMENTOS, "bateria"] : INSTRUMENTOS;
@@ -181,6 +190,10 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const [aviso, setAviso] = useState<string | null>(null);
   const [alTocar, setAlTocar] = useState<QueSuena>(leerAlTocar);
   const [escuchando, setEscuchando] = useState(false);
+  /** El compás que se repite (null: ninguno), a qué velocidad y qué se oye de él */
+  const [bucle, setBucle] = useState<number | null>(null);
+  const [vel, setVel] = useState<number>(1);
+  const [queBucle, setQueBucle] = useState<QueBucle>("las-dos");
   /** Lo cambiado a mano sobre la partitura `de`, con sus pasos atrás y adelante */
   const [cambios, setCambios] = useState<{ de: Partitura; ahora: Estado; atras: Estado[]; adelante: Estado[] } | null>(null);
   /** El PDF: si están abiertos sus botones, qué lleva (en guitarra y bajo) y cómo va (lo que se ha hecho con él) */
@@ -233,6 +246,13 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   const t = estado.tonalidad;
   const notas = arrastre ? estado.notas.map((n, i) => (i === arrastre.i ? { ...n, midi: arrastre.midi } : n)) : estado.notas;
   const corregida = !!ed?.atras.length || (!!base?.corregida && !ed);
+  // (al echar a sonar la canción, o si se vuelve a escuchar la pista, el compás deja de repetirse)
+  const [tocaba, setTocaba] = useState(tocando);
+  if (tocaba !== tocando) {
+    setTocaba(tocando);
+    if (tocando) setBucle(null);
+  }
+  if (bucle !== null && (escuchando || !base)) setBucle(null);
 
   // ---- Las cuerdas (guitarra y bajo) ----
   const conCuerdas = tieneCuerdas(instr) ? instr : null;
@@ -509,6 +529,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
       return;
     }
     oido.current?.soltar(true);
+    setBucle(null);
     if (!p || !p.notas.length) return;
     const ctx = new AudioContext();
     // (con el piano elegido en la Mesa, sin sus efectos; la batería, con una sencilla hecha aquí)
@@ -566,8 +587,8 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
   );
   /** Suena una nota: la grabación en su sitio y lo escrito. `repetir`: mientras siga pulsada */
   const oirNota = (n: NotaEscrita | undefined, repetir = false) => {
-    // (con la canción o «Oír lo escrito» sonando, no: se taparían)
-    if (!p || !n || alTocar === "nada" || tocando || sonando.current) return;
+    // (con la canción, «Oír lo escrito» o un compás sonando, no: se taparían)
+    if (!p || !n || alTocar === "nada" || tocando || sonando.current || bucle !== null) return;
     const o = (oido.current ??= new OirPartitura(
       () => abrirSonido(),
       esBateria,
@@ -595,8 +616,85 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     setSel(i);
     setAviso((a) => (a === TRAS_AFINAR ? null : a));
     const n = estado.notas[i];
-    if (n) ir(n.q);
+    if (!n) return;
+    ir(n.q);
+    // (repitiendo un compás, pasa al suyo)
+    if (p && bucle !== null) setBucle(compasDe(p, n.q));
   };
+
+  // ---- Repetir un compás, con la grabación y lo escrito a la vez (lib/pistas/bucleCompas) ----
+  const motorBucle = useRef<BucleCompas | null>(null);
+  useEffect(
+    () => () => {
+      motorBucle.current?.cerrar();
+      motorBucle.current = null;
+    },
+    [esBateria],
+  );
+  const cBucle = bucle !== null && p && notas.length ? Math.max(cPrimero, Math.min(cUltimo, bucle)) : null;
+  /** Va a ese compás (o al que haya más cerca con notas) y lo repite */
+  const repetirCompas = (c: number) => {
+    if (!p) return;
+    const cual = Math.max(cPrimero, Math.min(cUltimo, c));
+    setBucle(cual);
+    ir(inicioCompas(p, cual));
+    if (elegida && compasDe(p, elegida.q) !== cual) setSel(null);
+  };
+  const alternarBucle = () => {
+    if (bucle !== null) return setBucle(null);
+    if (!p || !notas.length) return;
+    parar();
+    oido.current?.soltar(true);
+    const m = (motorBucle.current ??= new BucleCompas(
+      () => abrirSonido(),
+      esBateria,
+      12 * Math.log2(leerPreferencias().la4 / 440),
+      (como) => setAviso(como === "bajando" ? BAJANDO_PIANO : como === "falla" ? SIN_PIANO : null),
+    ));
+    m.despertar();
+    // El de la nota elegida; si no hay (o la canción iba sonando), el de la línea
+    // (se mira antes de parar la canción: con la marca ⚑, al parar la línea vuelve a ella)
+    const cual = compasDe(p, elegida && !tocando ? elegida.q : Math.round(qDeSegundo(p, posicion.leer())));
+    if (tocando) onAlternar();
+    repetirCompas(cual);
+  };
+  // (en cada cambio: si es el mismo compás, lo corregido entra sin cortar la vuelta)
+  useEffect(() => {
+    const m = motorBucle.current;
+    if (!m) return;
+    if (cBucle === null || !p || tocando) return m.parar();
+    const [a, b] = [inicioCompas(p, cBucle), inicioCompas(p, cBucle + 1)];
+    const suyas = notas.filter((n) => n.q < b && n.q + n.d > a).map((n) => ({ midi: n.midi, ini: segundoDeQ(p, n.q), fin: segundoDeQ(p, n.q + n.d) }));
+    m.poner({ ini: segundoDeQ(p, a), fin: segundoDeQ(p, b) }, vel, queBucle, suyas);
+  });
+  const enBucle = cBucle !== null;
+  // La línea que va por el compás
+  useEffect(() => {
+    const el = cabezalPiano.current;
+    if (!enBucle || !base || !el) return;
+    let raf = 0;
+    const seguir = () => {
+      const s = motorBucle.current?.ahora() ?? null;
+      el.style.display = s === null ? "none" : "block";
+      if (s !== null) el.style.transform = `translateX(${xPiano.current(qDeSegundo(base, s))}px)`;
+      raf = requestAnimationFrame(seguir);
+    };
+    raf = requestAnimationFrame(seguir);
+    return () => {
+      cancelAnimationFrame(raf);
+      el.style.display = "none";
+    };
+  }, [enBucle, base]);
+  /** Dónde se ve el compás que se repite (px) */
+  const iBucle = cBucle === null ? -1 : inicios.findIndex((k) => k.c === cBucle);
+  const tramoBucle = iBucle < 0 ? null : { x: izq + inicios[iBucle].x, w: (inicios[iBucle + 1]?.x ?? ancho) - inicios[iBucle].x };
+  const [xTramo, wTramo] = [tramoBucle?.x ?? null, tramoBucle?.w ?? 0];
+  // (al pasar de compás, que se vea entero)
+  useEffect(() => {
+    const c = cuerpo.current;
+    if (!c || xTramo === null) return;
+    if (xTramo - c.scrollLeft < izq || xTramo + wTramo - c.scrollLeft > c.clientWidth) c.scrollLeft = Math.max(0, xTramo - izq - 24);
+  }, [xTramo, wTramo, izq]);
 
   const pulsarNota = (i: number) => oirNota(estado.notas[i], true);
   const levantarNota = (no?: boolean) => oido.current?.soltar(no);
@@ -756,7 +854,18 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
           </select>
         </label>
         <button type="button" className={`boton-secundario vp-parti-oir${oyendo !== "no" ? " activo" : ""}`} onClick={() => void oir()} disabled={!notas.length}>
-          {oyendo === "cargando" ? "Preparando el piano…" : oyendo === "si" ? "■ Parar" : "▶ Oír lo escrito"}
+          {oyendo === "cargando" ? "Preparando el piano…" : oyendo === "si" ? "■ Parar" : <>▶ Oír<span className="vp-parti-largo"> lo escrito</span></>}
+        </button>
+        <button
+          type="button"
+          className={`boton-secundario vp-parti-oir${enBucle ? " activo" : ""}`}
+          aria-pressed={enBucle}
+          onClick={alternarBucle}
+          disabled={!notas.length || escuchando}
+          aria-label="Repetir un compás"
+          title="Repite un compás, con la grabación y lo escrito a la vez: corrígelo de oído y pasa al siguiente"
+        >
+          {enBucle ? "■ Compás" : "↻ Compás"}
         </button>
         <button
           type="button"
@@ -764,6 +873,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
           aria-expanded={pdf.abierto}
           onClick={() => {
             setLapiz(false);
+            setBucle(null);
             // (la que se está viendo)
             setPdf((x) => ({ ...x, abierto: !x.abierto, que: x.abierto ? x.que : solaTab ? "tablatura" : x.que === "tablatura" ? "las-dos" : x.que, hecho: null }));
           }}
@@ -983,6 +1093,36 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
           )}
         </div>
       )}
+      {cBucle !== null && !hoja && (
+        <div className="vp-parti-mandos vp-parti-bucle" role="toolbar" aria-label="El compás que se repite">
+          <span className="vp-parti-grupo compas">
+            <button type="button" disabled={cBucle <= cPrimero} onClick={() => repetirCompas(cBucle - 1)} aria-label="Compás anterior" title="Compás anterior">
+              ◀
+            </button>
+            <output aria-live="polite">
+              <span className="vp-parti-largo">Compás </span>
+              <b>{cBucle}</b> de {cUltimo}
+            </output>
+            <button type="button" disabled={cBucle >= cUltimo} onClick={() => repetirCompas(cBucle + 1)} aria-label="Compás siguiente" title="Compás siguiente">
+              ▶
+            </button>
+          </span>
+          <span className="vp-parti-grupo" role="group" aria-label="Velocidad">
+            {VELOCIDADES.map((v) => (
+              <button key={v} type="button" className={vel === v ? "activo" : ""} aria-pressed={vel === v} onClick={() => setVel(v)} title={v === 1 ? "A su velocidad" : "Más despacio, sin cambiar el tono"}>
+                {v * 100} %
+              </button>
+            ))}
+          </span>
+          <span className="vp-parti-grupo" role="group" aria-label="Qué suena">
+            {EN_BUCLE.map((x) => (
+              <button key={x.que} type="button" className={queBucle === x.que ? "activo" : ""} aria-pressed={queBucle === x.que} onClick={() => setQueBucle(x.que)}>
+                {x.nombre}
+              </button>
+            ))}
+          </span>
+        </div>
+      )}
       <p className={`vp-notas-ayuda${(!p && !error) || escuchando ? " afinando" : ""}`} aria-live="polite">
         {ayuda}
       </p>
@@ -991,11 +1131,12 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
           <div className="vp-notas-rejilla" style={{ width: izq + ancho, height: REGLA + altoLienzo }}>
             <div className="vp-parti-regla" style={{ marginLeft: izq, width: ancho }}>
               {inicios.map((k) => (
-                <button key={k.c} type="button" className="vp-parti-num" style={{ left: k.x }} onClick={() => ir(inicioCompas(p, k.c))} aria-label={`Ir al compás ${k.c}`}>
+                <button key={k.c} type="button" className="vp-parti-num" style={{ left: k.x }} onClick={() => (enBucle ? repetirCompas(k.c) : ir(inicioCompas(p, k.c)))} aria-label={enBucle ? `Repetir el compás ${k.c}` : `Ir al compás ${k.c}`}>
                   {k.c}
                 </button>
               ))}
             </div>
+            {tramoBucle && <div className="vp-parti-tramo" style={{ left: tramoBucle.x, width: tramoBucle.w, height: REGLA + altoLienzo }} aria-hidden="true" />}
             {penta && m && medidas ? (
               <div className="pg-fila" style={{ height: altoLienzo }}>
                 <div className="pg-cabecera" style={{ width: cabecera }}>

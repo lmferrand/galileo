@@ -1191,8 +1191,11 @@ export default function VistaPistas({
     if (!el || !lienzo) return;
     const medir = () => {
       // (el alto de siempre de una fila: --vp-fila-base, en pistas.css; con el dedo, más alta)
-      const base = parseFloat(getComputedStyle(el).getPropertyValue("--vp-fila-base")) || 56;
-      const filas = [...lienzo.querySelectorAll<HTMLElement>(".vp-carril[data-fila]")];
+      const estilo = getComputedStyle(el);
+      const base = parseFloat(estilo.getPropertyValue("--vp-fila-base")) || 56;
+      // (con el dedo, la voz vacía crece como las demás: sin contarla, el alto iba y venía un píxel sin parar)
+      const conVoz = estilo.getPropertyValue("--vp-voz-crece").trim() === "1";
+      const filas = [...lienzo.querySelectorAll<HTMLElement>(conVoz ? ".vp-carril[data-fila], .vp-carril-voz" : ".vp-carril[data-fila]")];
       if (!filas.length || !el.clientHeight) return;
       const ahora = filas[0].offsetHeight;
       const iguales = filas.filter((f) => Math.abs(f.offsetHeight - ahora) < 1).length;
@@ -6296,6 +6299,7 @@ export default function VistaPistas({
           guardar={(p) => onGuardarPartitura(fuenteAbajo.fuente, p)}
           abrirSonido={() => onSonido(fuenteAbajo.fuente)}
           tocando={tocando}
+          onAlternar={onAlternar}
           leerCuerdas={(i) => cuerdasPartitura.leer(fuenteAbajo.fuente, i)}
           guardarCuerdas={(i, c) => cuerdasPartitura.guardar(fuenteAbajo.fuente, i, c)}
           onIr={onIr}

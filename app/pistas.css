@@ -9875,6 +9875,7 @@ body:has(.reacciones-barra) .app-pistas {
 @media (pointer: coarse) {
   .vp {
     --vp-fila-base: 80px;
+    --vp-voz-crece: 1;
     --vp-nombres: 236px;
   }
   /* Cada pista: arriba, su dibujo, su nombre y el candado; debajo, M, S (o R) y el volumen */
@@ -10733,5 +10734,107 @@ body:has(.reacciones-barra) .app-pistas {
   .vp-fx-listo,
   .vp-fx-sonidos button {
     min-height: 42px;
+  }
+}
+
+/* ---- Repetir un compás de la partitura (v240) ---- */
+.vp-parti-tramo {
+  position: absolute;
+  top: 0;
+  z-index: 1;
+  background: rgba(127, 211, 195, 0.13);
+  box-shadow: inset 2px 0 0 rgba(127, 211, 195, 0.55), inset -2px 0 0 rgba(127, 211, 195, 0.55);
+  pointer-events: none;
+}
+.pg-papel-fondo .vp-parti-tramo {
+  background: rgba(20, 121, 106, 0.13);
+  box-shadow: inset 2px 0 0 rgba(20, 121, 106, 0.55), inset -2px 0 0 rgba(20, 121, 106, 0.55);
+}
+.vp-parti-bucle {
+  border-top: 1px solid rgba(127, 211, 195, 0.28);
+}
+.vp-parti-grupo.compas output {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 118px;
+  justify-content: center;
+  padding: 0 8px;
+  font: 600 12.5px var(--f-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--texto-2);
+  white-space: nowrap;
+}
+.vp-parti-grupo.compas output b {
+  font-size: 15px;
+  color: #bff0e6;
+}
+@media (pointer: coarse) {
+  .vp-parti-bucle .vp-parti-grupo button {
+    min-width: 50px;
+    height: 44px;
+  }
+  .vp-parti-grupo.compas button {
+    min-width: 54px;
+    font-size: 16px;
+  }
+}
+/* (en el móvil, sin lo que sobra: que quede sitio para la partitura; lo que no se ve, el lector de pantalla lo dice) */
+@media (max-width: 600px) {
+  .vp-parti-bucle {
+    gap: 8px;
+  }
+  .vp-parti-grupo.compas output {
+    min-width: 62px;
+    padding: 0 6px;
+  }
+  .vp-parti-grupo.compas button {
+    min-width: 46px;
+  }
+  .vp-parti-bucle .vp-parti-grupo:not(.compas) button {
+    min-width: 0;
+    padding: 0 8px;
+  }
+  .vp-parti-largo {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+/* (en un móvil estrecho, que ✕ no se vaya a otra fila) */
+@media (max-width: 380px) {
+  .vp-parti .vp-notas-barra {
+    column-gap: 5px;
+  }
+  .vp-parti .vp-notas-barra > label.vp-notas-mando:not(.vp-parti-altocar) > span {
+    display: none;
+  }
+  .vp-parti .vp-notas-barra > .vp-parti-oir {
+    padding-inline: 8px;
+  }
+}
+/* (en un iPad de 1024, lo mismo: solo «▶ Oír», y «Al tocar» sin su rótulo) */
+@media (min-width: 901px) and (max-width: 1100px) {
+  .vp-parti .vp-notas-barra > .vp-parti-altocar > span,
+  .vp-parti .vp-parti-oir > .vp-parti-largo {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .vp-parti .vp-notas-barra {
+    column-gap: 8px;
+  }
+}
+/* (en el iPad tumbado, sin el rótulo de «Se oye como»: con el botón nuevo, la cabecera se partía en dos filas) */
+@media (min-width: 761px) and (max-width: 1279px) {
+  .vp-parti .vp-notas-barra > label.vp-notas-mando:not(.vp-parti-altocar) > span {
+    display: none;
+  }
+  .vp-parti .vp-notas-titulo {
+    flex: 1 1 120px;
   }
 }
