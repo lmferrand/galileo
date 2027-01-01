@@ -1,5 +1,5 @@
 /* ============================================================
-   Aprender: el curso de guitarra (mapa de lecciones y lección)
+   Aprender: lecciones de canciones (la lista y la lección)
    ============================================================ */
 
 /* Colores oscuros siempre: va sobre la foto del estudio o la madera */
@@ -15,7 +15,6 @@
   --laton-claro: #f1d59d;
   --laton-osc: #8a6833;
   --peligro: #f08a72;
-  --acierto: #46e08a;
   color-scheme: dark;
   color: var(--texto);
   height: auto;
@@ -93,7 +92,7 @@ html.hueco:is([data-pestana="aprender"], :not([data-pestana])):has(.app-aprender
   }
 }
 
-/* ---------- El mapa ---------- */
+/* ---------- La lista ---------- */
 .aprender-intro h1 {
   margin-top: 8px;
   font-family: var(--f-display);
@@ -110,440 +109,1090 @@ html.hueco:is([data-pestana="aprender"], :not([data-pestana])):has(.app-aprender
 .aprender-intro a {
   color: var(--laton-claro);
 }
-.unidad {
-  margin-top: 22px;
+.aprender-aviso {
+  margin: 12px 0 0;
+  padding: 11px 14px;
+  border: 1px solid color-mix(in oklab, var(--peligro) 60%, transparent);
+  border-radius: 12px;
+  background: rgba(18, 10, 6, 0.86);
+  font-size: 14.5px;
+  line-height: 1.4;
 }
-.unidad h2 {
-  margin: 0 0 8px;
-  font-family: var(--f-display);
-  font-size: 21px;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.75);
-}
-.unidad ul {
+.lecciones {
   list-style: none;
-  margin: 0;
+  margin: 18px 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
-.leccion-boton {
-  width: 100%;
-  height: 100%;
-  min-height: 98px;
-  display: grid;
-  grid-template-rows: auto 1fr auto;
-  gap: 6px;
-  padding: 12px;
+.leccion-ficha {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--linea);
   border-radius: 16px;
-  border: 1px solid rgba(243, 226, 192, 0.2);
-  background: rgba(20, 10, 5, 0.5);
-  -webkit-backdrop-filter: blur(6px) saturate(1.3);
-  backdrop-filter: blur(6px) saturate(1.3);
-  color: var(--texto);
-  font: inherit;
+  background: rgba(24, 13, 8, 0.88);
+  overflow: hidden;
+}
+.leccion-abrir {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding: 16px;
   text-align: left;
-  cursor: pointer;
-  transition: transform 120ms ease;
 }
-.leccion-boton:active:not(:disabled) {
-  transform: scale(0.97);
+.leccion-disco {
+  flex: none;
+  width: 72px;
+  height: 72px;
 }
-.leccion-boton.siguiente {
-  border-color: transparent;
-  background: linear-gradient(160deg, color-mix(in oklab, var(--laton) 38%, rgba(20, 10, 5, 0.6)), rgba(20, 10, 5, 0.55));
-  box-shadow:
-    0 0 0 1.5px var(--laton-claro),
-    0 8px 22px rgba(0, 0, 0, 0.35);
+.leccion-datos {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
 }
-.leccion-boton.cerrada {
-  opacity: 0.55;
-  cursor: default;
+.leccion-datos b {
+  font-family: var(--f-display);
+  font-weight: 500;
+  font-size: 23px;
+  line-height: 1.15;
+  text-wrap: balance;
 }
-.leccion-num {
-  width: 28px;
-  height: 28px;
+.leccion-datos span {
+  font-size: 14.5px;
+  line-height: 1.35;
+  color: var(--texto-2);
+}
+.leccion-datos small {
+  font-size: 13px;
+  color: var(--texto-3);
+}
+.leccion-pie {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 46px;
+  padding: 0 6px 0 16px;
+  border-top: 1px solid var(--linea);
+  font-size: 13.5px;
+  color: var(--texto-2);
+}
+.leccion-pie span {
+  flex: 1;
+}
+.leccion-pie button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  font-weight: 700;
+  color: var(--texto-2);
+}
+.leccion-pie .si {
+  color: var(--peligro);
+}
+.leccion-ficha.nueva {
+  border-style: dashed;
+  border-color: color-mix(in oklab, var(--laton) 55%, transparent);
+}
+.leccion-mas {
+  flex: none;
+  width: 72px;
+  height: 72px;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: rgba(243, 226, 192, 0.12);
+  border: 1.5px solid var(--laton);
+  font-size: 28px;
   color: var(--laton-claro);
-  font-weight: 800;
-  font-size: 13.5px;
 }
-.leccion-boton.siguiente .leccion-num {
-  background: radial-gradient(circle at 34% 28%, #fff1cf 0%, var(--laton-claro) 22%, #c69a52 58%, #7f5d2b 100%);
-  color: #2b1909;
+@media (hover: hover) {
+  .leccion-abrir:hover:not(:disabled) b {
+    color: var(--laton-claro);
+  }
+  .leccion-pie button:hover {
+    color: var(--texto);
+  }
 }
-.leccion-num svg {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-}
-.leccion-boton-titulo {
-  font-weight: 700;
-  font-size: 14.5px;
-  line-height: 1.25;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
-}
-.leccion-boton-estrellas,
-.estrellas {
-  color: rgba(243, 226, 192, 0.25);
-  font-size: 14px;
-  letter-spacing: 2px;
-}
-.leccion-boton-estrellas .llena,
-.estrellas .llena {
-  color: var(--laton-claro);
+@media (min-width: 720px) {
+  .app-aprender {
+    max-width: 1140px;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  .lecciones {
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 16px;
+  }
 }
 
 /* ---------- La lección ---------- */
 .app-aprender.en-leccion {
   height: calc(100svh + var(--hueco-abajo, 0px));
   min-height: 0;
-  max-width: 640px;
-  padding-bottom: calc(var(--abajo-seguro) + 8px);
-  background: radial-gradient(ellipse at 50% 30%, #3a2014 0%, #1d100c 60%, #120a06 100%);
+  max-width: 1280px;
+  padding-bottom: calc(var(--abajo-seguro) + 2px);
 }
 html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
-  background: #120a06;
-}
-.leccion-arriba {
-  height: 52px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.leccion-cerrar {
-  width: 40px;
-  height: 40px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
-  background: rgba(243, 226, 192, 0.08);
-  color: var(--texto-2);
-  cursor: pointer;
-}
-.leccion-cerrar svg {
-  width: 20px;
-  height: 20px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.2;
-  stroke-linecap: round;
-}
-.leccion-progreso.progreso {
-  flex: 1;
-  height: 8px;
-  margin-top: 0;
-}
-.leccion-cuenta {
-  min-width: 3.2em;
-  text-align: right;
-  font-size: 13.5px;
-  color: var(--texto-3);
-  font-variant-numeric: tabular-nums;
-}
-.leccion-titulo {
-  margin: 4px 0 0;
-  text-align: center;
-  font-size: 14px;
-  color: var(--texto-2);
-}
-
-/* El carril: la anterior, la de ahora (en latón) y las que vienen */
-.carril {
-  list-style: none;
-  margin: 14px 0 0;
-  padding: 0;
-  min-height: 44px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 8px;
+  background: radial-gradient(ellipse at 30% 20%, #3a2014 0%, #1d100c 58%, #120a06 100%) fixed;
   overflow: hidden;
 }
-.carril li {
-  min-width: 40px;
-  height: 40px;
-  padding: 0 8px;
-  display: grid;
-  place-items: center;
-  border-radius: 12px;
-  border: 1px solid rgba(243, 226, 192, 0.18);
-  color: var(--texto-2);
-  font-weight: 700;
-  font-size: 14px;
-  transition:
-    transform 180ms ease,
-    opacity 180ms ease;
-}
-.carril li.hecha {
-  opacity: 0.35;
-  border-color: transparent;
-}
-.carril li.ahora {
-  border-color: transparent;
-  background: radial-gradient(circle at 34% 28%, #fff1cf 0%, var(--laton-claro) 22%, #c69a52 58%, #7f5d2b 100%);
-  color: #2b1909;
-  transform: scale(1.12);
-}
-
-.leccion-centro {
+.lc {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
+  gap: 12px;
 }
-.leccion-nota {
-  margin: 0;
-  font-family: var(--f-display);
-  font-size: clamp(64px, 18vw, 96px);
-  line-height: 1;
-  transition: color 160ms ease;
+.lc svg {
+  display: block;
 }
-.leccion-nota .alteracion {
-  font-size: 0.55em;
-  vertical-align: super;
+.lc :is(.lc-atras, .lc-oir, .lc-tocar) svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.leccion-donde {
-  margin: 0 0 6px;
-  font-size: 15px;
-  color: var(--texto-2);
+.lc .lc-tocar svg {
+  fill: currentColor;
+  stroke: none;
 }
-.leccion-oido {
-  min-height: 1.4em;
-  margin: 8px 0 0;
-  text-align: center;
-  font-size: 15px;
-  color: var(--texto-3);
-}
-.leccion-oido.buena {
-  color: var(--acierto);
-}
-/* Acierto: la nota en verde un momento; fallo: roja */
-.en-leccion.acierto .leccion-nota {
-  color: var(--acierto);
-}
-.en-leccion.fallo .leccion-nota {
-  color: #ff8a7a;
+.lc select {
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--linea);
+  border-radius: 11px;
+  background: var(--superficie-2);
+  color: var(--texto);
+  font: 700 14px var(--f-ui);
 }
 
-.leccion-abajo {
+.lc-cab {
   display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding-top: 8px;
+  grid-template-columns: 44px minmax(0, 1fr) auto 44px;
+  align-items: center;
+  gap: 4px 10px;
+  padding-top: 6px;
 }
-.leccion-empezar {
-  width: min(100%, 360px);
-}
-.leccion-error {
-  margin: 0;
-  text-align: center;
-  font-size: 14px;
-  color: var(--peligro);
-}
-
-/* Al acabar: estrellas y qué hacer */
-.leccion-fin {
-  position: fixed;
-  inset: 0;
-  bottom: calc(-1 * var(--hueco-fijo, 0px));
-  z-index: 40;
+.lc-atras,
+.lc-ayuda {
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
-  padding: 24px;
-  background: rgba(10, 5, 2, 0.6);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
-}
-.leccion-fin-caja {
-  width: min(100%, 360px);
-  display: grid;
-  justify-items: center;
-  gap: 10px;
-  padding: 24px 20px;
-  border-radius: 22px;
-  border: 1px solid rgba(243, 226, 192, 0.18);
-  background: #2a1711;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
-}
-.leccion-fin .estrellas {
-  margin: 0;
-  font-size: 44px;
-  letter-spacing: 6px;
-}
-.leccion-fin .estrellas .llena {
-  text-shadow: 0 0 18px rgba(241, 213, 157, 0.5);
-}
-.leccion-fin-texto {
-  margin: 0 0 6px;
+  border-radius: 50%;
   color: var(--texto-2);
 }
-.leccion-fin .boton-principal {
-  width: 100%;
+.lc-ayuda {
+  border: 1px solid var(--linea);
+  font-weight: 800;
+  font-size: 17px;
+}
+.lc-titulo h1 {
+  margin: 0;
+  font-family: var(--f-display);
+  font-weight: 500;
+  font-size: 30px;
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lc-titulo p {
+  margin: 2px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  font-size: 13.5px;
+  color: var(--texto-2);
+}
+.lc-titulo p span {
+  display: flex;
+  gap: 16px;
+  color: var(--texto-3);
+}
+.lc-titulo i {
+  font-style: normal;
+}
+.lc-modos {
+  display: flex;
+  padding: 3px;
+  border: 1px solid var(--linea);
+  border-radius: 13px;
+  background: rgba(10, 5, 3, 0.5);
+}
+.lc-modos button {
+  flex: 1;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--texto-2);
+  white-space: nowrap;
+}
+.lc-modos .activo {
+  background: var(--laton);
+  color: #26160a;
+}
+.lc-modos .falta {
+  color: var(--texto-3);
+}
+.lc-sin {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 6px 6px 16px;
+  border: 1px solid color-mix(in oklab, var(--laton) 40%, transparent);
+  border-radius: 13px;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--texto-2);
+}
+.lc-sin span {
+  flex: 1;
+}
+.lc-sin button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: var(--superficie-2);
+  font-weight: 700;
+  color: var(--laton-claro);
 }
 
-/* ---------- El diapasón ---------- */
-.diapason {
-  width: 100%;
-  max-width: 520px;
-  height: auto;
+.lc-cuerpo {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(280px, 350px) minmax(0, 1fr);
+  gap: 16px;
 }
-.diapason .cuerda line {
-  stroke: #b9a98c;
+.lc-acorde,
+.lc-lista {
+  min-height: 0;
+  border: 1px solid var(--linea);
+  border-radius: 18px;
+  background: rgba(20, 11, 7, 0.72);
+  overflow: hidden;
 }
-.diapason .cuerda.suena line {
-  stroke: var(--laton-claro);
-  filter: drop-shadow(0 0 3px rgba(241, 213, 157, 0.8));
+
+/* El acorde de ahora: su nombre y el trozo de mástil */
+.lc-acorde {
+  display: flex;
+  flex-direction: column;
 }
-.diapason-nombre {
-  fill: var(--texto-3);
-  font-size: 13px;
-  font-weight: 700;
+.lc-nombre {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: start;
+  padding: 16px 16px 0 20px;
 }
-.diapason .cuerda.suena .diapason-nombre {
-  fill: var(--laton-claro);
+.lc-nombre > * {
+  grid-column: 1;
 }
-.diapason-num {
-  fill: var(--texto-3);
-  font-size: 11px;
-}
-.diapason-aire {
-  fill: none;
-  stroke: var(--laton-claro);
-  stroke-width: 3;
-}
-.diapason-dedo text {
-  fill: #2b1909;
+.lc-nombre h2 {
+  margin: 2px 0 0;
+  font-family: var(--f-ui);
   font-weight: 800;
+  font-size: clamp(44px, 9vh, 68px);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: var(--laton-claro);
+}
+.lc-nombre h2.largo {
+  font-size: clamp(34px, 6.4vh, 48px);
+}
+.lc-nombre p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--texto-2);
+}
+.lc-seccion {
+  min-height: 20px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--texto-2);
+}
+.lc-nombre .lc-oir {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px 0 11px;
+  border: 1px solid var(--linea);
+  border-radius: 12px;
+  font-weight: 700;
   font-size: 14px;
 }
-.diapason-dedo,
-.diapason-aire {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: dia-aparece 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+.lc-oir svg {
+  width: 20px !important;
+  height: 20px !important;
 }
-@keyframes dia-aparece {
-  from {
-    transform: scale(0.5);
-    opacity: 0;
-  }
+.lc-mastil {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 8px 20px 10px 8px;
 }
-.diapason.acierto .diapason-aire,
-.diapason.acierto .cuerda.suena line {
-  stroke: var(--acierto);
+.lc-traste {
+  font: 600 12px var(--f-ui);
+  text-anchor: middle;
+  fill: var(--texto-3);
 }
-@media (prefers-reduced-motion: reduce) {
-  .diapason-dedo,
-  .diapason-aire {
-    animation: none;
-  }
-  .carril li {
-    transition: none;
-  }
+.lc-cifra {
+  font: 800 17px var(--f-ui);
+  text-anchor: middle;
+  fill: var(--texto);
+}
+.lc-cifra.nada {
+  fill: var(--texto-3);
+}
+.lc-mastil .muda > path:first-child {
+  opacity: 0.35;
+}
+.lc-muda {
+  fill: none;
+  stroke: var(--texto-3);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.lc-aire {
+  fill: none;
+  stroke: var(--laton-claro);
+  stroke-width: 2.4;
+}
+.lc-siguiente {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 56px;
+  padding: 0 20px;
+  border-top: 1px solid var(--linea);
+  font-size: 14px;
+  color: var(--texto-2);
+}
+/* (cuánto queda para el cambio) */
+.lc-siguiente::before {
+  content: "";
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 3px;
+  background: var(--laton);
+  transform: scaleX(var(--va));
+  transform-origin: 0 50%;
+}
+.lc-siguiente b {
+  font-size: 25px;
+  font-weight: 800;
+  color: var(--texto);
 }
 
-/* iPad y PC: el mapa a lo ancho */
-@media (min-width: 760px) {
-  .app-aprender:not(.en-leccion) {
-    max-width: min(1180px, 100%);
-    padding-left: max(32px, env(safe-area-inset-left));
-    padding-right: max(32px, env(safe-area-inset-right));
-  }
-  .aprender-intro h1 {
-    font-size: 46px;
-  }
-  .unidad ul {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
-  }
+/* Los acordes de la canción */
+.lc-lista {
+  display: flex;
+  flex-direction: column;
+}
+.lc-lista-cab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px 8px 14px;
+  border-bottom: 1px solid var(--linea);
+}
+.lc-lista-cab select {
+  min-width: 0;
+  max-width: 60%;
+}
+.lc-seguir {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--texto-2);
+}
+.lc-seguir::after {
+  content: "";
+  width: 42px;
+  height: 24px;
+  border-radius: 12px;
+  background: radial-gradient(circle at 12px 50%, var(--texto-2) 8px, transparent 8.6px) var(--superficie-2);
+}
+.lc-seguir.activo::after {
+  background: radial-gradient(circle at 30px 50%, #26160a 8px, transparent 8.6px) var(--laton);
+}
+.lc-acordes {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px 40px;
+  scrollbar-color: var(--laton-osc) transparent;
+  scrollbar-width: thin;
+}
+.lc-acordes:focus-visible {
+  outline-offset: -3px;
+}
+.lc-parte + .lc-parte {
+  margin-top: 20px;
+}
+.lc-parte h3 {
+  margin: 0 0 8px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font: 700 15px var(--f-ui);
+  color: var(--texto-2);
+}
+.lc-parte h3 span {
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--texto-3);
+}
+.lc-parte.ahora h3 {
+  color: var(--laton-claro);
+}
+.lc-parte.repite h3::after {
+  content: "↻ se repite";
+  font-size: 13px;
+  color: var(--laton);
+}
+.lc-compases {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.lc-compas {
+  display: flex;
+  gap: 2px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.3);
+}
+.lc-compas button {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 52px;
+  padding: 0 3px;
+  background: var(--superficie-2);
+  font-weight: 700;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+  line-height: 1.1;
+}
+.lc-compas button:not(:only-child) {
+  font-size: 15px;
+}
+.lc-compas button:nth-last-child(n + 3),
+.lc-compas button:nth-last-child(n + 3) ~ button {
+  font-size: 13.5px;
+}
+.lc-compas .pasado {
+  color: var(--texto-3);
+}
+.lc-compas .ahora {
+  background: linear-gradient(to right, var(--laton-claro) calc(var(--va) * 100%), var(--laton) calc(var(--va) * 100%));
+  color: #26160a;
 }
 
-/* Las estrellas van dibujadas (components/Estrella.tsx), no con «★»: el carácter obligaba al móvil a
-   cargar otra fuente la primera vez que se abría Aprender. */
-.estrella {
-  display: inline-block;
-  width: 1.05em;
-  height: 1.05em;
-  margin: 0 1px;
-  vertical-align: -0.15em;
-  fill: currentColor;
+/* Lo que suena */
+.lc-abajo {
+  display: grid;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid var(--linea);
+  border-radius: 18px;
+  background: #140b07;
 }
-
-/* ---------- La lección con el móvil tumbado ----------
-   No cabía en columna: la nota grande se montaba sobre la fila de notas y el mástil ni salía. Aquí va
-   en dos mitades: a la izquierda la nota y lo que se oye, a la derecha el mástil; el título se quita
-   (es el de la lección que acabas de elegir) y los dos botones de abajo van en fila. */
-@media (orientation: landscape) and (max-height: 520px) {
-  .app-aprender.en-leccion {
-    max-width: min(920px, 100%);
+.lc-linea {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.lc-hora {
+  min-width: 34px;
+  font-size: 13.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--texto-2);
+}
+.lc-onda {
+  position: relative;
+  flex: 1;
+  height: 46px;
+  cursor: pointer;
+  touch-action: none;
+}
+.lc-onda svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.lc-onda path {
+  stroke: #6d5340;
+  stroke-width: 0.62;
+}
+.lc-onda .hecha {
+  clip-path: inset(0 calc(100% - var(--donde)) 0 0);
+}
+.lc-onda .hecha path {
+  stroke: var(--laton);
+}
+.lc-onda i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(240, 226, 204, 0.22);
+}
+.lc-onda em {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: 1.5px solid var(--laton);
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--laton) 20%, transparent);
+}
+.lc-onda em.quieto {
+  border-style: dashed;
+  background: none;
+}
+.lc-onda::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: var(--donde);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--texto);
+  pointer-events: none;
+}
+.lc-onda input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.lc-onda:focus-within:has(:focus-visible) {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+.lc-mandos,
+.lc-tocar,
+.lc-ajustes {
+  display: flex;
+  align-items: center;
+}
+.lc-mandos {
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+.lc-tocar {
+  gap: 6px;
+}
+.lc-tocar button {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.lc-tocar button:disabled {
+  opacity: 0.35;
+}
+.lc-tocar .lc-play {
+  width: 60px;
+  height: 60px;
+  background: linear-gradient(180deg, var(--laton-claro), var(--laton));
+  color: #26160a;
+}
+.lc-play svg {
+  width: 30px !important;
+  height: 30px !important;
+}
+.lc-pulsos {
+  display: flex;
+  gap: 7px;
+  margin-left: 10px;
+}
+.lc-pulsos i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #4b382b;
+}
+.lc-pulsos[data-tiempo="1"] i:nth-child(1) {
+  background: var(--laton-claro);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--laton) 35%, transparent);
+}
+.lc-pulsos[data-tiempo="2"] i:nth-child(2),
+.lc-pulsos[data-tiempo="3"] i:nth-child(3),
+.lc-pulsos[data-tiempo="4"] i:nth-child(4),
+.lc-pulsos[data-tiempo="5"] i:nth-child(5),
+.lc-pulsos[data-tiempo="6"] i:nth-child(6) {
+  background: var(--laton-claro);
+}
+.lc-ajustes {
+  gap: 8px;
+}
+.lc-ajustes label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--texto-2);
+}
+.lc-ajustes label + label {
+  margin: 0 6px 0 8px;
+}
+.lc-pildora {
+  flex: none;
+  min-width: 48px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--linea);
+  border-radius: 11px;
+  background: var(--superficie-2);
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.lc-pildora.activo {
+  border-color: transparent;
+  background: var(--laton);
+  color: #26160a;
+}
+.lc-pildora span {
+  margin-left: 2px;
+}
+/* El trozo A–B: una fila que se desliza si no cabe */
+.lc-ab {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.lc-marca,
+.lc-tramo {
+  flex: none;
+  display: flex;
+  border: 1px solid var(--linea);
+  border-radius: 11px;
+  overflow: hidden;
+}
+.lc-marca button,
+.lc-tramo button {
+  min-width: 44px;
+  min-height: 44px;
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.lc-marca button:nth-child(2) {
+  min-width: 118px;
+  padding: 0 10px;
+  background: var(--superficie-2);
+}
+.lc-marca button:nth-child(2) b {
+  color: var(--laton-claro);
+}
+.lc-marca button:disabled {
+  opacity: 0.35;
+}
+.lc-tramo button:first-child {
+  padding: 0 4px 0 12px;
+}
+.lc-tramo button:last-child {
+  color: var(--texto-3);
+}
+.lc-tramo.activo {
+  border-color: var(--laton);
+}
+.lc-aviso {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--abajo-seguro) + 176px);
+  z-index: 20;
+  width: max-content;
+  max-width: min(440px, calc(100vw - 32px));
+  margin: 0;
+  padding: 12px 18px;
+  border-radius: 13px;
+  background: #f3e8d6;
+  color: #26160a;
+  font-weight: 600;
+  font-size: 14.5px;
+  line-height: 1.35;
+  text-align: center;
+  transform: translateX(-50%);
+}
+.lc-hoja {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100svh - 40px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--linea);
+  border-radius: 20px;
+  background: var(--superficie);
+  color: var(--texto);
+  overflow-y: auto;
+}
+.lc-hoja::backdrop {
+  background: rgba(8, 4, 2, 0.72);
+}
+.lc-hoja > div {
+  display: grid;
+  gap: 12px;
+  padding: 24px;
+}
+.lc-hoja h2 {
+  margin: 0;
+  font-family: var(--f-display);
+  font-weight: 500;
+  font-size: 27px;
+}
+.lc-hoja p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--texto-2);
+}
+.lc-hoja b {
+  color: var(--texto);
+}
+.lc-hoja .boton-principal {
+  margin-top: 6px;
+  color: #26160a;
+}
+@media (hover: hover) {
+  .lc-compas button:hover:not(.ahora),
+  .lc-pildora:hover:not(.activo),
+  .lc-oir:hover,
+  .lc-siguiente:hover:not(:disabled) {
+    background: #4a2d21;
   }
-  .leccion-titulo {
+  .lc-atras:hover,
+  .lc-ayuda:hover,
+  .lc-modos button:hover:not(.activo) {
+    color: var(--texto);
+  }
+}
+@media (pointer: coarse) {
+  .lc-solo-raton {
     display: none;
   }
-  .carril {
-    margin-top: 2px;
-    min-height: 40px;
-  }
-  .leccion-centro {
-    display: grid;
-    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-    grid-template-rows: auto auto auto;
-    column-gap: 18px;
-    row-gap: 2px;
-    align-content: center;
-    align-items: center;
-    justify-items: center;
-  }
-  .leccion-nota {
-    grid-column: 1;
-    grid-row: 1;
-    font-size: clamp(44px, 19svh, 84px);
-  }
-  .leccion-donde {
-    grid-column: 1;
-    grid-row: 2;
-    margin: 0;
-  }
-  .leccion-oido {
-    grid-column: 1;
-    grid-row: 3;
-    margin: 0;
-  }
-  .leccion-centro .diapason {
-    grid-column: 2;
-    grid-row: 1 / span 3;
-    width: auto;
-    max-width: 100%;
-    /* (su dibujo mide 360 × 176) */
-    height: min(46svh, 236px);
-  }
-  .leccion-abajo {
-    grid-auto-flow: column;
-    justify-content: center;
-    align-items: center;
-    gap: 18px;
-    padding-top: 2px;
-  }
-  .leccion-empezar {
-    width: min(44vw, 320px);
-  }
 }
 
-/* «Afínala antes»: el enlace se ve igual, pero se toca con holgura (medía 19 px de alto) */
-.aprender-intro a {
-  display: inline-block;
-  padding: 9px 5px;
-  margin: -9px -5px;
+/* De pie (móvil y iPad): el acorde arriba, a lo ancho, y debajo la lista */
+@media (max-width: 860px) and (orientation: portrait) {
+  .lc {
+    gap: 10px;
+  }
+  .lc-cab {
+    grid-template-columns: 40px minmax(0, 1fr) 44px;
+  }
+  .lc-titulo h1 {
+    font-size: 24px;
+  }
+  .lc-ayuda {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .lc-modos {
+    grid-column: 1 / -1;
+  }
+  .lc-modos button {
+    padding: 0 6px;
+  }
+  .lc-cuerpo {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .lc-acorde {
+    flex: none;
+    height: clamp(188px, 27svh, 330px);
+    display: grid;
+    grid-template: minmax(0, 1fr) 52px / minmax(0, 1fr) auto;
+  }
+  .lc-nombre h2 {
+    font-size: 84px;
+  }
+  .lc-nombre h2.largo {
+    font-size: 60px;
+  }
+  .lc-nombre {
+    align-content: start;
+    grid-template-columns: 1fr;
+    padding: 12px 0 0 16px;
+  }
+  .lc-nombre .lc-oir {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+    margin-top: 8px;
+  }
+  .lc-mastil {
+    grid-row: 1 / -1;
+    grid-column: 2;
+    width: auto;
+    height: 100%;
+    aspect-ratio: 252 / 284;
+    padding: 8px 10px 8px 0;
+  }
+  .lc-siguiente {
+    justify-content: flex-start;
+    gap: 12px;
+    min-height: 0;
+    padding: 0 16px;
+  }
+  .lc-lista {
+    flex: 1;
+  }
+  .lc-acordes {
+    padding: 12px 12px 30px;
+  }
+  .lc-mandos {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px 20px;
+  }
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  .lc-titulo p span {
+    display: none;
+  }
+  .lc {
+    gap: 8px;
+  }
+  .lc-acorde {
+    height: clamp(158px, 24svh, 230px);
+    grid-template-rows: minmax(0, 1fr) 44px;
+  }
+  .lc-nombre {
+    padding: 10px 0 0 14px;
+  }
+  .lc-nombre h2 {
+    margin: 0;
+    font-size: 40px;
+  }
+  .lc-nombre h2.largo {
+    font-size: 30px;
+  }
+  .lc-nombre p {
+    margin: 0;
+    font-size: 13px;
+  }
+  .lc-nombre .lc-oir {
+    margin-top: 4px;
+    min-height: 40px;
+  }
+  .lc-siguiente {
+    gap: 9px;
+    padding: 0 0 0 14px;
+    font-size: 13px;
+  }
+  .lc-siguiente b {
+    font-size: 19px;
+  }
+  .lc-lista-cab {
+    padding: 4px 10px;
+  }
+  .lc-acordes {
+    padding: 8px 10px 24px;
+  }
+  .lc-parte + .lc-parte {
+    margin-top: 14px;
+  }
+  .lc-compases {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .lc-compas button {
+    min-height: 46px;
+  }
+  .lc-abajo {
+    gap: 4px;
+    padding: 6px 12px 8px;
+  }
+  .lc-onda {
+    height: 34px;
+  }
+  .lc-mandos {
+    row-gap: 6px;
+  }
+  .lc-tocar .lc-play {
+    width: 52px;
+    height: 52px;
+  }
+  .lc-ajustes {
+    width: 100%;
+    gap: 6px;
+  }
+  .lc-ajustes label {
+    flex: 1 1 0;
+    min-width: 0;
+    margin: 0 !important;
+  }
+  .lc-ajustes label span,
+  .lc-ajustes .lc-pildora span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .lc-ajustes select {
+    width: 100%;
+    min-width: 0;
+    padding: 0 6px;
+  }
+  .lc-ajustes label:first-of-type:not(:last-of-type) {
+    flex-grow: 1.5;
+  }
+  .lc-sin {
+    padding: 2px 2px 2px 12px;
+    font-size: 13px;
+    line-height: 1.25;
+  }
+}
+/* Móvil de pie con poca altura (o con la barra del navegador): sin la barra de la lista, que las secciones
+   ya se ven al deslizarla */
+@media (max-width: 600px) and (orientation: portrait) and (max-height: 720px) {
+  .lc-lista-cab,
+  .lc-nombre p {
+    display: none;
+  }
+  .lc-nombre h2 {
+    font-size: 35px;
+  }
+}
+/* Móvil tumbado: todo en una pantalla bajita */
+@media (max-height: 520px) and (orientation: landscape) {
+  .app-aprender.en-leccion {
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+  .lc {
+    gap: 6px;
+  }
+  .lc-cab {
+    padding-top: 0;
+  }
+  .lc-titulo h1 {
+    font-size: 20px;
+  }
+  .lc-titulo p {
+    display: none;
+  }
+  .lc-sin {
+    display: none;
+  }
+  .lc-cuerpo {
+    grid-template-columns: minmax(290px, 330px) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .lc-acorde {
+    display: grid;
+    grid-template: minmax(0, 1fr) 62px / minmax(0, 1fr) auto;
+  }
+  .lc-nombre {
+    grid-template-columns: 1fr;
+    align-content: start;
+    padding: 8px 0 0 12px;
+  }
+  .lc-nombre h2 {
+    font-size: 27px;
+  }
+  .lc-nombre h2.largo {
+    font-size: 20px;
+  }
+  .lc-nombre p {
+    display: none;
+  }
+  .lc-nombre .lc-oir {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+    margin-top: 6px;
+  }
+  .lc-mastil {
+    grid-row: 1 / -1;
+    grid-column: 2;
+    width: auto;
+    height: 100%;
+    aspect-ratio: 252 / 284;
+    padding: 4px 6px 4px 0;
+  }
+  .lc-siguiente {
+    min-height: 0;
+    padding: 0 0 0 12px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    font-size: 12.5px;
+  }
+  .lc-siguiente b {
+    font-size: 18px;
+    line-height: 1.2;
+  }
+  .lc-lista-cab {
+    padding: 2px 8px;
+  }
+  .lc-acordes {
+    padding: 8px 10px 20px;
+  }
+  .lc-compas button {
+    min-height: 44px;
+  }
+  .lc-compas button:not(:only-child) {
+    font-size: 13px;
+  }
+  .lc-abajo {
+    padding: 4px 10px;
+    grid-template-columns: minmax(120px, 1fr) auto;
+    align-items: center;
+  }
+  .lc-ab {
+    grid-column: 1 / -1;
+  }
+  .lc-mandos {
+    gap: 8px;
+  }
+  .lc-tocar button,
+  .lc-tocar .lc-play {
+    width: 46px;
+    height: 46px;
+  }
+  .lc-pulsos,
+  .lc-ajustes label span,
+  .lc-ajustes .lc-pildora span {
+    display: none;
+  }
+  .lc-ajustes label + label {
+    margin: 0;
+  }
+  .lc-ajustes select {
+    max-width: 128px;
+  }
 }

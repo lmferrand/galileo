@@ -1,115 +1,227 @@
 "use client";
 
-// «Aprender»: el curso de guitarra. El mapa con las unidades y sus lecciones (estrellas, las que
-// están por abrir con candado y la siguiente en latón) y, al tocar una, la lección.
+// «Aprender»: lecciones de canciones. La lista, con las que trae Galileo (solo acordes y rasgueos: la
+// grabación es un disco comercial y no está en la web) y las que añade cada uno desde su archivo, que se
+// quedan en su aparato con su grabación. Al tocar una, la lección (components/LeccionCancion).
 
-import { useCallback, useLayoutEffect, useState } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Navegacion from "./Navegacion";
 import FondoEstudio from "./FondoEstudio";
-import Leccion from "./Leccion";
-import { CURSO, TODAS } from "@/lib/aprender/curso";
-import { abierta, laSiguiente, leerProgreso, type Progreso } from "@/lib/aprender/progreso";
-import { leerPreferencias, PREFERENCIAS_INICIALES } from "@/lib/preferencias";
-import { useHidratado } from "@/lib/hidratado";
+import LeccionCancion from "./LeccionCancion";
+import { CATALOGO, comprobar, type Leccion } from "@/lib/aprender/leccion";
+import { grabacionDe, guardadas, guardarLeccion, quitarLeccion, rasgueoGuardado, type LeccionGuardada } from "@/lib/aprender/guardadas";
+import type { Fuentes } from "@/lib/aprender/tocador";
 import { usePestanaVisible } from "@/lib/pestana";
-import Estrella from "./Estrella";
+
+interface Ficha {
+  id: string;
+  titulo: string;
+  credito: string;
+  tono: string;
+  bpm: number | null;
+  /** La que se ha puesto en este aparato */
+  mia?: LeccionGuardada;
+  deGalileo: boolean;
+}
+
+const bajar = async (ruta: string) => {
+  const r = await fetch(ruta);
+  if (!r.ok) throw new Error(String(r.status));
+  return r;
+};
 
 export default function Aprender() {
-  const hidratado = useHidratado();
-  const [progresoGuardado, setProgreso] = useState<Progreso | null>(null);
-  const [leccionId, setLeccionId] = useState<string | null>(null);
-  // Lo del aparato (progreso y preferencias) solo tras hidratar: el servidor no lo conoce
-  const progreso = progresoGuardado ?? (hidratado ? leerProgreso() : {});
-  const prefs = hidratado ? leerPreferencias() : PREFERENCIAS_INICIALES;
-  const siguiente = laSiguiente(progreso);
-  const recargar = useCallback(() => setProgreso(leerProgreso()), []);
+  const [mias, setMias] = useState<LeccionGuardada[]>([]);
+  const [abierta, setAbierta] = useState<Leccion | null>(null);
+  const [abriendo, setAbriendo] = useState<string | null>(null);
+  const [leyendo, setLeyendo] = useState(false);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [quitando, setQuitando] = useState<string | null>(null);
+  const elegir = useRef<HTMLInputElement>(null);
   usePestanaVisible("aprender");
-  // Al ocultarse (cambias de pestaña; ver next.config.ts) se sale de la lección, como antes: su
-  // micro ya se ha cerrado y al volver se ve el mapa del curso.
+
+  const recargar = useCallback(
+    () =>
+      guardadas()
+        .then(setMias)
+        .catch(() => undefined),
+    [],
+  );
+  useEffect(() => {
+    void recargar();
+  }, [recargar]);
+  // Al ocultarse (cambias de pestaña; ver next.config.ts) se sale de la lección: al volver se ve la lista
   useLayoutEffect(
     () => () => {
-      setLeccionId(null);
-      setProgreso(null);
+      setAbierta(null);
+      setAviso(null);
+      setQuitando(null);
     },
     [],
   );
 
-  const leccion = leccionId ? TODAS.find((l) => l.id === leccionId) : null;
-  if (leccion) {
+  const lista: Ficha[] = [
+    ...CATALOGO.map((c) => ({ ...c, mia: mias.find((m) => m.id === c.id), deGalileo: true })),
+    ...mias.filter((m) => !CATALOGO.some((c) => c.id === m.id)).map((m) => ({ id: m.id, titulo: m.leccion.titulo, credito: m.leccion.credito, tono: m.leccion.tono, bpm: m.leccion.bpm, mia: m, deGalileo: false })),
+  ];
+
+  const abrir = async (f: Ficha) => {
+    setAviso(null);
+    setQuitando(null);
+    if (f.mia) return setAbierta(f.mia.leccion);
+    setAbriendo(f.id);
+    try {
+      setAbierta(comprobar(await (await bajar(`/lecciones/${f.id}/leccion.json`)).json()));
+    } catch {
+      setAviso("No se ha podido abrir la lección: comprueba la conexión y vuelve a tocarla.");
+    }
+    setAbriendo(null);
+  };
+
+  const anadir = async (archivos: FileList | null) => {
+    const archivo = archivos?.[0];
+    if (!archivo) return;
+    setLeyendo(true);
+    setAviso(null);
+    try {
+      const { leerLeccion } = await import("@/lib/aprender/leer");
+      const leida = await leerLeccion(archivo);
+      const nueva = await guardarLeccion(leida);
+      await recargar();
+      setAbierta(nueva.leccion);
+    } catch (e) {
+      setAviso(e instanceof Error && e.message ? e.message : "No se ha podido leer ese archivo.");
+      setAbierta(null);
+    }
+    setLeyendo(false);
+  };
+
+  const quitar = async (id: string) => {
+    setQuitando(null);
+    await quitarLeccion(id).catch(() => setAviso("No se ha podido quitar: inténtalo otra vez."));
+    await recargar();
+  };
+
+  const mia = abierta ? mias.find((m) => m.id === abierta.id) : undefined;
+  const fuentes = useMemo<Fuentes | null>(() => {
+    if (!abierta) return null;
+    const { id, rasgueos } = abierta;
+    return {
+      rasgueo: (acorde) => (mia ? rasgueoGuardado(id, acorde) : bajar(`/lecciones/${id}/${rasgueos.indexOf(acorde)}.mp3`).then((r) => r.arrayBuffer())),
+      grabacion: mia?.grabaciones ? (n) => grabacionDe(id, n) : null,
+    };
+  }, [abierta, mia]);
+
+  const archivo = (
+    <input
+      ref={elegir}
+      type="file"
+      accept=".html,.htm,text/html"
+      hidden
+      aria-label="Archivo de la lección"
+      onChange={(e) => {
+        void anadir(e.target.files);
+        e.target.value = "";
+      }}
+    />
+  );
+
+  if (abierta && fuentes) {
     return (
-      <Leccion
-        leccion={leccion}
-        notacion={prefs.notacion}
-        la4={prefs.la4}
-        onSalir={() => {
-          recargar();
-          setLeccionId(null);
-        }}
-        onCambiar={setLeccionId}
-        onTerminada={recargar}
-      />
+      <main className="app app-aprender en-leccion">
+        {archivo}
+        <LeccionCancion key={`${abierta.id}:${mia?.creada ?? 0}`} leccion={abierta} fuentes={fuentes} onSalir={() => setAbierta(null)} onPonerGrabacion={() => elegir.current?.click()} />
+        {leyendo && (
+          <p className="lc-aviso" role="status">
+            Leyendo el archivo…
+          </p>
+        )}
+      </main>
     );
   }
 
-  let numero = 0;
   return (
     <main className="app app-aprender">
       <FondoEstudio foto="/estudio/pistas-3.webp" fotoHorizontal="/estudio/completo-h3.webp" vertical />
       <header className="cabecera">
         <Navegacion actual="aprender" />
       </header>
+      {archivo}
 
       <section className="aprender-intro">
         <h1>Aprender</h1>
-        <p>
-          Guitarra en afinación estándar. <Link href="/">Afínala antes</Link>.
-        </p>
+        <p>Elige una canción y toca sus acordes con ella.</p>
       </section>
 
-      {CURSO.map((u) => (
-        <section key={u.id} className="unidad" aria-label={u.titulo}>
-          <h2>{u.titulo}</h2>
-          <ul>
-            {u.lecciones.map((l) => {
-              numero++;
-              const estrellas = progreso[l.id] ?? 0;
-              const libre = abierta(l.id, progreso);
-              const esLaSiguiente = l.id === siguiente;
-              return (
-                <li key={l.id}>
-                  <button
-                    type="button"
-                    className={`leccion-boton${esLaSiguiente ? " siguiente" : ""}${libre ? "" : " cerrada"}`}
-                    onClick={() => libre && setLeccionId(l.id)}
-                    disabled={!libre}
-                    aria-label={`${numero}. ${l.titulo}${libre ? (estrellas ? `, ${estrellas} de 3 estrellas` : "") : ", cerrada"}`}
-                  >
-                    <span className="leccion-num" aria-hidden="true">
-                      {libre ? (
-                        numero
-                      ) : (
-                        <svg viewBox="0 0 24 24">
-                          <rect x="5.5" y="10.5" width="13" height="9" rx="2" />
-                          <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
-                        </svg>
-                      )}
-                    </span>
-                    <span className="leccion-boton-titulo">{l.titulo}</span>
-                    <span className="leccion-boton-estrellas" aria-hidden="true">
-                      {[1, 2, 3].map((k) => (
-                        <span key={k} className={k <= estrellas ? "llena" : ""}>
-                          <Estrella />
-                        </span>
-                      ))}
-                    </span>
+      {aviso && (
+        <p className="aprender-aviso" role="status">
+          {aviso}
+        </p>
+      )}
+
+      <ul className="lecciones">
+        {lista.map((f) => (
+          <li key={f.id} className="leccion-ficha">
+            <button type="button" className="leccion-abrir" onClick={() => void abrir(f)} disabled={abriendo !== null}>
+              <Disco />
+              <span className="leccion-datos">
+                <b>{f.titulo}</b>
+                <span>{f.credito}</span>
+                <small>{abriendo === f.id ? "Abriendo…" : [f.tono, f.bpm ? `${f.bpm} por minuto` : ""].filter(Boolean).join(", ")}</small>
+              </span>
+            </button>
+            <div className="leccion-pie">
+              {quitando === f.id ? (
+                <>
+                  <span>{f.deGalileo ? "¿Quitar la grabación de este aparato?" : "¿Quitar la lección de este aparato?"}</span>
+                  <button type="button" className="si" onClick={() => void quitar(f.id)}>
+                    Quitar
                   </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
+                  <button type="button" onClick={() => setQuitando(null)}>
+                    No
+                  </button>
+                </>
+              ) : f.mia ? (
+                <>
+                  <span>{f.mia.grabaciones ? "Con la grabación, en este aparato" : "En este aparato, sin grabación"}</span>
+                  <button type="button" onClick={() => setQuitando(f.id)} aria-label={`Quitar «${f.titulo}» de este aparato`}>
+                    Quitar
+                  </button>
+                </>
+              ) : (
+                <span>Acordes y guitarra guía</span>
+              )}
+            </div>
+          </li>
+        ))}
+        <li className="leccion-ficha nueva">
+          <button type="button" className="leccion-abrir" onClick={() => elegir.current?.click()} disabled={leyendo}>
+            <span className="leccion-mas" aria-hidden="true">
+              ＋
+            </span>
+            <span className="leccion-datos">
+              <b>{leyendo ? "Leyendo el archivo…" : "Añadir lección"}</b>
+              <span>Abre tu archivo de una lección. Se guarda con su grabación, solo en este aparato.</span>
+            </span>
+          </button>
+        </li>
+      </ul>
     </main>
+  );
+}
+
+/** El disco de cada lección */
+function Disco() {
+  return (
+    <svg className="leccion-disco" viewBox="0 0 72 72" aria-hidden="true">
+      <circle cx="36" cy="36" r="35" fill="#120c0a" />
+      {[31, 27.5, 24, 20.5].map((r) => (
+        <circle key={r} cx="36" cy="36" r={r} fill="none" stroke="#3b2c22" strokeWidth="0.9" />
+      ))}
+      <path d="M36 36 58 11A33 33 0 0 1 68 27Z" fill="#fff" opacity="0.07" />
+      <path d="M36 36 14 61A33 33 0 0 1 4 45Z" fill="#fff" opacity="0.07" />
+      <circle cx="36" cy="36" r="13" fill="#d9b26a" />
+      <circle cx="36" cy="36" r="2.4" fill="#120c0a" />
+    </svg>
   );
 }

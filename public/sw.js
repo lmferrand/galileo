@@ -15,7 +15,7 @@
 // copia y siguen probando la red por detrás) hasta que vuelva a contestar: si no, cada pestaña
 // sumaba sus segundos de espera.
 
-const CACHE = "clavija-app-v240";
+const CACHE = "clavija-app-v241";
 // El motor de los modelos que escuchan música (13 MB): no cambia con cada versión de la app, así que se guarda aparte
 const CACHE_MOTOR = "clavija-modelo-motor";
 
@@ -178,7 +178,7 @@ self.addEventListener("fetch", (e) => {
     return;
   }
 
-  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/separador/") || url.pathname.startsWith("/acordes/") || /\.(png|webp|svg|ico|woff2?|webmanifest|mp3)$/.test(url.pathname) || url.pathname === "/manifest.webmanifest") {
+  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/separador/") || url.pathname.startsWith("/acordes/") || url.pathname.startsWith("/lecciones/") || /\.(png|webp|svg|ico|woff2?|webmanifest|mp3)$/.test(url.pathname) || url.pathname === "/manifest.webmanifest") {
     e.respondWith(
       // Sin mirar la coletilla («?…»): el icono se pide con una, y es el mismo archivo. Una foto que
       // cambia se publica con otro nombre.
