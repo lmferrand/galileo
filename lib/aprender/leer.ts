@@ -8,6 +8,7 @@ export interface LeccionLeida {
   /** La grabación en cada tono: [original, medio tono abajo, un tono abajo…] */
   grabaciones: ArrayBuffer[];
   rasgueos: Record<string, ArrayBuffer>;
+  caratula?: string;
 }
 
 const TOPE = 120 * 1024 * 1024;

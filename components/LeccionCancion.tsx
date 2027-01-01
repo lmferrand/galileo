@@ -6,9 +6,11 @@
 // lib/aprender/tocador.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import CorregirAcorde from "./CorregirAcorde";
 import DiagramaAcorde from "./DiagramaAcorde";
 import { esEspacioParaTocar } from "@/lib/espacio";
 import { usePasoAtras } from "@/lib/atras";
+import { partir, unirIguales } from "@/lib/aprender/corregir";
 import { bajoDe, finDeSeccion, reloj, ultimoEn, type Leccion } from "@/lib/aprender/leccion";
 import { Tocador, type Fuentes, type Modo } from "@/lib/aprender/tocador";
 
@@ -36,28 +38,51 @@ function leerTramos(id: string): Tramo[] {
   }
 }
 
+/** Ya se ha leído que los acordes los ha sacado Galileo de oído */
+const CLAVE_DE_OIDO = "galileo:leccion-de-oido";
+const avisarDeOido = (l: Leccion) => {
+  try {
+    return !!l.estudio && !localStorage.getItem(CLAVE_DE_OIDO);
+  } catch {
+    return !!l.estudio;
+  }
+};
+
 interface Props {
   leccion: Leccion;
   fuentes: Fuentes;
   onSalir: () => void;
   /** Elegir el archivo con la grabación (si aún no está en este aparato) */
   onPonerGrabacion: () => void;
+  /** Guarda la lección corregida; sin esto, no se puede corregir */
+  onCorregir?: (l: Leccion) => void;
 }
 
-export default function LeccionCancion({ leccion: l, fuentes, onSalir, onPonerGrabacion }: Props) {
+export default function LeccionCancion({ leccion, fuentes, onSalir, onPonerGrabacion, onCorregir }: Props) {
+  // (al corregir cambia aquí, sin parar lo que suena)
+  const [l, setL] = useState(leccion);
+  const viva = useRef(leccion);
   const conGrabacion = !!fuentes.grabacion;
   const [modo, setModo] = useState<Modo>(conGrabacion ? "cancion" : "acordes");
   const [vel, setVel] = useState(1);
   const [tono, setTono] = useState(0);
   const [tocando, setTocando] = useState(false);
   /** El acorde en el que está (−1: aún no ha empezado) */
-  const [i, setI] = useState(0);
+  const [visto, setI] = useState(0);
+  const i = Math.min(visto, l.acordes.length - 1);
   const [seguir, setSeguir] = useState(true);
   const [repite, setRepite] = useState<number | null>(null);
   const [ab, setAb] = useState<{ abierto: boolean; a: number | null; b: number | null; puesto: boolean }>({ abierto: false, a: null, b: null, puesto: false });
   const [tramos, setTramos] = useState<Tramo[]>(() => leerTramos(l.id));
   const [ayuda, setAyuda] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [deOido, setDeOido] = useState(() => avisarDeOido(leccion));
+  /** El acorde que se corrige; null: no se está corrigiendo */
+  const [elegido, setElegido] = useState<number | null>(null);
+  /** Cómo se llamaba antes del último cambio, para cambiar los demás iguales */
+  const [deAntes, setDeAntes] = useState<string | null>(null);
+  const [trozo, setTrozo] = useState(false);
+  const [pasos, setPasos] = useState<{ l: Leccion; k: number }[]>([]);
 
   const motor = useRef<Tocador | null>(null);
   const raiz = useRef<HTMLDivElement>(null);
@@ -77,6 +102,7 @@ export default function LeccionCancion({ leccion: l, fuentes, onSalir, onPonerGr
   // ---- Lo que se mueve: fuera de React, para que no se repinte todo en cada fotograma ----
   const pintar = useCallback(
     (t: number) => {
+      const l = viva.current;
       const k = ultimoEn(l.acordes, t);
       setI(k);
       const de = k < 0 ? 0 : l.acordes[k].t;
@@ -95,10 +121,11 @@ export default function LeccionCancion({ leccion: l, fuentes, onSalir, onPonerGr
         pulsos.current.dataset.tiempo = n === 0 || t > ultimo + 1 ? "0" : String(((n - 1) % l.compas) + 1);
       }
     },
-    [l],
+    [],
   );
 
   useEffect(() => {
+    const l = viva.current;
     const m = new Tocador(l, fuentes);
     motor.current = m;
     m.alCambiar = (que) => {
@@ -117,7 +144,7 @@ export default function LeccionCancion({ leccion: l, fuentes, onSalir, onPonerGr
       motor.current = null;
       m.cerrar();
     };
-  }, [l, fuentes, pintar]);
+  }, [fuentes, pintar]);
 
   useEffect(() => {
     if (!tocando) return;
@@ -165,6 +192,7 @@ export default function LeccionCancion({ leccion: l, fuentes, onSalir, onPonerGr
   }, [i, seguir, irEnLista]);
 
   // ---- Lo que se pulsa ----
+  const ahora = () => motor.current?.posicion() ?? 0;
   const alternar = () => {
     const m = motor.current;
     if (!m) return;
@@ -186,6 +214,87 @@ export default function LeccionCancion({ leccion: l, fuentes, onSalir, onPonerGr
     if (suena && !m.tocando) m.rasguear(a.c);
     pintar(a.t);
   };
+  // ---- Corregir los acordes ----
+  /** El trozo del acorde `k` de la canción, una y otra vez (null: deja de sonar) */
+  const oirTrozo = (k: number | null, de = l) => {
+    const m = motor.current;
+    setTrozo(k !== null);
+    if (!m) return;
+    if (k === null) {
+      m.pausar();
+      m.ponerBucle(null);
+      return;
+    }
+    const a = de.acordes[k].t;
+    m.ponerBucle({ a, b: Math.max(a + 0.4, de.acordes[k + 1]?.t ?? de.fin) });
+    m.ir(a);
+    void m.tocar();
+  };
+  const aplicar = (n: Leccion, k: number, antes?: string) => {
+    if (n === l) return;
+    setPasos((x) => [...x.slice(-60), { l, k: elegido ?? k }]);
+    ponerCorregida(n, k);
+    // (la nota y la clase se eligen de una en una: vale el nombre que tenía al empezar)
+    setDeAntes(antes ? (deAntes ?? antes) : null);
+  };
+  const ponerCorregida = (n: Leccion, k: number) => {
+    const m = motor.current;
+    viva.current = n;
+    m?.ponerLeccion(n);
+    setL(n);
+    setElegido(k);
+    onCorregir?.(n);
+    if (trozo) oirTrozo(k, n);
+    m?.rasguear(n.acordes[k].c);
+  };
+  const empezarACorregir = () => {
+    const m = motor.current;
+    if (m?.tocando) m.pausar();
+    if (repite !== null) cambiarRepite(null);
+    if (ab.abierto) ponerAb({ ...ab, abierto: false, puesto: false });
+    if (modo !== "cancion" && conGrabacion) cambiarModo("cancion");
+    setPasos([]);
+    setDeAntes(null);
+    setElegido(Math.max(0, i));
+    quitarDeOido();
+  };
+  const acabarDeCorregir = () => {
+    if (trozo) oirTrozo(null);
+    const n = unirIguales(l);
+    if (n !== l) {
+      viva.current = n;
+      motor.current?.ponerLeccion(n);
+      setL(n);
+      onCorregir?.(n);
+    }
+    setElegido(null);
+    setPasos([]);
+    pintar(ahora());
+  };
+  const deshacer = () => {
+    const p = pasos[pasos.length - 1];
+    if (!p) return;
+    setPasos(pasos.slice(0, -1));
+    setDeAntes(null);
+    ponerCorregida(p.l, p.k);
+  };
+  /** Elegir el acorde `k` para corregirlo: suena, y la canción se coloca ahí */
+  const elegir = (k: number) => {
+    setElegido(k);
+    setDeAntes(null);
+    if (trozo) oirTrozo(k);
+    else irA(k);
+  };
+  const quitarDeOido = () => {
+    setDeOido(false);
+    try {
+      localStorage.setItem(CLAVE_DE_OIDO, "1");
+    } catch {
+      /* sin almacenamiento: vuelve a salir */
+    }
+  };
+  usePasoAtras(elegido !== null, 2, acabarDeCorregir);
+
   const cambiarModo = (x: Modo) => {
     if (x !== "acordes" && !conGrabacion) {
       setAviso("Para oír la canción hace falta tu archivo de la lección: pulsa «Poner la grabación».");
@@ -232,7 +341,6 @@ export default function LeccionCancion({ leccion: l, fuentes, onSalir, onPonerGr
       /* sin almacenamiento: duran hasta salir */
     }
   };
-  const ahora = () => motor.current?.posicion() ?? 0;
   /** El segundo de la canción que hay bajo el dedo o el ratón, en la onda */
   const horaEn = (e: PointerEvent<HTMLElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -249,9 +357,21 @@ export default function LeccionCancion({ leccion: l, fuentes, onSalir, onPonerGr
         return;
       }
       const o = e.target;
+      if (elegido !== null && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        deshacer();
+        return;
+      }
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || (o instanceof HTMLElement && o.matches("select, textarea, input:not([type=range])"))) return;
       const k = e.key.toLowerCase();
-      if (k === "arrowleft") irA(Math.max(0, i - 1));
+      if (elegido !== null) {
+        if (k === "arrowleft") elegir(Math.max(0, elegido - 1));
+        else if (k === "arrowright") elegir(Math.min(l.acordes.length - 1, elegido + 1));
+        else if (k === "a") motor.current?.rasguear(l.acordes[elegido].c);
+        else if (k === "escape") acabarDeCorregir();
+        else if (k === "z") deshacer();
+        else return;
+      } else if (k === "arrowleft") irA(Math.max(0, i - 1));
       else if (k === "arrowright") irA(Math.min(l.acordes.length - 1, i + 1));
       else if (k === "r") cambiarRepite(repite === null ? seccion : null);
       else if (k === "a") motor.current?.rasguear(actual.c);
@@ -268,22 +388,23 @@ export default function LeccionCancion({ leccion: l, fuentes, onSalir, onPonerGr
   }, []);
 
   // La onda, en un solo trazo (una raya cada dos muestras: 824 no caben en un móvil)
+  const laOnda = l.onda;
   const onda = useMemo(() => {
-    const n = Math.min(220, l.onda.length);
+    const n = Math.min(220, laOnda.length);
     let d = "";
     for (let k = 0; k < n; k++) {
-      const trozo = l.onda.slice(Math.floor((k * l.onda.length) / n), Math.max(1, Math.ceil(((k + 1) * l.onda.length) / n)));
+      const trozo = laOnda.slice(Math.floor((k * laOnda.length) / n), Math.max(1, Math.ceil(((k + 1) * laOnda.length) / n)));
       const h = Math.max(1.5, (Math.max(0, ...trozo) / 100) * 21);
       d += `M${(k + 0.5).toFixed(1)} ${(24 - h).toFixed(1)}V${(24 + h).toFixed(1)}`;
     }
     return { d, n };
-  }, [l]);
+  }, [laOnda]);
   const pct = (t: number) => `${(t / l.fin) * 100}%`;
   const bucle = repite !== null ? { a: l.secciones[repite].t, b: finDeSeccion(l, repite) } : ab.a !== null && ab.b !== null ? { a: ab.a, b: ab.b } : null;
   const sePuedeGuardar = ab.a !== null && ab.b !== null && !tramos.some((t) => t.a === ab.a && t.b === ab.b);
 
   return (
-    <div className="lc" ref={raiz} style={{ "--va": 0, "--donde": "0%" } as CSSProperties}>
+    <div className={`lc${elegido !== null ? " corrigiendo" : ""}`} ref={raiz} style={{ "--va": 0, "--donde": "0%" } as CSSProperties}>
       <header className="lc-cab">
         <button type="button" className="lc-atras" onClick={onSalir} aria-label="Volver a las lecciones">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -322,25 +443,53 @@ export default function LeccionCancion({ leccion: l, fuentes, onSalir, onPonerGr
         </p>
       )}
 
-      <div className="lc-cuerpo">
-        <section className="lc-acorde" aria-label="El acorde que toca">
-          <div className="lc-nombre">
-            <span className="lc-seccion">{i < 0 ? "Entrada" : l.secciones[seccion].nombre}</span>
-            <h2 className={actual.c.length > 6 ? "largo" : undefined}>{actual.c}</h2>
-            <p>Bajo en {bajoDe(actual.c)}</p>
-            <button type="button" className="lc-oir" onClick={() => motor.current?.rasguear(actual.c)} title="Oír el acorde (A)">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5ZM15.5 9a4.5 4.5 0 0 1 0 6M18.2 6.5a8 8 0 0 1 0 11" />
-              </svg>
-              Oír
-            </button>
-          </div>
-          <DiagramaAcorde nombre={actual.c} forma={l.formas[actual.c]} />
-          <button type="button" className="lc-siguiente" disabled={!siguiente} onClick={() => irA(i + 1)}>
-            <span>Siguiente</span>
-            <b>{siguiente?.c ?? "Fin"}</b>
+      {deOido && onCorregir && (
+        <p className="lc-sin">
+          <span>Galileo ha sacado estos acordes de oído y alguno puede estar mal. Toca el que no cuadre y pulsa «Corregir».</span>
+          <button type="button" onClick={quitarDeOido}>
+            Entendido
           </button>
-        </section>
+        </p>
+      )}
+
+      <div className="lc-cuerpo">
+        {elegido !== null ? (
+          <CorregirAcorde
+            leccion={l}
+            k={Math.min(elegido, l.acordes.length - 1)}
+            antes={deAntes}
+            sonando={trozo}
+            onCambio={aplicar}
+            onOirCancion={conGrabacion ? () => oirTrozo(trozo ? null : elegido) : null}
+            onOirAcorde={() => motor.current?.rasguear(l.acordes[elegido].c)}
+          />
+        ) : (
+          <section className="lc-acorde" aria-label="El acorde que toca">
+            <div className="lc-nombre">
+              <span className="lc-seccion">{i < 0 ? "Entrada" : l.secciones[seccion].nombre}</span>
+              <h2 className={actual.c.length > 6 ? "largo" : undefined}>{actual.c}</h2>
+              <p>Bajo en {bajoDe(actual.c)}</p>
+              <div className="lc-acciones">
+                <button type="button" className="lc-oir" onClick={() => motor.current?.rasguear(actual.c)} title="Oír el acorde (A)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5ZM15.5 9a4.5 4.5 0 0 1 0 6M18.2 6.5a8 8 0 0 1 0 11" />
+                  </svg>
+                  Oír
+                </button>
+                {onCorregir && (
+                  <button type="button" className="lc-oir lc-mal" onClick={empezarACorregir} title="Si este acorde no es, pon el bueno">
+                    Corregir
+                  </button>
+                )}
+              </div>
+            </div>
+            <DiagramaAcorde nombre={actual.c} forma={l.formas[actual.c]} />
+            <button type="button" className="lc-siguiente" disabled={!siguiente} onClick={() => irA(i + 1)}>
+              <span>Siguiente</span>
+              <b>{siguiente?.c ?? "Fin"}</b>
+            </button>
+          </section>
+        )}
 
         <section className="lc-lista" aria-label="Los acordes de la canción">
           <div className="lc-lista-cab">
@@ -351,18 +500,29 @@ export default function LeccionCancion({ leccion: l, fuentes, onSalir, onPonerGr
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={seguir}
-              className={`lc-seguir${seguir ? " activo" : ""}`}
-              onClick={() => {
-                aMano.current = 0;
-                setSeguir(!seguir);
-              }}
-            >
-              Seguir la canción
-            </button>
+            {elegido !== null ? (
+              <span className="co-fin">
+                <button type="button" className="lc-pildora" onClick={deshacer} disabled={!pasos.length} title="Deshacer (Ctrl + Z)">
+                  ↶ Deshacer
+                </button>
+                <button type="button" className="lc-pildora activo" onClick={acabarDeCorregir}>
+                  Listo
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={seguir}
+                className={`lc-seguir${seguir ? " activo" : ""}`}
+                onClick={() => {
+                  aMano.current = 0;
+                  setSeguir(!seguir);
+                }}
+              >
+                Seguir la canción
+              </button>
+            )}
           </div>
           <div
             className="lc-acordes"
@@ -386,16 +546,46 @@ export default function LeccionCancion({ leccion: l, fuentes, onSalir, onPonerGr
                           key={a}
                           type="button"
                           data-ahora={a === i ? "" : undefined}
-                          className={a === i ? "ahora" : a < i ? "pasado" : undefined}
+                          className={[a === i ? "ahora" : a < i ? "pasado" : "", a === elegido ? "elegido" : ""].filter(Boolean).join(" ") || undefined}
                           aria-current={a === i ? "true" : undefined}
                           onClick={() => {
                             aMano.current = performance.now() + ESPERA_LISTA;
-                            irA(a);
+                            if (elegido === null) irA(a);
+                            else elegir(a);
                           }}
                         >
                           {l.acordes[a].c}
                         </button>
                       ))}
+                      {/* (un compás en el que sigue el acorde de antes: al corregir, se puede poner uno) */}
+                      {!c.length && s.horas && (
+                        <button
+                          type="button"
+                          className="sigue"
+                          aria-label={`${elegido === null ? "Sigue el mismo acorde" : "Poner un acorde aquí"}, ${reloj(s.horas[n])}`}
+                          onClick={() => {
+                            const h = s.horas![n];
+                            aMano.current = performance.now() + ESPERA_LISTA;
+                            if (elegido !== null) {
+                              const k = Math.max(0, ultimoEn(l.acordes, h));
+                              aplicar(partir(l, k, h), k + 1);
+                            } else {
+                              irAHora(h);
+                              pintar(h);
+                            }
+                          }}
+                        >
+                          {elegido === null ? (
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                              <path d="M5.5 18.5 18.5 5.5" />
+                              <circle cx="7" cy="8" r="1.7" />
+                              <circle cx="17" cy="16" r="1.7" />
+                            </svg>
+                          ) : (
+                            "＋"
+                          )}
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -583,6 +773,11 @@ function Ayuda({ leccion: l, onCerrar }: { leccion: Leccion; onCerrar: () => voi
         <p>
           <b>Si un cambio se te resiste</b>, baja la velocidad y pulsa «↻ Sección», o marca solo ese trozo con «A–B».
         </p>
+        {l.estudio && (
+          <p>
+            <b>Estos acordes los ha sacado Galileo de oído</b> y alguno puede estar mal. Toca el que no cuadre, pulsa «Corregir» y elige el bueno: con «Oír canción» su trozo se repite mientras pruebas. Las secciones son las partes que tengas marcadas en el Estudio.
+          </p>
+        )}
         {l.tonos.length > 1 && (
           <p>
             <b>El tono</b> baja la canción para cantarla más cómodo. Los acordes se ponen igual si bajas también las cuerdas:{" "}

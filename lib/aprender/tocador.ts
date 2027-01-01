@@ -9,8 +9,8 @@ import { seguirAltavoz } from "@/lib/salidaAudio";
 export type Modo = "cancion" | "guia" | "acordes";
 
 export interface Fuentes {
-  /** El rasgueo de un acorde (mp3) */
-  rasgueo: (acorde: string) => Promise<ArrayBuffer | null>;
+  /** El rasgueo de un acorde, con la postura en que se toca */
+  rasgueo: (acorde: string, forma: string) => Promise<ArrayBuffer | null>;
   /** La grabación en un tono (0: el original); null si no está en este aparato */
   grabacion: ((n: number) => Promise<ArrayBuffer | null>) | null;
 }
@@ -19,6 +19,9 @@ export interface Fuentes {
 const CADA = 30;
 const ANTICIPO = 0.14;
 const VOLUMEN = { guia: 0.62, acordes: 0.9, suelto: 0.85 };
+
+/** Lo que es la grabación: un MP3 o, si el aparato no pudo hacerlo, un WAV («RIFF») */
+const tipoDe = (b: ArrayBuffer) => (b.byteLength > 4 && new DataView(b).getUint32(0) === 0x52494646 ? "audio/wav" : "audio/mpeg");
 
 export class Tocador {
   /** Suena (o está a punto) */
@@ -132,6 +135,11 @@ export class Tocador {
     this.audio.preload = "auto";
     this.audio.src = url;
     this.puesta = this.tono;
+  }
+
+  /** Los acordes han cambiado (al corregirlos): lo que suena sigue, con los nuevos */
+  ponerLeccion(l: Leccion) {
+    this.l = l;
   }
 
   /** Un acorde suelto, al tocarlo */
@@ -290,16 +298,18 @@ export class Tocador {
   }
 
   private sonidoDe(acorde: string): Promise<AudioBuffer | null> {
-    let p = this.sonidos.get(acorde);
+    const forma = this.l.formas[acorde] ?? "";
+    const clave = `${acorde}|${forma}`;
+    let p = this.sonidos.get(clave);
     if (!p) {
       // (se abre sin esperar al primer toque, que es cuando arranca el sonido de verdad)
       p = this.f
-        .rasgueo(acorde)
+        .rasgueo(acorde, forma)
         .then((b) => (b ? new OfflineAudioContext(2, 1, 44100).decodeAudioData(b.slice(0)) : null))
         .catch(() => null);
-      this.sonidos.set(acorde, p);
+      this.sonidos.set(clave, p);
       // (sin conexión un momento: a la próxima, otra vez)
-      void p.then((b) => !b && this.sonidos.delete(acorde));
+      void p.then((b) => !b && this.sonidos.delete(clave));
     }
     return p;
   }
@@ -307,7 +317,7 @@ export class Tocador {
   private urlDe(n: number): Promise<string | null> {
     let p = this.urls.get(n);
     if (!p) {
-      p = (this.f.grabacion?.(n) ?? Promise.resolve(null)).then((b) => (b ? URL.createObjectURL(new Blob([b], { type: "audio/mpeg" })) : null)).catch(() => null);
+      p = (this.f.grabacion?.(n) ?? Promise.resolve(null)).then((b) => (b ? URL.createObjectURL(new Blob([b], { type: tipoDe(b) })) : null)).catch(() => null);
       this.urls.set(n, p);
       void p.then((u) => !u && this.urls.delete(n));
     }

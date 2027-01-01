@@ -2,14 +2,18 @@
 
 // «Aprender»: lecciones de canciones. La lista, con las que trae Galileo (solo acordes y rasgueos: la
 // grabación es un disco comercial y no está en la web) y las que añade cada uno desde su archivo, que se
-// quedan en su aparato con su grabación. Al tocar una, la lección (components/LeccionCancion).
+// quedan en su aparato con su grabación, o saca de una canción de su Estudio (components/NuevaLeccion). Al
+// tocar una, la lección (components/LeccionCancion).
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Navegacion from "./Navegacion";
 import FondoEstudio from "./FondoEstudio";
 import LeccionCancion from "./LeccionCancion";
+import NuevaLeccion from "./NuevaLeccion";
+import { conMarcasAlDia } from "@/lib/aprender/corregir";
 import { CATALOGO, comprobar, type Leccion } from "@/lib/aprender/leccion";
-import { grabacionDe, guardadas, guardarLeccion, quitarLeccion, rasgueoGuardado, type LeccionGuardada } from "@/lib/aprender/guardadas";
+import { corregirLeccion, grabacionDe, guardadas, guardarLeccion, quitarLeccion, rasgueoGuardado, type LeccionGuardada } from "@/lib/aprender/guardadas";
+import type { LeccionLeida } from "@/lib/aprender/leer";
 import type { Fuentes } from "@/lib/aprender/tocador";
 import { usePestanaVisible } from "@/lib/pestana";
 
@@ -37,6 +41,7 @@ export default function Aprender() {
   const [leyendo, setLeyendo] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
   const [quitando, setQuitando] = useState<string | null>(null);
+  const [anadiendo, setAnadiendo] = useState(false);
   const elegir = useRef<HTMLInputElement>(null);
   usePestanaVisible("aprender");
 
@@ -56,6 +61,7 @@ export default function Aprender() {
       setAbierta(null);
       setAviso(null);
       setQuitando(null);
+      setAnadiendo(false);
     },
     [],
   );
@@ -68,7 +74,7 @@ export default function Aprender() {
   const abrir = async (f: Ficha) => {
     setAviso(null);
     setQuitando(null);
-    if (f.mia) return setAbierta(f.mia.leccion);
+    if (f.mia) return setAbierta(conMarcasAlDia(f.mia.leccion));
     setAbriendo(f.id);
     try {
       setAbierta(comprobar(await (await bajar(`/lecciones/${f.id}/leccion.json`)).json()));
@@ -96,6 +102,17 @@ export default function Aprender() {
     setLeyendo(false);
   };
 
+  const delEstudio = async (l: LeccionLeida) => {
+    const nueva = await guardarLeccion(l);
+    await recargar();
+    setAnadiendo(false);
+    setAbierta(nueva.leccion);
+  };
+  const corregir = (l: Leccion) => {
+    setMias((m) => m.map((x) => (x.id === l.id ? { ...x, leccion: l } : x)));
+    corregirLeccion(l).catch(() => setAviso("No se ha podido guardar la corrección: puede que el aparato esté lleno."));
+  };
+
   const quitar = async (id: string) => {
     setQuitando(null);
     await quitarLeccion(id).catch(() => setAviso("No se ha podido quitar: inténtalo otra vez."));
@@ -103,14 +120,20 @@ export default function Aprender() {
   };
 
   const mia = abierta ? mias.find((m) => m.id === abierta.id) : undefined;
+  const esMia = !!mia;
+  const graba = !!mia?.grabaciones;
   const fuentes = useMemo<Fuentes | null>(() => {
     if (!abierta) return null;
-    const { id, rasgueos } = abierta;
+    const { id, rasgueos, estudio } = abierta;
     return {
-      rasgueo: (acorde) => (mia ? rasgueoGuardado(id, acorde) : bajar(`/lecciones/${id}/${rasgueos.indexOf(acorde)}.mp3`).then((r) => r.arrayBuffer())),
-      grabacion: mia?.grabaciones ? (n) => grabacionDe(id, n) : null,
+      rasgueo: async (acorde, forma) => {
+        // (las del Estudio no traen rasgueos: los hace el aparato)
+        if (estudio) return (await import("@/lib/aprender/guitarra")).archivoDeRasgueo(forma);
+        return esMia ? rasgueoGuardado(id, acorde) : (await bajar(`/lecciones/${id}/${rasgueos.indexOf(acorde)}.mp3`)).arrayBuffer();
+      },
+      grabacion: graba ? (n) => grabacionDe(id, n) : null,
     };
-  }, [abierta, mia]);
+  }, [abierta, esMia, graba]);
 
   const archivo = (
     <input
@@ -130,7 +153,7 @@ export default function Aprender() {
     return (
       <main className="app app-aprender en-leccion">
         {archivo}
-        <LeccionCancion key={`${abierta.id}:${mia?.creada ?? 0}`} leccion={abierta} fuentes={fuentes} onSalir={() => setAbierta(null)} onPonerGrabacion={() => elegir.current?.click()} />
+        <LeccionCancion key={`${abierta.id}:${mia?.creada ?? 0}`} leccion={abierta} fuentes={fuentes} onSalir={() => setAbierta(null)} onPonerGrabacion={() => elegir.current?.click()} onCorregir={abierta.estudio && esMia ? corregir : undefined} />
         {leyendo && (
           <p className="lc-aviso" role="status">
             Leyendo el archivo…
@@ -163,7 +186,7 @@ export default function Aprender() {
         {lista.map((f) => (
           <li key={f.id} className="leccion-ficha">
             <button type="button" className="leccion-abrir" onClick={() => void abrir(f)} disabled={abriendo !== null}>
-              <Disco />
+              {f.mia?.caratula ? <span className="leccion-disco foto" style={{ backgroundImage: `url(${f.mia.caratula})` }} aria-hidden="true" /> : <Disco />}
               <span className="leccion-datos">
                 <b>{f.titulo}</b>
                 <span>{f.credito}</span>
@@ -183,7 +206,7 @@ export default function Aprender() {
                 </>
               ) : f.mia ? (
                 <>
-                  <span>{f.mia.grabaciones ? "Con la grabación, en este aparato" : "En este aparato, sin grabación"}</span>
+                  <span>{f.mia.leccion.estudio ? "Sacada de oído, en este aparato" : f.mia.grabaciones ? "Con la grabación, en este aparato" : "En este aparato, sin grabación"}</span>
                   <button type="button" onClick={() => setQuitando(f.id)} aria-label={`Quitar «${f.titulo}» de este aparato`}>
                     Quitar
                   </button>
@@ -195,17 +218,33 @@ export default function Aprender() {
           </li>
         ))}
         <li className="leccion-ficha nueva">
-          <button type="button" className="leccion-abrir" onClick={() => elegir.current?.click()} disabled={leyendo}>
+          <button type="button" className="leccion-abrir" onClick={() => setAnadiendo(true)} disabled={leyendo}>
             <span className="leccion-mas" aria-hidden="true">
               ＋
             </span>
             <span className="leccion-datos">
               <b>{leyendo ? "Leyendo el archivo…" : "Añadir lección"}</b>
-              <span>Abre tu archivo de una lección. Se guarda con su grabación, solo en este aparato.</span>
+              <span>De una canción de tu Estudio o de un archivo. Se queda solo en este aparato.</span>
             </span>
           </button>
         </li>
       </ul>
+      {anadiendo && (
+        <NuevaLeccion
+          hechas={mias.map((m) => m.id)}
+          onHecha={delEstudio}
+          onAbrir={(id) => {
+            const f = lista.find((x) => x.id === id);
+            setAnadiendo(false);
+            if (f) void abrir(f);
+          }}
+          onArchivo={() => {
+            setAnadiendo(false);
+            elegir.current?.click();
+          }}
+          onCerrar={() => setAnadiendo(false)}
+        />
+      )}
     </main>
   );
 }

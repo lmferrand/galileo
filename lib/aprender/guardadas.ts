@@ -14,6 +14,8 @@ export interface LeccionGuardada {
   grabaciones: number;
   bytes: number;
   creada: number;
+  /** La carátula de la canción del Estudio (JPEG pequeño en un data URL) */
+  caratula?: string;
 }
 
 let abierta: Promise<IDBDatabase> | null = null;
@@ -62,10 +64,10 @@ export async function guardadas(): Promise<LeccionGuardada[]> {
   return l.sort((a, b) => a.creada - b.creada);
 }
 
-export async function guardarLeccion({ leccion, grabaciones, rasgueos }: LeccionLeida): Promise<LeccionGuardada> {
+export async function guardarLeccion({ leccion, grabaciones, rasgueos, caratula }: LeccionLeida): Promise<LeccionGuardada> {
   const bd = await abrir();
   const todos = [...grabaciones, ...Object.values(rasgueos)];
-  const ficha: LeccionGuardada = { id: leccion.id, leccion, grabaciones: grabaciones.length, bytes: todos.reduce((n, b) => n + b.byteLength, 0), creada: Date.now() };
+  const ficha: LeccionGuardada = { id: leccion.id, leccion, grabaciones: grabaciones.length, bytes: todos.reduce((n, b) => n + b.byteLength, 0), creada: Date.now(), ...(caratula ? { caratula } : {}) };
   const tx = bd.transaction(["lecciones", "sonidos"], "readwrite");
   const sonidos = tx.objectStore("sonidos");
   sonidos.delete(suyos(leccion.id));
@@ -76,6 +78,19 @@ export async function guardarLeccion({ leccion, grabaciones, rasgueos }: Leccion
   // (que el navegador no la borre si va justo de sitio; si dice que no, no pasa nada)
   void navigator.storage?.persist?.().catch(() => undefined);
   return ficha;
+}
+
+/** Los acordes corregidos: el sonido no se toca */
+export async function corregirLeccion(leccion: Leccion): Promise<void> {
+  const bd = await abrir();
+  const tx = bd.transaction("lecciones", "readwrite");
+  const almacen = tx.objectStore("lecciones");
+  const pet = almacen.get(leccion.id);
+  pet.onsuccess = () => {
+    const antes = pet.result as LeccionGuardada | undefined;
+    if (antes) almacen.put({ ...antes, leccion });
+  };
+  await terminar(tx);
 }
 
 export async function quitarLeccion(id: string): Promise<void> {

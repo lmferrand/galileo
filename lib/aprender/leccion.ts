@@ -17,7 +17,13 @@ export interface Leccion {
   /** De la 6.ª cuerda a la 1.ª: «x» no se toca, «0» al aire, o el traste */
   formas: Record<string, string>;
   /** Sus compases, cada uno con los acordes que lleva (índices de `acordes`) */
-  secciones: { nombre: string; t: number; compases: number[][] }[];
+  secciones: {
+    nombre: string;
+    t: number;
+    compases: number[][];
+    /** Dónde empieza cada compás (en las del Estudio: un compás sin acordes sigue con el de antes) */
+    horas?: number[];
+  }[];
   acordes: { t: number; c: string }[];
   /** La onda de la grabación, para dibujarla (0–100) */
   onda: number[];
@@ -25,8 +31,14 @@ export interface Leccion {
   tonos: { nombre: string; baja: number }[];
   /** Los acordes con rasgueo (en la web, su archivo es su puesto en esta lista) */
   rasgueos: string[];
-  /** La hora de cada tiempo del compás (si se sabe) */
+  /** La hora de cada tiempo del compás (si se sabe); el primero es un 1 */
   pulsos?: number[];
+  /** Sacada de una canción del Estudio (su id): los acordes los ha oído Galileo y se pueden corregir */
+  estudio?: string;
+  /** Sus acordes se escriben con bemoles (Bb), no con sostenidos (A#) */
+  bemoles?: boolean;
+  /** Las partes que tenía marcadas en el Estudio */
+  marcas?: { t: number; nombre: string }[];
 }
 
 /** Las que trae Galileo (public/lecciones), sin la grabación */

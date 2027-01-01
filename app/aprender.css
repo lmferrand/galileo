@@ -420,9 +420,13 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
   font-weight: 700;
   color: var(--texto-2);
 }
-.lc-nombre .lc-oir {
+.lc-nombre .lc-acciones {
   grid-column: 2;
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
+  display: grid;
+  gap: 8px;
+}
+.lc-nombre .lc-oir {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -495,6 +499,164 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
   font-size: 25px;
   font-weight: 800;
   color: var(--texto);
+}
+
+.lc-nombre .lc-mal {
+  justify-content: center;
+  padding: 0 12px;
+  color: var(--laton-claro);
+}
+
+/* Corregir un acorde: la nota, la clase y su sitio en la canción */
+.lc-corregir {
+  gap: 10px;
+  padding: 12px 14px 4px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.lc-corregir > * {
+  flex: none;
+}
+.co-cab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.co-cab div {
+  flex: 1;
+  min-width: 0;
+}
+.co-cab h2 {
+  margin: 0;
+  font: 800 30px/1.1 var(--f-ui);
+  letter-spacing: -0.01em;
+  color: var(--laton-claro);
+}
+/* (con un nombre largo, más pequeño: los botones no se mueven de sitio) */
+.co-cab h2.largo {
+  font-size: 20px;
+}
+.co-cab span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--texto-2);
+}
+.co-cab .lc-oir {
+  flex: none;
+  min-width: 92px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--linea);
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.co-cab .lc-oir.activo {
+  border-color: transparent;
+  background: var(--laton);
+  color: #26160a;
+}
+.co-notas,
+.co-tipos,
+.co-mas {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+.co-tipos,
+.co-mas {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.co-notas button,
+.co-tipos button,
+.co-tipos label,
+.co-mas button {
+  min-width: 0;
+  min-height: 44px;
+  border-radius: 10px;
+  background: var(--superficie-2);
+  font-weight: 700;
+  font-size: 15px;
+}
+.co-tipos button,
+.co-mas button {
+  font-size: 14px;
+}
+.co-mas button {
+  border: 1px solid var(--linea);
+  background: none;
+  padding: 0;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.co-mas button:disabled,
+.co-fin button:disabled {
+  opacity: 0.4;
+}
+.co-notas .activo,
+.co-tipos .activo {
+  background: var(--laton);
+  color: #26160a;
+}
+.co-tipos label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+}
+/* (el desplegable del bajo, encima de todo su botón) */
+.co-tipos label select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.co-tipos label:focus-within {
+  outline: 2px solid var(--laton-claro);
+  outline-offset: 2px;
+}
+.co-todos {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--laton);
+  border-radius: 11px;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--laton-claro);
+}
+.lc-corregir .lc-mastil {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.co-fin {
+  display: flex;
+  gap: 8px;
+}
+.lc-lista .elegido {
+  box-shadow: inset 0 0 0 3px var(--laton-claro);
+}
+.lc-compas .ahora.elegido {
+  box-shadow: inset 0 0 0 3px #fff3d6;
+}
+/* Un compás en el que sigue el acorde de antes, como en las partituras */
+.lc-compas .sigue svg {
+  width: 22px;
+  height: 22px;
+  margin: 0 auto;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.lc-compas .sigue circle {
+  stroke: none;
+}
+.lc-compas .sigue {
+  font-weight: 500;
+  color: var(--texto-3);
+  background: none;
 }
 
 /* Los acordes de la canción */
@@ -884,7 +1046,100 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
   margin-top: 6px;
   color: #26160a;
 }
+/* «＋ Añadir lección»: las canciones del Estudio, o un archivo */
+.nl .nl-cab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.nl-cab button {
+  width: 44px;
+  height: 44px;
+  margin: -8px -10px -8px 0;
+  font-size: 17px;
+  color: var(--texto-2);
+}
+.lc-hoja .nl-fallo {
+  padding: 10px 14px;
+  border-radius: 11px;
+  background: #4a1f17;
+  color: var(--texto);
+}
+.nl-busca {
+  height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--linea);
+  border-radius: 11px;
+  background: rgba(10, 5, 3, 0.5);
+  color: var(--texto);
+  font: 500 16px var(--f-ui);
+}
+.nl-lista {
+  display: grid;
+  gap: 4px;
+  max-height: 46svh;
+  margin: 0 -8px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--laton-osc) transparent;
+}
+.nl-lista button {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 0 14px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 12px;
+  text-align: left;
+}
+.nl-lista b {
+  align-self: end;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+}
+.nl-lista small {
+  align-self: start;
+  font-size: 13.5px;
+  color: var(--texto-2);
+}
+.nl-foto {
+  grid-row: 1 / span 2;
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  background: radial-gradient(circle, #d9b26a 0 18%, #120c0a 19% 62%, #2b1c14 63%) center / cover;
+}
+.nl-haciendo {
+  min-height: 250px;
+  align-content: center;
+}
+.nl-barra {
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+}
+.nl-barra i {
+  display: block;
+  height: 100%;
+  background: var(--laton);
+  transform-origin: 0 50%;
+  transition: transform 0.25s linear;
+}
+.leccion-disco.foto {
+  border-radius: 9px;
+  background: center / cover;
+}
 @media (hover: hover) {
+  .nl-lista button:hover,
+  .co-notas button:hover:not(.activo),
+  .co-tipos button:hover:not(.activo),
+  .co-mas button:hover:not(:disabled),
   .lc-compas button:hover:not(.ahora),
   .lc-pildora:hover:not(.activo),
   .lc-oir:hover,
@@ -899,6 +1154,13 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
 }
 @media (pointer: coarse) {
   .lc-solo-raton {
+    display: none;
+  }
+}
+
+/* Con poca altura, al corregir no cabe el mástil */
+@media (max-height: 760px) {
+  .lc-corregir .lc-mastil {
     display: none;
   }
 }
@@ -946,9 +1208,10 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
     grid-template-columns: 1fr;
     padding: 12px 0 0 16px;
   }
-  .lc-nombre .lc-oir {
+  .lc-nombre .lc-acciones {
     grid-column: 1;
     grid-row: auto;
+    display: flex;
     justify-self: start;
     margin-top: 8px;
   }
@@ -965,6 +1228,22 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
     gap: 12px;
     min-height: 0;
     padding: 0 16px;
+  }
+  .lc-acorde.lc-corregir {
+    display: flex;
+    height: auto;
+    padding-bottom: 12px;
+  }
+  .lc-corregir .lc-mastil {
+    display: none;
+  }
+  .co-notas,
+  .co-tipos {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+  .co-tipos button,
+  .co-tipos label {
+    font-size: 13px;
   }
   .lc-lista {
     flex: 1;
@@ -1014,6 +1293,32 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
   }
   .lc-siguiente b {
     font-size: 19px;
+  }
+  .lc-acorde.lc-corregir {
+    gap: 7px;
+    padding: 8px 10px 10px;
+  }
+  .co-notas,
+  .co-tipos {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .co-cab h2 {
+    font-size: 25px;
+  }
+  .co-cab h2.largo {
+    font-size: 19px;
+  }
+  .co-cab .lc-oir {
+    padding: 0 10px;
+    font-size: 13.5px;
+  }
+  /* (al corregir, el sitio es para los acordes) */
+  .corrigiendo :is(.lc-modos, .lc-ajustes) {
+    display: none;
+  }
+  .co-fin {
+    margin-left: auto;
   }
   .lc-lista-cab {
     padding: 4px 10px;
@@ -1079,7 +1384,9 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
 /* Móvil de pie con poca altura (o con la barra del navegador): sin la barra de la lista, que las secciones
    ya se ven al deslizarla */
 @media (max-width: 600px) and (orientation: portrait) and (max-height: 720px) {
-  .lc-lista-cab,
+  .lc:not(.corrigiendo) .lc-lista-cab,
+  .corrigiendo .lc-lista-cab select,
+  .corrigiendo .lc-cab,
   .lc-nombre p {
     display: none;
   }
@@ -1130,9 +1437,10 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
   .lc-nombre p {
     display: none;
   }
-  .lc-nombre .lc-oir {
+  .lc-nombre .lc-acciones {
     grid-column: 1;
     grid-row: auto;
+    display: grid;
     justify-self: start;
     margin-top: 6px;
   }
@@ -1143,6 +1451,21 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
     height: 100%;
     aspect-ratio: 252 / 284;
     padding: 4px 6px 4px 0;
+  }
+  .lc-acorde.lc-corregir {
+    display: flex;
+    gap: 7px;
+    padding: 8px 10px;
+  }
+  .lc-corregir .lc-mastil {
+    display: none;
+  }
+  .co-tipos {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .co-tipos button,
+  .co-tipos label {
+    font-size: 12.5px;
   }
   .lc-siguiente {
     min-height: 0;

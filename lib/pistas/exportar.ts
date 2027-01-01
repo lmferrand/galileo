@@ -43,7 +43,7 @@ export interface Archivo {
 export type AlProgreso = (hecho: number) => void;
 
 /** Comprime a MP3 (Int16 estéreo intercalado a 44,1 kHz). Las muestras se transfieren al worker. */
-function aMp3(datos: Int16Array, alProgreso?: AlProgreso): Promise<Blob> {
+export function aMp3(datos: Int16Array, alProgreso?: AlProgreso): Promise<Blob> {
   return new Promise((ok, mal) => {
     let w: Worker;
     try {
