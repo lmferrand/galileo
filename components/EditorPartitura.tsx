@@ -48,6 +48,7 @@ import { BucleCompas, VELOCIDADES, type QueBucle } from "@/lib/pistas/bucleCompa
 import { leerPreferencias } from "@/lib/preferencias";
 import { guardarArchivo } from "@/lib/pistas/exportar";
 import { hacerPdf, nombrePdf } from "@/lib/pistas/partituraPdf";
+import { seguirAltavoz } from "@/lib/salidaAudio";
 
 /** Alto de cada semitono en «Notas» (px) */
 const FILA = 13;
@@ -531,7 +532,7 @@ export default function EditorPartitura({ pestanas, cancion, equipo, nombre, col
     oido.current?.soltar(true);
     setBucle(null);
     if (!p || !p.notas.length) return;
-    const ctx = new AudioContext();
+    const ctx = seguirAltavoz(new AudioContext());
     // (con el piano elegido en la Mesa, sin sus efectos; la batería, con una sencilla hecha aquí)
     const piano = esBateria ? new BateriaSintetica(ctx) : new PianoCola(ctx, { ligero: true });
     piano.salida.connect(ctx.destination);

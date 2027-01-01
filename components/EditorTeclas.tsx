@@ -43,6 +43,7 @@ import {
 import { PianoCola } from "@/lib/piano/cola";
 import { PIANOS } from "@/lib/piano/pianos";
 import type { ComoSeGrabo } from "@/lib/piano/rehacer";
+import { seguirAltavoz } from "@/lib/salidaAudio";
 
 export interface DatosTeclas {
   /** Todas las notas de su archivo (fotogramas desde su principio) */
@@ -222,7 +223,7 @@ export default function EditorTeclas({ pestanas, nombre, nombreVoz, color, desde
     let p = probador.current;
     if (!p) {
       try {
-        const ctx = new AudioContext({ latencyHint: "interactive" });
+        const ctx = seguirAltavoz(new AudioContext({ latencyHint: "interactive" }));
         // (ligero: cada fuerza se baja al tocarla la primera vez)
         const piano = new PianoCola(ctx, { ajustes: datos.como.piano, ligero: true });
         const g = ctx.createGain();

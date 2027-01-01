@@ -4,6 +4,7 @@
 // momento. Aquí, la lista, cómo llegan a la pantalla (un evento de la ventana) y su sonido.
 
 import { useSyncExternalStore } from "react";
+import { seguirAltavoz } from "@/lib/salidaAudio";
 
 export const REACCIONES = [
   { id: "cafe", emoji: "☕", texto: "¿Un café?" },
@@ -108,7 +109,7 @@ let contexto: AudioContext | null = null;
 export function sonarReaccion(r: IdReaccion) {
   if (!(conSonidoAhora ?? leerSonido())) return;
   try {
-    contexto ??= new AudioContext();
+    contexto ??= seguirAltavoz(new AudioContext());
     const c = contexto;
     if (c.state === "suspended") void c.resume();
     const t0 = c.currentTime + 0.02;

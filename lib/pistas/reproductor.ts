@@ -13,6 +13,7 @@ import type { ClickCancion } from "./ajustesCancion";
 import { conMaestros, generalCancion, leerAjustesMesa, leerAjustesPistas, paraPista, type AjustesCanal } from "../mesa/ajustes";
 import type { Fundidos } from "./fundidos";
 import type { PuntoAuto } from "./automatizacion";
+import { seguirAltavoz } from "@/lib/salidaAudio";
 
 type CtxAudio = typeof AudioContext;
 
@@ -72,7 +73,7 @@ export class Reproductor {
         } catch {
           ctx = new Ctor();
         }
-        this.ctxNuevo = ctx;
+        this.ctxNuevo = seguirAltavoz(ctx);
         await ctx.audioWorklet.addModule("/mezclador.worklet.js");
         if (this.cerrado) {
           // Se cerró mientras se preparaba (otra canción): este contexto ya no hace falta

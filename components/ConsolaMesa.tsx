@@ -63,6 +63,7 @@ import { puedeTumbarse } from "@/lib/mesa/tumbada";
 import { AJUSTE_MAXIMO, ajusteRetraso, calibrar, guardarCalibracion, leerCalibracion, type Calibracion } from "@/lib/mesa/calibrar";
 import { Posicion } from "@/lib/pistas/posicion";
 import { useHidratado } from "@/lib/hidratado";
+import { seguirAltavoz } from "@/lib/salidaAudio";
 
 /** Con el piano enchufado, lo que tiene que sonar por la otra entrada (pico, −40 dB) para que sea una toma y no ruido */
 const PICO_DE_ALGUIEN = 0.01;
@@ -1162,7 +1163,7 @@ export default function ConsolaMesa({
     if (pistas && toma.desde !== null) return pistas.escucharToma(toma);
     // Sin canción: suena sola
     sonarAunqueEnSilencio();
-    const ctx = new AudioContext();
+    const ctx = seguirAltavoz(new AudioContext());
     const n = toma.muestras.length / 2 - toma.recorte;
     if (n <= 0) return;
     const b = ctx.createBuffer(2, n, toma.frecuencia);

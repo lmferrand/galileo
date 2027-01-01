@@ -22,6 +22,7 @@ import { guardarAjustesPiano, leerAjustesPiano, type AjustesPiano } from "../pia
 import { PianoCola, soltarSonidos } from "../piano/cola";
 import { escucharMidi } from "../piano/midi";
 import { notasDeEventos, type EventoPiano, type NotasPiano } from "../piano/notas";
+import { seguirAltavoz } from "@/lib/salidaAudio";
 
 export type EstadoMesa = "apagada" | "abriendo" | "encendida" | "denegada" | "error" | "sin-soporte";
 
@@ -384,7 +385,7 @@ export class Mesa {
       return this.estado;
     }
     this.cambiar("abriendo");
-    const ctx = new AudioContext({ latencyHint: "interactive" });
+    const ctx = seguirAltavoz(new AudioContext({ latencyHint: "interactive" }));
     const reanudar = ctx.resume();
     try {
       // En el iPhone: tocar y grabar a la vez (si no, al sonar la canción se corta el micro)

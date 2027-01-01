@@ -9,6 +9,7 @@
 
 import type { InstrumentoId } from "./instrumentos";
 import { sonarAunqueEnSilencio } from "./sesionAudio";
+import { seguirAltavoz } from "@/lib/salidaAudio";
 
 const ARCHIVOS: Record<InstrumentoId, string> = {
   acustica: "/sonidos/acustica-1.mp3",
@@ -25,7 +26,7 @@ function contexto(): AudioContext | null {
   if (ctx) return ctx;
   const Ctor: CtxAudio | undefined = window.AudioContext ?? (window as unknown as { webkitAudioContext?: CtxAudio }).webkitAudioContext;
   if (!Ctor) return null;
-  ctx = new Ctor({ latencyHint: "interactive" });
+  ctx = seguirAltavoz(new Ctor({ latencyHint: "interactive" }));
   return ctx;
 }
 

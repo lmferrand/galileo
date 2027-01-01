@@ -3,6 +3,7 @@
 // cada 10 ms), y mientras la tienes pulsada se repite. Cada cambio de altura se vuelve a sacar (unos ms) y
 // entra fundido donde iba sonando, así que al arrastrar la oyes subir o bajar poco a poco.
 import { marcasDeVoz, pegarVoz, PASO_ANALISIS } from "./afinarVoz";
+import { seguirAltavoz } from "@/lib/salidaAudio";
 
 const FRECUENCIA = 44100;
 /** Lo más que se oye de una nota (s): de una nota muy larga, su principio */
@@ -53,7 +54,7 @@ export class OirNota {
   /** Deja el sonido listo (en el móvil solo se puede al levantar el dedo: se llama en cada toque) */
   despertar() {
     try {
-      this.ctx ??= new AudioContext({ latencyHint: "interactive" });
+      this.ctx ??= seguirAltavoz(new AudioContext({ latencyHint: "interactive" }));
       if (this.ctx.state === "suspended") void this.ctx.resume();
     } catch {
       /* sin sonido en este navegador */

@@ -5,6 +5,7 @@
 import { PianoCola } from "../piano/cola";
 import { BateriaSintetica } from "./bateria";
 import { FRECUENCIA } from "./tipos";
+import { seguirAltavoz } from "@/lib/salidaAudio";
 
 export type QueSuena = "las-dos" | "grabacion" | "escrito" | "nada";
 
@@ -94,7 +95,7 @@ export class OirPartitura {
   /** Deja el sonido listo (en el móvil solo se puede al levantar el dedo: se llama en cada toque) */
   private despertar(): Promise<void> | null {
     try {
-      this.ctx ??= new AudioContext({ latencyHint: "interactive" });
+      this.ctx ??= seguirAltavoz(new AudioContext({ latencyHint: "interactive" }));
       if (this.ctx.state !== "running") return this.ctx.resume().catch(() => undefined);
     } catch {
       /* sin sonido en este navegador */

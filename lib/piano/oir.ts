@@ -7,6 +7,7 @@ import type { AjustesPiano } from "./ajustes";
 import { PianoCola, type CargaPiano } from "./cola";
 import { FOTOGRAMAS, hastaElPedal, type NotasPiano } from "./notas";
 import type { ComoSeGrabo } from "./rehacer";
+import { seguirAltavoz } from "@/lib/salidaAudio";
 
 /** Lo que se prepara por delante (s): que la pantalla se entretenga no deja notas sin tocar */
 const DELANTE = 0.4;
@@ -57,7 +58,7 @@ export class OirPiano {
   /** Hay que llamarlo desde un toque. Desde el principio, en bucle, hasta `parar` */
   async empezar() {
     if (this.ctx) return;
-    const ctx = new AudioContext({ latencyHint: "playback" });
+    const ctx = seguirAltavoz(new AudioContext({ latencyHint: "playback" }));
     this.ctx = ctx;
     this.alCambiar();
     const despierta = ctx.resume().catch(() => undefined);

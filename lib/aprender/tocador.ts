@@ -3,6 +3,7 @@
 // Los rasgueos se dejan apuntados un momento antes en el reloj del sonido, para que caigan en su sitio.
 
 import { ultimoEn, type Leccion } from "./leccion";
+import { seguirAltavoz } from "@/lib/salidaAudio";
 
 /** La canción sola, con la guitarra guía o solo la guía */
 export type Modo = "cancion" | "guia" | "acordes";
@@ -69,7 +70,7 @@ export class Tocador {
   /** Dentro de un toque: el móvil solo deja sonar así */
   despertar() {
     try {
-      this.ctx ??= new AudioContext({ latencyHint: "interactive" });
+      this.ctx ??= seguirAltavoz(new AudioContext({ latencyHint: "interactive" }));
       if (this.ctx.state !== "running") void this.ctx.resume().catch(() => undefined);
       const sesion = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
       // (que suene aunque el iPhone esté en silencio)

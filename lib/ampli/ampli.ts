@@ -11,6 +11,7 @@ import { apuntarMicro, sonarAunqueEnSilencio } from "../sesionAudio";
 import { mesa, picoDe } from "../mesa/mesa";
 import { CadenaEquipo } from "./cadena";
 import type { AjustesEquipo, EquipoId } from "./ajustes";
+import { seguirAltavoz } from "@/lib/salidaAudio";
 
 export type EstadoAmpli = "apagado" | "abriendo" | "encendido" | "denegado" | "error" | "sin-soporte";
 
@@ -52,7 +53,7 @@ class Ampli {
     }
     this.cambiar("abriendo");
     if (mesa.estado === "encendida") mesa.apagar();
-    const ctx = new AudioContext({ latencyHint: "interactive" });
+    const ctx = seguirAltavoz(new AudioContext({ latencyHint: "interactive" }));
     const reanudar = ctx.resume();
     try {
       // En el iPhone: sonar y escuchar a la vez

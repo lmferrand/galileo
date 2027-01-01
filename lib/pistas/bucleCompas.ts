@@ -7,6 +7,7 @@ import { BateriaSintetica } from "./bateria";
 import { estirarSonido, MARGEN_ESTIRAR } from "./estirar";
 import { subidaDe, type ComoVaElPiano, type LectorTrozos, type NotaTocada } from "./oirPartitura";
 import { FRECUENCIA } from "./tipos";
+import { seguirAltavoz } from "@/lib/salidaAudio";
 
 export type QueBucle = "las-dos" | "grabacion" | "escrito";
 
@@ -75,7 +76,7 @@ export class BucleCompas {
   /** Dentro de un toque: el móvil solo deja sonar así */
   despertar() {
     try {
-      this.ctx ??= new AudioContext({ latencyHint: "interactive" });
+      this.ctx ??= seguirAltavoz(new AudioContext({ latencyHint: "interactive" }));
       if (this.ctx.state !== "running") void this.ctx.resume().catch(() => undefined);
     } catch {
       /* sin sonido en este navegador */
