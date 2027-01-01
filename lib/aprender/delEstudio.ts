@@ -43,6 +43,39 @@ function levantar(mezcla: Int16Array, g: number): boolean {
   return pico * sube > 250;
 }
 
+/** ¿Se le puede quitar la guitarra? Tiene que tenerla aparte y que quede algo más (en las pistas propias, lo dice su nombre) */
+export function tieneGuitarra(c: Cancion): boolean {
+  const suenan = PISTAS.map((p) => p.id).filter((p) => !pistaVacia(c, p) && !c.quitadas?.includes(p));
+  return suenan.includes("guitarra") && suenan.length > 1 && (c.motor !== MOTOR_PROPIAS || /guit|gtr/i.test(c.nombres?.guitarra ?? ""));
+}
+
+/** La misma grabación de la lección, sin la guitarra: al mismo volumen y cuadrada con ella */
+export async function sinSuGuitarra(c: Cancion, avance: (hecho: number) => void): Promise<ArrayBuffer> {
+  const ids = PISTAS.map((p) => p.id).filter((p) => !pistaVacia(c, p) && !c.quitadas?.includes(p));
+  const propias = c.motor === MOTOR_PROPIAS;
+  const todas = PISTAS.filter((p) => !pistaVacia(c, p.id)).length;
+  const g = propias && todas > 2 ? 1 / todas : 0.5;
+  const audios = await leerAudios(c.id, ids);
+  const mezcla = new Int16Array(c.frames * 2);
+  let hechas = 0;
+  for (const p of ids) {
+    if (p === "guitarra") continue;
+    sumar(mezcla, await leerWav(audios[p], c.frames), g);
+    avance((0.3 * ++hechas) / ids.length);
+  }
+  // (el volumen lo manda la canción entera: si no, al quitar la guitarra lo demás subiría)
+  const suya = await leerWav(audios.guitarra, c.frames);
+  let pico = 1;
+  for (let i = 0; i < mezcla.length; i++) pico = Math.max(pico, Math.abs(mezcla[i] + (suya[i] ?? 0) * g));
+  const sube = Math.min(1 / g, 32000 / pico);
+  for (let i = 0; i < mezcla.length; i++) mezcla[i] = Math.max(-32768, Math.min(32767, mezcla[i] * sube));
+  avance(0.3);
+  const { retrasoMp3 } = await import("@/lib/proyectos/tomas");
+  const retraso = await retrasoMp3().catch(() => 0);
+  const b = await aMp3(mezcla.slice(retraso * 2), (x) => avance(0.3 + 0.7 * x)).catch(() => crearWav(mezcla, FRECUENCIA));
+  return b.arrayBuffer();
+}
+
 /** Los golpes de toda la canción: el pulso sale de la batería, que a veces entra tarde o acaba antes */
 function golpesEnteros(click: ClickCancion, dura: number): { golpes: number[]; uno: number } {
   const g = [...click.golpes];

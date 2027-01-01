@@ -16,6 +16,8 @@ export interface LeccionGuardada {
   creada: number;
   /** La carátula de la canción del Estudio (JPEG pequeño en un data URL) */
   caratula?: string;
+  /** Ya está también la canción sin su guitarra */
+  sinGuitarra?: boolean;
 }
 
 let abierta: Promise<IDBDatabase> | null = null;
@@ -93,6 +95,21 @@ export async function corregirLeccion(leccion: Leccion): Promise<void> {
   await terminar(tx);
 }
 
+/** La canción sin su guitarra, junto a lo demás de la lección (si se ha quitado mientras se hacía, nada) */
+export async function guardarSinGuitarra(id: string, audio: ArrayBuffer): Promise<void> {
+  const bd = await abrir();
+  const tx = bd.transaction(["lecciones", "sonidos"], "readwrite");
+  const almacen = tx.objectStore("lecciones");
+  const pet = almacen.get(id);
+  pet.onsuccess = () => {
+    const antes = pet.result as LeccionGuardada | undefined;
+    if (!antes) return;
+    tx.objectStore("sonidos").put(audio, `${id}|sin`);
+    almacen.put({ ...antes, sinGuitarra: true, bytes: antes.bytes + audio.byteLength });
+  };
+  await terminar(tx);
+}
+
 export async function quitarLeccion(id: string): Promise<void> {
   const bd = await abrir();
   const tx = bd.transaction(["lecciones", "sonidos"], "readwrite");
@@ -106,4 +123,5 @@ async function sonido(clave: string): Promise<ArrayBuffer | null> {
   return ((await pedir(bd.transaction("sonidos").objectStore("sonidos").get(clave))) as ArrayBuffer | undefined) ?? null;
 }
 export const grabacionDe = (id: string, n: number) => sonido(`${id}|g${n}`);
+export const sinGuitarraDe = (id: string) => sonido(`${id}|sin`);
 export const rasgueoGuardado = (id: string, acorde: string) => sonido(`${id}|r${acorde}`);

@@ -8,14 +8,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import CorregirAcorde from "./CorregirAcorde";
 import DiagramaAcorde from "./DiagramaAcorde";
+import { leerAcorde } from "@/lib/aprender/acordes";
 import { esEspacioParaTocar } from "@/lib/espacio";
 import { usePasoAtras } from "@/lib/atras";
 import { partir, unirIguales } from "@/lib/aprender/corregir";
 import { bajoDe, finDeSeccion, reloj, ultimoEn, type Leccion } from "@/lib/aprender/leccion";
+import { posturasDe } from "@/lib/aprender/mastil";
 import { Tocador, type Fuentes, type Modo } from "@/lib/aprender/tocador";
 
 const MODOS: { modo: Modo; nombre: string; que: string }[] = [
   { modo: "cancion", nombre: "Canción", que: "La grabación sola" },
+  { modo: "sin", nombre: "Sin guitarra", que: "La grabación sin su guitarra, para que la toques tú" },
   { modo: "guia", nombre: "Con guía", que: "La grabación, con un rasgueo en cada cambio de acorde" },
   { modo: "acordes", nombre: "Solo acordes", que: "Solo la guitarra guía" },
 ];
@@ -56,9 +59,11 @@ interface Props {
   onPonerGrabacion: () => void;
   /** Guarda la lección corregida; sin esto, no se puede corregir */
   onCorregir?: (l: Leccion) => void;
+  /** La canción sin su guitarra: ya hecha, o cómo hacerla; sin esto, no se puede */
+  sinGuitarra?: "hecha" | ((avance: (hecho: number) => void) => Promise<void>);
 }
 
-export default function LeccionCancion({ leccion, fuentes, onSalir, onPonerGrabacion, onCorregir }: Props) {
+export default function LeccionCancion({ leccion, fuentes, onSalir, onPonerGrabacion, onCorregir, sinGuitarra }: Props) {
   // (al corregir cambia aquí, sin parar lo que suena)
   const [l, setL] = useState(leccion);
   const viva = useRef(leccion);
@@ -82,6 +87,8 @@ export default function LeccionCancion({ leccion, fuentes, onSalir, onPonerGraba
   /** Cómo se llamaba antes del último cambio, para cambiar los demás iguales */
   const [deAntes, setDeAntes] = useState<string | null>(null);
   const [trozo, setTrozo] = useState(false);
+  /** Quitando la guitarra de la canción: cuánto lleva (0–1) */
+  const [quitando, setQuitando] = useState<number | null>(null);
   const [pasos, setPasos] = useState<{ l: Leccion; k: number }[]>([]);
 
   const motor = useRef<Tocador | null>(null);
@@ -92,6 +99,7 @@ export default function LeccionCancion({ leccion, fuentes, onSalir, onPonerGraba
   const pulsos = useRef<HTMLSpanElement>(null);
   const aMano = useRef(0);
   const arrastrando = useRef(false);
+  const corrigiendo = useRef(false);
 
   usePasoAtras(true, 1, onSalir);
 
@@ -296,12 +304,48 @@ export default function LeccionCancion({ leccion, fuentes, onSalir, onPonerGraba
   usePasoAtras(elegido !== null, 2, acabarDeCorregir);
 
   const cambiarModo = (x: Modo) => {
+    if (x === "sin" && sinGuitarra !== "hecha") return void quitarGuitarra();
     if (x !== "acordes" && !conGrabacion) {
       setAviso("Para oír la canción hace falta tu archivo de la lección: pulsa «Poner la grabación».");
       return;
     }
     setModo(x);
     motor.current?.ponerModo(x);
+  };
+  /** La primera vez hay que hacerla (unos segundos); luego se queda guardada */
+  const quitarGuitarra = async () => {
+    if (!sinGuitarra || sinGuitarra === "hecha" || quitando !== null) return;
+    setQuitando(0);
+    setAviso("Quitando la guitarra de la canción: solo hace falta la primera vez.");
+    try {
+      let visto = 0;
+      await sinGuitarra((x) => x - visto >= 0.01 && setQuitando((visto = x)));
+      // (si mientras tanto te has puesto a corregir, no se cambia lo que oyes)
+      if (motor.current && !corrigiendo.current) {
+        setModo("sin");
+        motor.current.ponerModo("sin");
+      }
+    } catch (e) {
+      setAviso(e instanceof Error && e.message ? e.message : "No se ha podido quitar la guitarra: inténtalo otra vez.");
+    }
+    setQuitando(null);
+  };
+  // ---- Otras posturas del acorde, por el mástil ----
+  const nombre = actual.c;
+  const forma = l.formas[nombre];
+  const formas = useMemo(() => {
+    const a = onCorregir ? leerAcorde(nombre) : null;
+    const p = a ? posturasDe(a) : [];
+    return p.length && !p.includes(forma) ? [forma, ...p] : p;
+  }, [nombre, forma, onCorregir]);
+  const otraPostura = () => {
+    if (formas.length < 2) return;
+    const n: Leccion = { ...l, formas: { ...l.formas, [nombre]: formas[(formas.indexOf(forma) + 1) % formas.length] } };
+    viva.current = n;
+    motor.current?.ponerLeccion(n);
+    setL(n);
+    onCorregir?.(n);
+    if (!motor.current?.tocando) motor.current?.rasguear(nombre);
   };
   const cambiarVel = (v: number) => {
     setVel(v);
@@ -349,6 +393,7 @@ export default function LeccionCancion({ leccion, fuentes, onSalir, onPonerGraba
 
   const teclas = useRef<(e: KeyboardEvent) => void>(() => undefined);
   useEffect(() => {
+    corrigiendo.current = elegido !== null;
     teclas.current = (e) => {
       if (ayuda) return;
       if (esEspacioParaTocar(e)) {
@@ -375,6 +420,7 @@ export default function LeccionCancion({ leccion, fuentes, onSalir, onPonerGraba
       else if (k === "arrowright") irA(Math.min(l.acordes.length - 1, i + 1));
       else if (k === "r") cambiarRepite(repite === null ? seccion : null);
       else if (k === "a") motor.current?.rasguear(actual.c);
+      else if (k === "p") otraPostura();
       else if (k === "i") marcar("a", ahora());
       else if (k === "f") marcar("b", ahora());
       else return;
@@ -422,10 +468,10 @@ export default function LeccionCancion({ leccion, fuentes, onSalir, onPonerGraba
             </span>
           </p>
         </div>
-        <div className="lc-modos" role="group" aria-label="Qué se oye">
-          {MODOS.map((x) => (
+        <div className={`lc-modos${sinGuitarra ? " cuatro" : ""}`} role="group" aria-label="Qué se oye">
+          {MODOS.filter((x) => x.modo !== "sin" || sinGuitarra).map((x) => (
             <button key={x.modo} type="button" className={`${modo === x.modo ? "activo" : ""}${x.modo !== "acordes" && !conGrabacion ? " falta" : ""}`} aria-pressed={modo === x.modo} onClick={() => cambiarModo(x.modo)} title={x.que}>
-              {x.nombre}
+              {x.modo === "sin" && quitando !== null ? `Quitando ${Math.round(quitando * 100)} %` : x.nombre}
             </button>
           ))}
         </div>
@@ -483,7 +529,21 @@ export default function LeccionCancion({ leccion, fuentes, onSalir, onPonerGraba
                 )}
               </div>
             </div>
-            <DiagramaAcorde nombre={actual.c} forma={l.formas[actual.c]} />
+            {formas.length > 1 ? (
+              <button type="button" className="lc-dibujo" onClick={otraPostura} aria-label={`Otra postura de ${nombre}. Esta es la ${formas.indexOf(forma) + 1} de ${formas.length}`} title="Otra postura (P)">
+                <DiagramaAcorde nombre={nombre} forma={forma} />
+                <span>
+                  Postura {formas.indexOf(forma) + 1} de {formas.length}
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9.5 5.5 16 12l-6.5 6.5" />
+                  </svg>
+                </span>
+              </button>
+            ) : (
+              <div className="lc-dibujo">
+                <DiagramaAcorde nombre={nombre} forma={forma} />
+              </div>
+            )}
             <button type="button" className="lc-siguiente" disabled={!siguiente} onClick={() => irA(i + 1)}>
               <span>Siguiente</span>
               <b>{siguiente?.c ?? "Fin"}</b>
@@ -778,6 +838,11 @@ function Ayuda({ leccion: l, onCerrar }: { leccion: Leccion; onCerrar: () => voi
             <b>Estos acordes los ha sacado Galileo de oído</b> y alguno puede estar mal. Toca el que no cuadre, pulsa «Corregir» y elige el bueno: con «Oír canción» su trozo se repite mientras pruebas. Las secciones son las partes que tengas marcadas en el Estudio.
           </p>
         )}
+        {l.estudio && (
+          <p>
+            <b>Toca el dibujo del mástil</b> para ver otra postura del mismo acorde: se queda puesta en toda la lección. Con «Sin guitarra» suena la canción sin la suya, para que la toques tú; sale en las canciones que tienen la guitarra en su pista.
+          </p>
+        )}
         {l.tonos.length > 1 && (
           <p>
             <b>El tono</b> baja la canción para cantarla más cómodo. Los acordes se ponen igual si bajas también las cuerdas:{" "}
@@ -789,7 +854,7 @@ function Ayuda({ leccion: l, onCerrar }: { leccion: Leccion; onCerrar: () => voi
           </p>
         )}
         <p className="lc-solo-raton">
-          <b>Teclas:</b> espacio toca y para, ← y → cambian de acorde, A oye el acorde, R repite la sección, I y F marcan el trozo.
+          <b>Teclas:</b> espacio toca y para, ← y → cambian de acorde, A oye el acorde,{l.estudio ? " P cambia de postura," : ""} R repite la sección, I y F marcan el trozo.
         </p>
         <button type="button" className="boton-principal" onClick={onCerrar}>
           Entendido

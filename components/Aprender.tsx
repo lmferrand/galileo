@@ -12,9 +12,9 @@ import LeccionCancion from "./LeccionCancion";
 import NuevaLeccion from "./NuevaLeccion";
 import { conMarcasAlDia } from "@/lib/aprender/corregir";
 import { CATALOGO, comprobar, type Leccion } from "@/lib/aprender/leccion";
-import { corregirLeccion, grabacionDe, guardadas, guardarLeccion, quitarLeccion, rasgueoGuardado, type LeccionGuardada } from "@/lib/aprender/guardadas";
+import { corregirLeccion, grabacionDe, guardadas, guardarLeccion, guardarSinGuitarra, quitarLeccion, rasgueoGuardado, sinGuitarraDe, type LeccionGuardada } from "@/lib/aprender/guardadas";
 import type { LeccionLeida } from "@/lib/aprender/leer";
-import type { Fuentes } from "@/lib/aprender/tocador";
+import { SIN_GUITARRA, type Fuentes } from "@/lib/aprender/tocador";
 import { usePestanaVisible } from "@/lib/pestana";
 
 interface Ficha {
@@ -42,6 +42,8 @@ export default function Aprender() {
   const [aviso, setAviso] = useState<string | null>(null);
   const [quitando, setQuitando] = useState<string | null>(null);
   const [anadiendo, setAnadiendo] = useState(false);
+  /** La canción del Estudio a la que se le puede quitar la guitarra (su id) */
+  const [conGuitarra, setConGuitarra] = useState<string | null>(null);
   const elegir = useRef<HTMLInputElement>(null);
   usePestanaVisible("aprender");
 
@@ -119,6 +121,30 @@ export default function Aprender() {
     await recargar();
   };
 
+  // ¿Sigue en el Estudio la canción de esta lección, con su guitarra aparte?
+  const delAparato = abierta?.estudio;
+  useEffect(() => {
+    if (!delAparato) return;
+    let vale = true;
+    void Promise.all([import("@/lib/pistas/almacen"), import("@/lib/aprender/delEstudio")])
+      .then(async ([{ leerCancion }, { tieneGuitarra }]) => {
+        const c = await leerCancion(delAparato);
+        if (vale && c && tieneGuitarra(c)) setConGuitarra(c.id);
+      })
+      .catch(() => undefined);
+    return () => {
+      vale = false;
+    };
+  }, [delAparato]);
+  const quitarGuitarra = async (avance: (hecho: number) => void) => {
+    if (!abierta?.estudio) return;
+    const [{ leerCancion }, { sinSuGuitarra }] = await Promise.all([import("@/lib/pistas/almacen"), import("@/lib/aprender/delEstudio")]);
+    const c = await leerCancion(abierta.estudio);
+    if (!c) throw new Error("Esa canción ya no está en tu Estudio.");
+    await guardarSinGuitarra(abierta.id, await sinSuGuitarra(c, avance));
+    await recargar();
+  };
+
   const mia = abierta ? mias.find((m) => m.id === abierta.id) : undefined;
   const esMia = !!mia;
   const graba = !!mia?.grabaciones;
@@ -131,7 +157,7 @@ export default function Aprender() {
         if (estudio) return (await import("@/lib/aprender/guitarra")).archivoDeRasgueo(forma);
         return esMia ? rasgueoGuardado(id, acorde) : (await bajar(`/lecciones/${id}/${rasgueos.indexOf(acorde)}.mp3`)).arrayBuffer();
       },
-      grabacion: graba ? (n) => grabacionDe(id, n) : null,
+      grabacion: graba ? (n) => (n === SIN_GUITARRA ? sinGuitarraDe(id) : grabacionDe(id, n)) : null,
     };
   }, [abierta, esMia, graba]);
 
@@ -153,7 +179,7 @@ export default function Aprender() {
     return (
       <main className="app app-aprender en-leccion">
         {archivo}
-        <LeccionCancion key={`${abierta.id}:${mia?.creada ?? 0}`} leccion={abierta} fuentes={fuentes} onSalir={() => setAbierta(null)} onPonerGrabacion={() => elegir.current?.click()} onCorregir={abierta.estudio && esMia ? corregir : undefined} />
+        <LeccionCancion key={`${abierta.id}:${mia?.creada ?? 0}`} leccion={abierta} fuentes={fuentes} onSalir={() => setAbierta(null)} onPonerGrabacion={() => elegir.current?.click()} onCorregir={abierta.estudio && esMia ? corregir : undefined} sinGuitarra={mia?.sinGuitarra ? "hecha" : abierta.estudio && conGuitarra === abierta.estudio ? quitarGuitarra : undefined} />
         {leyendo && (
           <p className="lc-aviso" role="status">
             Leyendo el archivo…

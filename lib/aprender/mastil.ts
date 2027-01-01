@@ -108,6 +108,40 @@ export function posturas(a: Acorde, tope = 8): string[] {
     .map(([p]) => p);
 }
 
+const otras = new Map<string, string[]>();
+/** El traste más bajo que se pisa: por dónde anda la mano */
+const sitio = (p: string) => Math.min(...[...p].map(Number).filter((n) => n > 0), 12);
+/** La mano arriba y cuerdas al aire, una muda en medio (al rasguear molesta) o una más grave que el bajo: suena,
+ *  pero nadie la pone así */
+const rara = (p: string) => {
+  const n = [...p].flatMap((c, i) => (c === "x" ? [] : [CUERDAS[i] + Number(c)]));
+  return (sitio(p) > 2 && p.includes("0")) || /[0-9]x+[0-9]/.test(p) || Math.min(...n) < n[0];
+};
+const distintas = (p: string, q: string) => [...p].filter((c, i) => c !== q[i]).length;
+
+/** Las posturas entre las que se elige: la de siempre y otras por el mástil, cada una en un sitio distinto */
+export function posturasDe(a: Acorde, tope = 5): string[] {
+  const clave = `${a.r}:${a.tipo}:${a.bajo ?? ""}`;
+  let p = otras.get(clave);
+  if (p) return p;
+  const primera = posturaDe(a);
+  const conCejilla: string[] = [];
+  if (a.bajo === null || a.bajo === a.r) {
+    for (const [f, n] of [[FORMA_MI[a.tipo], (a.r - 4 + 12) % 12], [FORMA_LA[a.tipo], (a.r - 9 + 12) % 12]] as const) {
+      if (f && n && n + Math.max(...[...f].map((c) => Number(c) || 0)) <= TRASTE_MAX) conCejilla.push(subir(f, n));
+    }
+  }
+  const salen: string[] = [];
+  for (const q of [...conCejilla, ...posturas(a, 200)]) {
+    if (salen.length >= tope - 1) break;
+    if (rara(q)) continue;
+    if ([primera, ...salen].every((x) => x !== q && distintas(x, q) > 2 && (conCejilla.includes(q) || Math.abs(sitio(x) - sitio(q)) > 1))) salen.push(q);
+  }
+  p = [primera, ...salen.sort((x, y) => sitio(x) - sitio(y))];
+  otras.set(clave, p);
+  return p;
+}
+
 /** Lo incómoda (o pobre) que es una postura; null si no vale */
 function costeDe(d: (number | null)[], hacenFalta: number[], quinta: number, bajo: number): number | null {
   const suenan = d.flatMap((t, c) => (t === null ? [] : [c]));

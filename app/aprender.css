@@ -447,6 +447,40 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
   width: 100%;
   padding: 8px 20px 10px 8px;
 }
+/* El mástil entero es un botón: otra postura del mismo acorde */
+.lc-dibujo {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+button.lc-dibujo .lc-mastil {
+  padding-bottom: 0;
+}
+.lc-dibujo > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 20px 10px 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--laton-claro);
+}
+.lc .lc-dibujo > span svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.lc-dibujo:active .lc-mastil {
+  opacity: 0.8;
+}
 .lc-traste {
   font: 600 12px var(--f-ui);
   text-anchor: middle;
@@ -1215,13 +1249,19 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
     justify-self: start;
     margin-top: 8px;
   }
-  .lc-mastil {
+  .lc-dibujo {
     grid-row: 1 / -1;
     grid-column: 2;
     width: auto;
     height: 100%;
     aspect-ratio: 252 / 284;
+  }
+  .lc-mastil {
     padding: 8px 10px 8px 0;
+  }
+  .lc-dibujo > span {
+    padding: 0 10px 8px 0;
+    font-size: 13px;
   }
   .lc-siguiente {
     justify-content: flex-start;
@@ -1263,6 +1303,11 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
   }
   .lc {
     gap: 8px;
+  }
+  .lc-modos.cuatro button {
+    padding: 0 2px;
+    font-size: 12.5px;
+    letter-spacing: -0.01em;
   }
   .lc-acorde {
     height: clamp(158px, 24svh, 230px);
@@ -1390,8 +1435,16 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
   .lc-nombre p {
     display: none;
   }
+  .lc-nombre {
+    padding-top: 8px;
+  }
+  .lc-seccion {
+    min-height: 0;
+    font-size: 13px;
+    line-height: 1.2;
+  }
   .lc-nombre h2 {
-    font-size: 35px;
+    font-size: 32px;
   }
 }
 /* Móvil tumbado: todo en una pantalla bajita */
@@ -1444,13 +1497,19 @@ html:is([data-pestana="aprender"], :not([data-pestana])):has(.en-leccion) body {
     justify-self: start;
     margin-top: 6px;
   }
-  .lc-mastil {
+  .lc-dibujo {
     grid-row: 1 / -1;
     grid-column: 2;
     width: auto;
     height: 100%;
     aspect-ratio: 252 / 284;
+  }
+  .lc-mastil {
     padding: 4px 6px 4px 0;
+  }
+  .lc-dibujo > span {
+    padding: 0 6px 6px 0;
+    font-size: 13px;
   }
   .lc-acorde.lc-corregir {
     display: flex;

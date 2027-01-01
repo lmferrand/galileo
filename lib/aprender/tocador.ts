@@ -5,13 +5,16 @@
 import { ultimoEn, type Leccion } from "./leccion";
 import { seguirAltavoz } from "@/lib/salidaAudio";
 
-/** La canción sola, con la guitarra guía o solo la guía */
-export type Modo = "cancion" | "guia" | "acordes";
+/** La canción sola, sin su guitarra (para tocarla tú), con la guitarra guía o solo la guía */
+export type Modo = "cancion" | "sin" | "guia" | "acordes";
+
+/** La grabación sin la guitarra, en lugar de un tono */
+export const SIN_GUITARRA = -2;
 
 export interface Fuentes {
   /** El rasgueo de un acorde, con la postura en que se toca */
   rasgueo: (acorde: string, forma: string) => Promise<ArrayBuffer | null>;
-  /** La grabación en un tono (0: el original); null si no está en este aparato */
+  /** La grabación en un tono (0: el original) o SIN_GUITARRA; null si no está en este aparato */
   grabacion: ((n: number) => Promise<ArrayBuffer | null>) | null;
 }
 
@@ -59,6 +62,16 @@ export class Tocador {
     return !!this.f.grabacion && this.modo !== "acordes";
   }
 
+  /** La grabación que toca poner */
+  private get cual() {
+    return this.modo === "sin" ? SIN_GUITARRA : this.tono;
+  }
+
+  /** El volumen de la guía (0: no suena) */
+  private get guia() {
+    return this.modo === "guia" || this.modo === "acordes" ? VOLUMEN[this.modo] : 0;
+  }
+
   /** Por dónde empieza: con la grabación, desde su primer segundo; sin ella, en el primer acorde */
   private get inicio() {
     return this.conGrabacion ? 0 : this.l.acordes[0].t;
@@ -66,7 +79,7 @@ export class Tocador {
 
   posicion(): number {
     if (!this.tocando) return this.pos;
-    if (this.conGrabacion) return this.audio && this.audio.readyState > 0 && this.puesta === this.tono && !this.audio.seeking ? this.audio.currentTime : this.pos;
+    if (this.conGrabacion) return this.audio && this.audio.readyState > 0 && this.puesta === this.cual && !this.audio.seeking ? this.audio.currentTime : this.pos;
     return Math.min(this.l.fin, this.pos + ((performance.now() - this.desde) / 1000) * this.vel);
   }
 
@@ -108,11 +121,12 @@ export class Tocador {
 
   ponerModo(m: Modo) {
     if (m === this.modo) return;
-    // (con la grabación sonando antes y después, sigue sin cortarse: solo entra o sale la guía)
-    const sigue = this.conGrabacion && !!this.f.grabacion && m !== "acordes";
+    // (con la misma grabación sonando antes y después, sigue sin cortarse: solo entra o sale la guía)
+    const sigue = this.conGrabacion && m !== "acordes" && (m === "sin") === (this.modo === "sin");
     if (sigue) this.apuntado = this.posicion() + ANTICIPO;
     this.cambiar(() => (this.modo = m), sigue);
-    if (m === "cancion") this.callar();
+    if (!this.guia) this.callar();
+    void this.calentar();
   }
   ponerVel(v: number) {
     this.cambiar(() => (this.vel = v), true);
@@ -120,6 +134,7 @@ export class Tocador {
   ponerTono(n: number) {
     if (n === this.tono) return;
     this.cambiar(() => (this.tono = n));
+    void this.calentar();
   }
   ponerBucle(b: { a: number; b: number } | null) {
     this.bucle = b && b.b - b.a >= 0.3 ? b : null;
@@ -128,13 +143,14 @@ export class Tocador {
 
   /** Deja la grabación abierta antes de que la pidan: el iPhone solo la deja sonar si arranca dentro del toque */
   async calentar() {
-    if (!this.f.grabacion) return;
-    const url = await this.urlDe(this.tono);
-    if (!url || this.cerrado || this.puesta >= 0) return;
+    if (!this.f.grabacion || this.modo === "acordes") return;
+    const n = this.cual;
+    const url = await this.urlDe(n);
+    if (!url || this.cerrado || this.tocando || this.puesta === n || n !== this.cual) return;
     this.audio ??= new Audio();
     this.audio.preload = "auto";
     this.audio.src = url;
-    this.puesta = this.tono;
+    this.puesta = n;
   }
 
   /** Los acordes han cambiado (al corregirlos): lo que suena sigue, con los nuevos */
@@ -196,12 +212,13 @@ export class Tocador {
       const a = this.audio;
       if (!a) return;
       try {
-        if (this.puesta !== this.tono) {
-          const url = await this.urlDe(this.tono);
+        const n = this.cual;
+        if (this.puesta !== n) {
+          const url = await this.urlDe(n);
           if (vez !== this.vez) return;
           if (!url) throw new Error("sin grabación");
           a.src = url;
-          this.puesta = this.tono;
+          this.puesta = n;
           await new Promise<void>((ok, mal) => {
             a.onloadedmetadata = () => ok();
             a.onerror = () => mal(new Error("no se puede abrir"));
@@ -231,9 +248,9 @@ export class Tocador {
     } else this.desde = performance.now();
     // El acorde en el que empieza, si la guía suena
     this.apuntado = this.pos;
-    if (this.modo !== "cancion") {
+    if (this.guia) {
       const i = ultimoEn(this.l.acordes, this.pos);
-      if (i >= 0) void this.sonar(this.l.acordes[i].c, 0, VOLUMEN[this.modo]);
+      if (i >= 0) void this.sonar(this.l.acordes[i].c, 0, this.guia);
     }
     this.reloj = setInterval(() => this.mirar(), CADA);
   }
@@ -253,10 +270,10 @@ export class Tocador {
       }
       return;
     }
-    if (this.modo === "cancion") return;
+    if (!this.guia) return;
     const hasta = Math.min(fin, t + ANTICIPO * this.vel);
     const primero = ultimoEn(this.l.acordes, this.apuntado) + 1;
-    for (let i = primero; i < this.l.acordes.length && this.l.acordes[i].t <= hasta; i++) void this.sonar(this.l.acordes[i].c, Math.max(0, (this.l.acordes[i].t - t) / this.vel), VOLUMEN[this.modo]);
+    for (let i = primero; i < this.l.acordes.length && this.l.acordes[i].t <= hasta; i++) void this.sonar(this.l.acordes[i].c, Math.max(0, (this.l.acordes[i].t - t) / this.vel), this.guia);
     this.apuntado = Math.max(this.apuntado, hasta);
     const sig = ultimoEn(this.l.acordes, hasta) + 1;
     this.preparar(this.l.acordes.slice(sig, sig + 2).map((a) => a.c));
