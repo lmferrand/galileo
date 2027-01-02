@@ -15,6 +15,9 @@ const AL_AIRE: Record<string, string> = {
   "0:maj7": "x32000",
   "0:sus4": "x33011",
   "0:m6": "x31213",
+  "0:9": "x32330",
+  "0:maj9": "x30000",
+  "0:add9": "x32030",
   "2": "xx0232",
   "2:m": "xx0231",
   "2:7": "xx0212",
@@ -28,11 +31,21 @@ const AL_AIRE: Record<string, string> = {
   "4:m7": "020000",
   "4:maj7": "021100",
   "4:sus4": "022200",
+  "4:9": "020102",
+  "4:m9": "020002",
+  "4:maj9": "021102",
+  "4:add9": "024100",
   "5:maj7": "xx3210",
+  "5:add9": "xx3213",
   "7": "320003",
   "7:7": "320001",
   "7:maj7": "320002",
   "7:sus4": "330013",
+  "7:9": "320201",
+  "7:maj9": "320202",
+  "7:add9": "320203",
+  "8:maj9": "435343",
+  "8:add9": "xx6546",
   "9": "x02220",
   "9:m": "x02210",
   "9:7": "x02020",
@@ -41,11 +54,17 @@ const AL_AIRE: Record<string, string> = {
   "9:sus4": "x02230",
   "9:sus2": "x02200",
   "9:m6": "x02212",
+  "9:9": "x02423",
+  "9:add9": "x02420",
   "11:7": "x21202",
+  "11:add9": "xx9879",
 };
 /** Con cejilla: la forma de Mi (bajo en la 6.ª) y la de La (bajo en la 5.ª), contando desde la cejilla */
-const FORMA_MI: Partial<Record<Tipo, string>> = { "": "022100", m: "022000", "7": "020100", m7: "020000", maj7: "0x110x", sus4: "022200" };
+const FORMA_MI: Partial<Record<Tipo, string>> = { "": "022100", m: "022000", "7": "020100", m7: "020000", maj7: "0x110x", sus4: "022200", "9": "020102", m9: "020002" };
 const FORMA_LA: Partial<Record<Tipo, string>> = { "": "x02220", m: "x02210", "7": "x02020", m7: "x02010", maj7: "x02120", sus4: "x02230", sus2: "x02200" };
+
+/** Las novenas con el bajo en la 5.ª: la mano queda un traste o dos por debajo de él (`menos`) */
+const NOVENA_LA: Partial<Record<Tipo, { forma: string; menos: number }>> = { "9": { forma: "x10111", menos: 1 }, m9: { forma: "x20222", menos: 2 }, maj9: { forma: "x1021x", menos: 1 } };
 
 const subir = (forma: string, n: number) => [...forma].map((c) => (c === "x" ? "x" : String(Number(c) + n))).join("");
 
@@ -65,7 +84,14 @@ function buscarPostura(a: Acorde): string {
     if (suya) return suya;
     const mi = (a.r - 4 + 12) % 12;
     const la = (a.r - 9 + 12) % 12;
-    const opciones = [FORMA_MI[a.tipo] && mi ? { n: mi, f: FORMA_MI[a.tipo]! } : null, FORMA_LA[a.tipo] && la ? { n: la, f: FORMA_LA[a.tipo]! } : null].filter((x) => !!x).sort((x, y) => x.n - y.n);
+    const novena = NOVENA_LA[a.tipo];
+    const opciones = [
+      FORMA_MI[a.tipo] && mi ? { n: mi, f: FORMA_MI[a.tipo]! } : null,
+      FORMA_LA[a.tipo] && la ? { n: la, f: FORMA_LA[a.tipo]! } : null,
+      novena && la > novena.menos ? { n: la - novena.menos, f: novena.forma } : null,
+    ]
+      .filter((x) => !!x)
+      .sort((x, y) => x.n - y.n);
     if (opciones[0] && opciones[0].n <= 6) return subir(opciones[0].f, opciones[0].n);
   }
   return posturas(a)[0] ?? "xxxxxx";
@@ -127,8 +153,10 @@ export function posturasDe(a: Acorde, tope = 5): string[] {
   const primera = posturaDe(a);
   const conCejilla: string[] = [];
   if (a.bajo === null || a.bajo === a.r) {
-    for (const [f, n] of [[FORMA_MI[a.tipo], (a.r - 4 + 12) % 12], [FORMA_LA[a.tipo], (a.r - 9 + 12) % 12]] as const) {
-      if (f && n && n + Math.max(...[...f].map((c) => Number(c) || 0)) <= TRASTE_MAX) conCejilla.push(subir(f, n));
+    const la = (a.r - 9 + 12) % 12;
+    const novena = NOVENA_LA[a.tipo];
+    for (const [f, n] of [[FORMA_MI[a.tipo], (a.r - 4 + 12) % 12], [FORMA_LA[a.tipo], la], [novena?.forma, la - (novena?.menos ?? 0)]] as const) {
+      if (f && n > 0 && n + Math.max(...[...f].map((c) => Number(c) || 0)) <= TRASTE_MAX) conCejilla.push(subir(f, n));
     }
   }
   const salen: string[] = [];

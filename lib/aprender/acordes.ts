@@ -1,6 +1,6 @@
 // Los acordes por su nombre: qué notas lleva cada clase, cómo se escriben (C♯m7, B♭/D…) y cómo se leen.
 
-export type Tipo = "" | "m" | "7" | "m7" | "maj7" | "sus4" | "sus2" | "6" | "m6" | "dim" | "m7b5";
+export type Tipo = "" | "m" | "7" | "m7" | "maj7" | "sus4" | "sus2" | "6" | "m6" | "dim" | "m7b5" | "9" | "m9" | "maj9" | "add9";
 
 export interface Acorde {
   /** 0 = Do … 11 = Si */
@@ -23,6 +23,10 @@ export const TIPOS: { tipo: Tipo; nombre: string; notas: number[] }[] = [
   { tipo: "m6", nombre: "m6", notas: [0, 3, 7, 9] },
   { tipo: "dim", nombre: "dim", notas: [0, 3, 6] },
   { tipo: "m7b5", nombre: "m7b5", notas: [0, 3, 6, 10] },
+  { tipo: "9", nombre: "9", notas: [0, 4, 7, 10, 2] },
+  { tipo: "m9", nombre: "m9", notas: [0, 3, 7, 10, 2] },
+  { tipo: "maj9", nombre: "maj9", notas: [0, 4, 7, 11, 2] },
+  { tipo: "add9", nombre: "add9", notas: [0, 4, 7, 2] },
 ];
 const NOTAS_DE = Object.fromEntries(TIPOS.map((t) => [t.tipo, t.notas])) as Record<Tipo, number[]>;
 export const notasDe = (t: Tipo) => NOTAS_DE[t];
@@ -37,7 +41,7 @@ export const nombreAcorde = (a: Acorde, bemoles: boolean) => nombreNota(a.r, bem
 const PUESTO: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const puesto = (letra: string, alteracion: string) => (PUESTO[letra] + (alteracion === "#" ? 1 : alteracion === "b" ? 11 : 0)) % 12;
 
-/** De «C#m7/G#» a sus notas; null si no es de las clases de aquí (un «Eadd9») */
+/** De «C#m7/G#» a sus notas; null si no es de las clases de aquí (un «C#7(b9)») */
 export function leerAcorde(nombre: string): Acorde | null {
   const m = /^([A-G])([#b]?)([^/]*)(?:\/([A-G])([#b]?))?$/.exec(nombre);
   if (!m || !(m[3] in NOTAS_DE)) return null;

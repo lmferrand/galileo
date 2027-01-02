@@ -4,8 +4,10 @@
 // busca el camino que mejor cuadra con toda la canción: cambiar cuesta, y menos en el 1 y el 3 del compás.
 //
 // Medido el 1-ene-2027 (nota y mayor o menor bien): «Octopus’s Garden», el 96 % del tiempo; «How Deep Is Your
-// Love», jazz a dedo, el 76 %; 20 canciones de prueba sin su batería, el 84 % (de 49 a 100 %). Las séptimas
-// aciertan menos. Por eso cada acorde se puede corregir (components/CorregirAcorde).
+// Love», jazz a dedo, el 76 %; 20 canciones de prueba sin su batería, el 84 % (de 49 a 100 %).
+// Las séptimas se deciden después, aparte (2-ene-2027): encuentra el 79 % de las de «How Deep» y el 74 % de las de
+// prueba; de más, pone pocas (en «Octopus’s Garden», que no lleva, el 7 % del tiempo). Las novenas no se ponen solas:
+// fallarían al menos la mitad. Por eso cada acorde se puede corregir (components/CorregirAcorde).
 
 import { notasDe, type Acorde, type Tipo } from "./acordes";
 
@@ -33,6 +35,17 @@ const PESO_BAJO = 0.4;
 const CAMBIAR = 0.15;
 const FUERA_DE_TONO = 0.05;
 const ESCALA = [0, 2, 4, 5, 7, 9, 11];
+/** Las séptimas: la menor (Do–Si♭) y la mayor (Do–Si), en semitonos */
+const SEPTIMAS = [10, 11] as const;
+/** Lo que tiene que sonar cada una por encima del fondo para ponerla, y lo que se le quita si no es del tono */
+const PONER = { 10: 0.2, 11: 0.3 };
+const SEPTIMA_FUERA = 0.1;
+/** Por encima de esto, una tecla cuenta como que suena (para las séptimas) */
+const SUENA = 0.15;
+/** Lo que se le quita a una tecla por ser armónico de otra más grave (una 12.ª, dos octavas y una 3.ª, casi tres octavas) */
+const ARMONICO = 0.18;
+/** Al empezar un acorde aún queda el de antes (s) */
+const COLA = 0.12;
 /** Cuánto pesa cada nota en una tonalidad mayor y en una menor (Krumhansl) */
 const PERFIL_MAYOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
 const PERFIL_MENOR = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
@@ -95,6 +108,82 @@ export interface AcordesOidos {
   menor: boolean;
 }
 
+const esMenor = (t: Tipo) => t === "m" || t === "m7";
+
+/** Seguidos con la misma nota y el mismo mayor o menor */
+interface Trozo {
+  i: number;
+  f: number;
+  r: number;
+  menor: boolean;
+  /** Qué parte del trozo suena cada nota, contando desde la suya */
+  rato: Float64Array;
+}
+
+/**
+ * Las séptimas, aparte: con el acorde ya puesto, se mira cuánto rato suena la suya, mitad en ese trozo y mitad en
+ * todos los iguales de la canción. Se le quita lo que esa misma nota suena en los acordes que no la llevan: una
+ * guitarra con distorsión deja notas sonando siempre, que no son de ningún acorde
+ */
+function ponerSeptimas(o: Oida, tiempos: Tiempo[], acordes: Acorde[], delTono: Set<number>): Acorde[] {
+  const trozos: Trozo[] = [];
+  let q = 0;
+  for (let i = 0; i < acordes.length; ) {
+    const { r, tipo } = acordes[i];
+    const menor = esMenor(tipo);
+    let f = i + 1;
+    while (f < acordes.length && acordes[f].r === r && (acordes[f].tipo === "dim") === (tipo === "dim") && esMenor(acordes[f].tipo) === menor) f++;
+    const de = tiempos[i].s;
+    const a = tiempos[f - 1].s + tiempos[f - 1].d;
+    const desde = de + Math.min(COLA, (a - de) * 0.15);
+    while (q < o.tiempos.length && o.tiempos[q] < desde) q++;
+    const rato = new Float64Array(12);
+    const hay = new Uint8Array(12);
+    let n = 0;
+    for (; q < o.tiempos.length && o.tiempos[q] < a; q++, n++) {
+      hay.fill(0);
+      const t = q * TECLAS;
+      for (let k = 24; k <= 55; k++) {
+        const v = o.suena[t + k];
+        if (v <= SUENA) continue;
+        const grave = Math.max(o.suena[t + k - 19], k >= 28 ? o.suena[t + k - 28] : 0, k >= 34 ? o.suena[t + k - 34] : 0);
+        if (v - ARMONICO * grave > SUENA) hay[(k + PRIMERA - r + 12) % 12] = 1;
+      }
+      for (let p = 0; p < 12; p++) rato[p] += hay[p];
+    }
+    if (n) for (let p = 0; p < 12; p++) rato[p] /= n;
+    if (tipo !== "dim") trozos.push({ i, f, r, menor, rato });
+    i = f;
+  }
+  const salen = [...acordes];
+  const media = (x: Trozo[], nota: number) => {
+    let [suma, todo] = [0, 0];
+    for (const t of x) {
+      suma += t.rato[(nota - t.r + 12) % 12] * (t.f - t.i);
+      todo += t.f - t.i;
+    }
+    return todo ? suma / todo : 0;
+  };
+  for (const t of trozos) {
+    const iguales = trozos.filter((x) => x.r === t.r && x.menor === t.menor);
+    let pone: 0 | 10 | 11 = 0;
+    let gana = 0;
+    for (const p of SEPTIMAS) {
+      if (p === 11 && t.menor) continue;
+      const nota = (t.r + p) % 12;
+      const fondo = media(
+        trozos.filter((x) => x.r !== t.r && ![0, x.menor ? 3 : 4, 7].includes((nota - x.r + 12) % 12)),
+        nota,
+      );
+      const sobra = (t.rato[p] + media(iguales, nota)) / 2 - fondo - (delTono.has(nota) ? 0 : SEPTIMA_FUERA) - PONER[p];
+      if (sobra >= gana) [pone, gana] = [p, sobra];
+    }
+    const tipo: Tipo = t.menor ? (pone ? "m7" : "m") : pone === 10 ? "7" : pone === 11 ? "maj7" : "";
+    for (let i = t.i; i < t.f; i++) if (salen[i].tipo !== tipo) salen[i] = { ...salen[i], tipo };
+  }
+  return salen;
+}
+
 export function reconocer(o: Oida, tiempos: Tiempo[]): AcordesOidos {
   const sumas = sumar(o, tiempos);
   const mayor = tonoMayor(sumas);
@@ -136,12 +225,13 @@ export function reconocer(o: Oida, tiempos: Tiempo[]): AcordesOidos {
   });
   let k = 0;
   for (let q = 1; q < K; q++) if (antes[q] > antes[k]) k = q;
-  const porTiempo = new Array<Acorde | null>(sumas.length);
+  const puestos = new Array<Acorde>(sumas.length);
   for (let i = sumas.length - 1; i >= 0; i--) {
-    porTiempo[i] = clases[k].acorde;
+    puestos[i] = clases[k].acorde;
     const de = pasos[i];
     if (de) k = de[k];
   }
+  const porTiempo: (Acorde | null)[] = ponerSeptimas(o, tiempos, puestos, delTono);
   // Antes de la primera nota no hay acorde
   const normalDe = [...sumas].map((s) => s.total).sort((x, y) => x - y)[sumas.length >> 1] ?? 0;
   for (let i = 0; i < sumas.length && sumas[i].total < normalDe * 0.15; i++) porTiempo[i] = null;
@@ -154,7 +244,7 @@ export function reconocer(o: Oida, tiempos: Tiempo[]): AcordesOidos {
  */
 function enMenor(acordes: (Acorde | null)[], tiempos: Tiempo[], mayor: number): boolean {
   const relativo = (mayor + 9) % 12;
-  const es = (a: Acorde | null | undefined, r: number, menor: boolean) => !!a && a.r === r && (a.tipo === "m" || a.tipo === "m7") === menor;
+  const es = (a: Acorde | null | undefined, r: number, menor: boolean) => !!a && a.r === r && esMenor(a.tipo) === menor;
   let [si, no, todo] = [0, 0, 0];
   acordes.forEach((a, i) => {
     const { d } = tiempos[i];
